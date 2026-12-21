@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+contract=${DUCKPANEL_CONTRACT:-$(./scripts/contract.sh)}
+(cd packages/web && npm run build) >&2
+node "$contract/dist/cli.js" --adapter "node packages/web/conformance/adapter.mjs" | tee docs/conformance/contract-1.2.txt
+
+(cd packages/server && npm run build) >&2
+runtimes=(node deno bun workerd)
+pids=()
+for runtime in "${runtimes[@]}"; do
+  case "$runtime" in
+    node|bun) adapter="$runtime packages/server/conformance/adapter.mjs" ;;
+    deno) adapter="deno run -A packages/server/conformance/adapter.mjs" ;;
+    workerd) adapter="node packages/server/conformance/workerd-bridge.mjs" ;;
+  esac
+  node "$contract/dist/cli.js" --adapter "$adapter" >"docs/conformance/contract-1.2-server-$runtime.txt" &
+  pids+=("$!")
+done
+
+result=0
+for i in "${!runtimes[@]}"; do
+  wait "${pids[$i]}" || result=1
+  echo "Server (${runtimes[$i]})" >&2
+  cat "docs/conformance/contract-1.2-server-${runtimes[$i]}.txt"
+done
+exit "$result"

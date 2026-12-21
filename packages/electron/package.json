@@ -1,0 +1,52 @@
+{
+  "name": "@duckpanel/electron",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./main": {
+      "import": "./dist/main.js",
+      "require": "./dist/main.cjs"
+    },
+    "./preload": {
+      "import": "./dist/preload.js",
+      "require": "./dist/preload.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "prepack": "node ../../scripts/package-docs.mjs"
+  },
+  "peerDependencies": {
+    "electron": ">=30"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "vitest": "^5.1.0"
+  },
+  "description": "The duckpanel SDK for Electron main and preload processes.",
+  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpanel/duckpanel-js.git",
+    "directory": "packages/electron"
+  },
+  "author": "duckpanel",
+  "keywords": [
+    "duckpanel",
+    "analytics",
+    "electron"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

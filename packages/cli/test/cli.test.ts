@@ -1,0 +1,302 @@
+/**
+ * The CLI is one small dispatcher, so these tests are the only place its contract is written down:
+ * which stream each answer goes to, and which exit code it carries. They spawn the *built*
+ * `dist/duckpanel.js` (the `pretest` script builds first) with a clean environment, so what they
+ * pin is what `npx duckpanel` runs after `npm pack`, not a source file nobody ships.
+ */
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+import { afterEach, expect, test } from 'vitest';
+
+const built = fileURLToPath(new URL('../dist/duckpanel.js', import.meta.url));
+
+/** The built CLI, run as a child process with only the environment the test sets. */
+function run(args: string[], env: Record<string, string> = {}) {
+  return new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
+    execFile(
+      process.execPath,
+      [built, ...args],
+      {
+        encoding: 'utf8',
+        // Only what the test sets: an exported DUCKPANEL_* in the shell must not reach the command.
+        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as NodeJS.ProcessEnv,
+        timeout: 30_000,
+      },
+      (error: { code?: unknown } | null, stdout: string, stderr: string) => {
+        const code = error?.code;
+        resolve({ status: typeof code === 'number' ? code : error ? 1 : 0, stdout, stderr });
+      },
+    );
+  });
+}
+
+interface Captured {
+  method: string;
+  url: string;
+  headers: IncomingMessage['headers'];
+  body: Buffer;
+}
+
+interface Stub {
+  url: string;
+  requests: Captured[];
+  close: () => Promise<void>;
+}
+
+/**
+ * A stand-in for the server, as `packages/web/test/upload.test.ts` has one: it records every request
+ * and answers `{debug_id, new: true, bytes}` — or whatever status the test tells it to. The command
+ * talks to it over a real socket on an ephemeral port, so what it sends is what the server sees.
+ */
+async function stub(
+  answer: (request: Captured) => { status: number; body: unknown } = (request) => ({
+    status: 200,
+    body: {
+      debug_id: request.url.split('?')[0]?.split('/').pop(),
+      new: true,
+      bytes: gunzipSync(request.body).length,
+    },
+  }),
+): Promise<Stub> {
+  const requests: Captured[] = [];
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const captured: Captured = {
+        method: request.method ?? '',
+        url: request.url ?? '',
+        headers: request.headers,
+        body: Buffer.concat(chunks),
+      };
+      requests.push(captured);
+      const { status, body } = answer(captured);
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('the stub has no port');
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    requests,
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      ),
+  };
+}
+
+/** One temp folder per test, with a path inside it per `scratch(...)` call. */
+let root: string | null = null;
+function scratch(...parts: string[]): string {
+  root ??= mkdtempSync(join(tmpdir(), 'duckpanel-cli-'));
+  const path = join(root, ...parts);
+  mkdirSync(path, { recursive: true });
+  return path;
+}
+afterEach(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+  root = null;
+});
+
+/** A flat version 3 map, small enough that a test can say exactly what it sends. */
+const mapText = (file: string): string =>
+  JSON.stringify({
+    version: 3,
+    file,
+    sources: ['src/app.ts'],
+    sourcesContent: ['export const answer = 42;\n'],
+    names: [],
+    mappings: 'AAAA',
+  });
+
+const DEBUG_ID = '3f2a7c58-9b1d-4e64-8a01-6d3c5b7e9f21';
+const TOKEN = 'dp_up_test_token';
+
+/**
+ * The maps folder a Vite build leaves behind: one debug id for the build, and one map per chunk,
+ * each named after the chunk a browser frame will name. Synthetic, like every fixture.
+ */
+function buildMaps(): string {
+  const maps = scratch('dist-maps');
+  writeFileSync(join(maps, 'index-A.js.map'), mapText('index-A.js'));
+  writeFileSync(join(maps, 'lazy-B.js.map'), mapText('lazy-B.js'));
+  writeFileSync(
+    join(maps, 'web-build.json'),
+    JSON.stringify({
+      debugId: DEBUG_ID,
+      files: [
+        { file: 'index-A.js', map: 'index-A.js.map' },
+        { file: 'lazy-B.js', map: 'lazy-B.js.map' },
+      ],
+    }),
+  );
+  return maps;
+}
+
+test('--version prints the package version', async () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const r = await run(['--version']);
+  expect(r.stdout).toBe('0.1.0\n');
+  expect(pkg.version).toBe('0.1.0');
+  expect(r.status).toBe(0);
+});
+
+test('-v is --version', async () => {
+  expect((await run(['-v'])).stdout).toBe('0.1.0\n');
+});
+
+test('--help lists sourcemaps upload and exits 0', async () => {
+  const r = await run(['--help']);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toContain('duckpanel 0.1.0, the duckpanel command line');
+  expect(r.stdout).toContain('sourcemaps upload');
+});
+
+test('help is --help: the same text on stdout and exit 0', async () => {
+  const r = await run(['help']);
+  const long = await run(['--help']);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toBe(long.stdout);
+  expect(r.stderr).toBe('');
+});
+
+test('bare duckpanel prints help on stderr and exits 2', async () => {
+  const r = await run([]);
+  expect(r.status).toBe(2);
+  expect(r.stderr).toContain('Usage: duckpanel <command>');
+  expect(r.stdout).toBe('');
+});
+
+test('an unknown command names the valid ones and exits 2', async () => {
+  const r = await run(['releases']);
+  expect(r.status).toBe(2);
+  expect(r.stderr).toBe('duckpanel: unknown command "releases". Commands: sourcemaps. Run duckpanel --help\n');
+});
+
+test('an unknown subcommand names upload and exits 2', async () => {
+  const r = await run(['sourcemaps', 'list']);
+  expect(r.status).toBe(2);
+  expect(r.stderr).toBe('duckpanel sourcemaps: unknown subcommand "list". Subcommands: upload\n');
+});
+
+test('sourcemaps alone prints its help on stderr and exits 2', async () => {
+  const r = await run(['sourcemaps']);
+  expect(r.status).toBe(2);
+  expect(r.stderr).toContain('Usage: duckpanel sourcemaps upload');
+});
+
+test('sourcemaps upload --help prints the help, not an unknown-option stop', async () => {
+  for (const flag of ['--help', '-h']) {
+    const r = await run(['sourcemaps', 'upload', 'dist', flag]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('--build <mapsDir>');
+    expect(r.stderr).toBe('');
+  }
+});
+
+test('the built file runs on its own: a shebang, and no import of packages/web or any package', () => {
+  const text = readFileSync(new URL('../dist/duckpanel.js', import.meta.url), 'utf8');
+  expect(text.startsWith('#!/usr/bin/env node\n')).toBe(true);
+  // Only `node:` built-ins may be imported: anything else would be a package the tarball does not
+  // carry, so `npx duckpanel` would fail on a machine that installed nothing but `duckpanel`.
+  const specifiers = [...text.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1] ?? '');
+  for (const specifier of specifiers) {
+    expect(specifier.startsWith('node:')).toBe(true);
+  }
+  expect(text).not.toMatch(/from\s+["'][^"']*web\/src/);
+});
+
+test('the package has no runtime dependencies and is MIT', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  expect(pkg.name).toBe('duckpanel');
+  expect(pkg.dependencies).toBeUndefined();
+  expect(pkg.license).toBe('MIT');
+  expect(pkg.repository).toEqual({ type: 'git', url: 'git+https://github.com/duckpanel/duckpanel-js.git', directory: 'packages/cli' });
+  expect(pkg.bin).toEqual({ duckpanel: 'dist/duckpanel.js' });
+  expect(pkg.files).toEqual(['dist', 'README.md', 'LICENSE', 'CHANGELOG.md']);
+});
+
+test('sourcemaps upload --build sends each chunk under its file name', async () => {
+  // The command the Vite plugin's folder is for: one debug id for the build, one PUT per chunk,
+  // each carrying that chunk's file name as `?file=`, so a frame maps through its own map.
+  const maps = buildMaps();
+  const server = await stub();
+  try {
+    const r = await run(['sourcemaps', 'upload', '--build', maps, '--url', server.url], {
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+    });
+
+    expect(r.status).toBe(0);
+    expect(server.requests).toHaveLength(2);
+    expect(server.requests.map((request) => request.url).sort()).toEqual([
+      `/v1/sourcemaps/${DEBUG_ID}?file=index-A.js`,
+      `/v1/sourcemaps/${DEBUG_ID}?file=lazy-B.js`,
+    ]);
+    for (const request of server.requests) {
+      expect(request.method).toBe('PUT');
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+      expect(request.headers['content-encoding']).toBe('gzip');
+    }
+    // One line per map, naming the build's id and the chunk: the CLI's own words, not the SDK
+    // bin's.
+    expect(r.stdout).toContain(`uploaded ${DEBUG_ID} index-A.js`);
+    expect(r.stdout).toContain(`uploaded ${DEBUG_ID} lazy-B.js`);
+    expect(r.stderr).toBe('');
+  } finally {
+    await server.close();
+  }
+});
+
+test('sourcemaps upload exits 1 and names the CLI when a map is refused', async () => {
+  // A refused map is one failed map, not the end of the run: both are tried, both complain, and
+  // the summary line names the command that ran — `duckpanel sourcemaps upload`, not the SDK bin.
+  const maps = buildMaps();
+  const server = await stub(() => ({ status: 400, body: { error: 'bad map' } }));
+  try {
+    const r = await run(['sourcemaps', 'upload', '--build', maps, '--url', server.url], {
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+    });
+
+    expect(r.status).toBe(1);
+    expect(server.requests).toHaveLength(2);
+    expect(r.stderr).toContain('duckpanel sourcemaps upload: 2 of 2 maps did not upload');
+  } finally {
+    await server.close();
+  }
+});
+
+test('sourcemaps upload without a token stops with the CLI name and exits 2', async () => {
+  // Run by hand, a missing token is the person's mistake, so it is one line and exit 2 before
+  // anything is read or sent.
+  const maps = buildMaps();
+  const server = await stub();
+  try {
+    const r = await run(['sourcemaps', 'upload', '--build', maps, '--url', server.url]);
+
+    expect(r.status).toBe(2);
+    expect(r.stderr.startsWith('duckpanel sourcemaps upload: ')).toBe(true);
+    expect(r.stderr).toContain('DUCKPANEL_UPLOAD_TOKEN');
+    expect(r.stdout).toBe('');
+    expect(server.requests).toHaveLength(0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('sourcemaps upload --eas skips a development-client profile', async () => {
+  // Inside a build a development client has no map worth uploading, and its
+  // `eas-build-on-success` script must exit 0: one line, nothing sent, even with no token.
+  const r = await run(['sourcemaps', 'upload', '--eas'], { EAS_BUILD_PROFILE: 'development-client' });
+
+  expect(r.status).toBe(0);
+  expect(r.stderr).toBe('');
+  expect(r.stdout).toContain('development-client');
+});

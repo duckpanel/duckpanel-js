@@ -1,0 +1,88 @@
+/**
+ * The command layer: a hand-written dispatcher, because the command list is one noun and one verb
+ * (no CLI library, so nothing extra for `npm audit` to flag). The upload itself is not here — it
+ * stays in `packages/web/src/upload`, and the build bundles that in, so both commands run one copy of it.
+ */
+import { CLI_VERSION } from './version';
+import { runUpload } from '../../web/src/upload/index';
+
+const HELP = `duckpanel ${CLI_VERSION}, the duckpanel command line
+
+Usage: duckpanel <command> <subcommand> [options]
+
+Commands:
+  sourcemaps upload   Upload a build's source maps, so errors read as your own files
+
+Options:
+  -h, --help          Show this help
+  -v, --version       Print the version
+
+Run duckpanel <command> --help for a command's options.
+`;
+
+const SOURCEMAPS_HELP = `Usage: duckpanel sourcemaps upload [dir] [--eas] [--url U]
+       duckpanel sourcemaps upload --build <mapsDir> [--url U]
+
+  [dir]              Every *.map with a debug id under this folder (after expo export or eas update)
+  --build <mapsDir>  A Vite build's maps, kept by the @duckpanel/web/vite plugin
+  --eas              Inside eas-build-on-success: the release build's map
+  --url U            The project's address (else DUCKPANEL_URL, else app.json)
+
+Environment:
+  DUCKPANEL_UPLOAD_TOKEN  The project's upload token (Settings, Upload tokens)
+  DUCKPANEL_URL           The project's address
+
+Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
+`;
+
+const isHelp = (args: string[]): boolean => args.includes('--help') || args.includes('-h');
+
+/**
+ * Runs one invocation and answers its exit code: 0 done or help/version printed, 1 an upload
+ * failed, 2 could not start (which includes every usage error). It answers the code rather than
+ * exiting, so the bin decides that and a test can call it directly.
+ */
+export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  const [command, ...rest] = argv;
+
+  // Nothing to run is a usage error, so the help goes to stderr: stdout stays empty for a pipe.
+  if (command === undefined) {
+    process.stderr.write(HELP);
+    return 2;
+  }
+  if (command === '--help' || command === '-h' || command === 'help') {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  if (command === '--version' || command === '-v') {
+    process.stdout.write(`${CLI_VERSION}\n`);
+    return 0;
+  }
+  if (command !== 'sourcemaps') {
+    process.stderr.write(`duckpanel: unknown command "${command}". Commands: sourcemaps. Run duckpanel --help\n`);
+    return 2;
+  }
+
+  const [subcommand, ...args] = rest;
+  if (subcommand === '--help' || subcommand === '-h') {
+    process.stdout.write(SOURCEMAPS_HELP);
+    return 0;
+  }
+  if (subcommand === undefined) {
+    process.stderr.write(SOURCEMAPS_HELP);
+    return 2;
+  }
+  if (subcommand !== 'upload') {
+    process.stderr.write(`duckpanel sourcemaps: unknown subcommand "${subcommand}". Subcommands: upload\n`);
+    return 2;
+  }
+  // Before the upload parser sees it: `runUpload` would answer "unknown option --help" and exit 2.
+  if (isHelp(args)) {
+    process.stdout.write(SOURCEMAPS_HELP);
+    return 0;
+  }
+
+  // `env` is the environment the upload reads its token and address from; passed on, never merged.
+  // `args` is everything after the verb: the upload's own flags and its directory.
+  return await runUpload(args, env, 'duckpanel sourcemaps upload');
+}

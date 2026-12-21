@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowJs": true,
+    "paths": {
+      "expo-application": ["./test/mocks/expo-application.ts"],
+      "expo-constants": ["./test/mocks/expo-constants.ts"],
+      "expo-device": ["./test/mocks/expo-device.ts"],
+      "expo-sqlite/kv-store": ["./test/mocks/expo-sqlite-kv-store.ts"],
+      "react-native": ["./test/mocks/react-native.ts"],
+      "@expo/config-plugins": ["./test/mocks/expo-config-plugins.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts", "tsup.config.ts"],
+  "exclude": ["test/fixture-app"]
+}

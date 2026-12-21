@@ -1,0 +1,131 @@
+# @duckpanel/server
+
+Track events and report errors from Node, Deno, Bun and Cloudflare Workers. Create one client per process or Worker isolate. Set `DUCKPANEL_KEY` to your project key.
+
+## Install
+
+```sh
+npm i @duckpanel/server
+```
+
+For Bun, use `bun add @duckpanel/server`. With just the project key, the SDK sends events to `https://ingest.duckpanel.io`.
+
+## Node
+
+```js
+import { createServer } from 'node:http'
+import { ServerClient } from '@duckpanel/server'
+
+const client = new ServerClient(process.env.DUCKPANEL_KEY)
+createServer((req, res) => {
+  client.track('health-probe', 'Health checked', { method: req.method })
+  res.end('OK')
+}).listen(0)
+```
+
+## Deno
+
+Run with network and environment access (`deno run --allow-net --allow-env app.ts`).
+
+```ts
+import { ServerClient } from 'npm:@duckpanel/server'
+
+const client = new ServerClient(Deno.env.get('DUCKPANEL_KEY')!)
+Deno.serve({ port: 0 }, req => {
+  client.track('health-probe', 'Health checked', { method: req.method })
+  return new Response('OK')
+})
+```
+
+## Bun
+
+```js
+import { ServerClient } from '@duckpanel/server'
+
+const client = new ServerClient(Bun.env.DUCKPANEL_KEY)
+Bun.serve({
+  port: 0,
+  fetch(req) {
+    client.track('health-probe', 'Health checked', { method: req.method })
+    return new Response('OK')
+  }
+})
+```
+
+## Cloudflare Workers
+
+Keep one client at module scope per isolate. Initialize it on the first request using the Worker bindings.
+
+```js
+import { ServerClient } from '@duckpanel/server'
+
+let client
+export default {
+  fetch(req, env, ctx) {
+    client ??= new ServerClient(env.DUCKPANEL_KEY)
+    try {
+      client.track('health-probe', 'Health checked', { method: req.method })
+      return new Response('OK')
+    } finally {
+      ctx.waitUntil(client.flush())
+    }
+  }
+}
+```
+
+Delivery is reliable only through `ctx.waitUntil(client.flush())` at the end of each request. The shorthand `client.waitUntil(ctx)` does the same thing without delaying the response. Workers install no global hooks. Timers between requests are not guaranteed on Workers. The workerd conformance run uses Miniflare, whose isolate stays alive between requests.
+
+## Request context and errors
+
+Replace the sample probe ID with the ID of the actor making the request. Pass a nonempty string first to `track`, `setUserProperties`, `setOnce` and `increment`, or bind it once per request. Concurrent handles keep their IDs and properties separate. Event properties override context properties.
+
+```js
+const request = client.context(userId, { route: '/checkout' })
+request.track('Checkout started', { items: 2 })
+request.increment('checkouts')
+```
+
+For `captureError(error, { distinctId, context })`, the report's `distinct_id` comes from an explicit valid `distinctId` on the call, then the context handle's ID, then the fixed literal `$server`. For example, `request.captureError(error)` uses `userId` and `client.captureError(error)` uses `$server`. An explicitly empty or non-string ID warns and drops the report, even on a handle. The optional `context` object adds details to the report.
+
+## Shutdown and limits
+
+Use `await client.flush()` to send pending work and keep using the client. At process shutdown, stop accepting requests, finish active work and call `const { undelivered } = await client.shutdown()`. This stops timers and waits up to `shutdownTimeoutMs` (default 5000, range 0–60000). Later calls warn and are ignored. The queue lives in memory, so unsent events cannot survive a restart or isolate eviction.
+
+Node and Bun flush on normal exit and handle SIGTERM and SIGINT when the application has no listener. If your app handles termination, await shutdown in that handler. Deno starts flushing before unload and handles signals when it has permission to re-send them. Set `captureErrors: true` to report uncaught errors and unhandled rejections on these runtimes. Delivery during a fatal crash is best effort. The default export condition installs no runtime hooks.
+
+A server handles many users concurrently. It never remembers a current user, tracks device sessions or collects a shared error trail. There is no `identify`, `reset`, `register`, `optIn` or `optOut`. Check consent in your application before tracking. Use the request handle directly in any framework. No framework middleware is included.
+
+## Conformance
+
+SDK contract v1.2.0, server profile. The suite automatically skips C-SRV-8 on the three process runtimes because they lack the per-request capability.
+
+| Runtime | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Node | 38 | 0 | 1 |
+| Deno | 38 | 0 | 1 |
+| Bun | 38 | 0 | 1 |
+| workerd | 39 | 0 | 0 |
+
+## Self-hosting
+
+Pass `endpoint` explicitly. The SDK never reads `DUCKPANEL_ENDPOINT` implicitly.
+This example assumes your runtime or build tool provides `process.env`.
+
+```js
+const client = new ServerClient(process.env.DUCKPANEL_KEY, {
+  endpoint: process.env.DUCKPANEL_ENDPOINT
+})
+```
+
+Use an absolute HTTP or HTTPS URL without a query or fragment. The SDK strips
+trailing slashes and keeps the path. For `https://x.example/duckpanel/`, events
+go to `/duckpanel/v1/batch?key=…` and source maps to `/duckpanel/v1/sourcemaps`.
+
+A missing, null, empty or whitespace-only endpoint selects the hosted default.
+Any other invalid value leaves the client uninitialised. It ignores calls and
+never falls back to the hosted service. Initialise again with a valid URL
+after this warning.
+
+```text
+duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment
+```

@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "duckpanel fixture",
+    "slug": "duckpanel-fixture",
+    "version": "1.0.0",
+    "scheme": "duckpanel-fixture",
+    "android": {
+      "package": "dev.duckpanel.fixture"
+    },
+    "ios": {
+      "bundleIdentifier": "dev.duckpanel.fixture"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "@duckpanel/react-native",
+        {
+          "url": "http://127.0.0.1:8094"
+        }
+      ]
+    ]
+  }
+}

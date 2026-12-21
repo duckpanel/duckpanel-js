@@ -1,0 +1,53 @@
+{
+  "name": "@duckpanel/server",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "workerd": "./dist/workerd.js",
+      "deno": "./dist/deno.js",
+      "bun": "./dist/bun.js",
+      "node": "./dist/node.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts src/node.ts src/bun.ts src/deno.ts src/workerd.ts --format esm --dts --clean",
+    "test": "vitest run",
+    "prepack": "npm run build && node ../../scripts/package-docs.mjs",
+    "pretest": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "esbuild": "^0.28.2",
+    "miniflare": "^5.20261216.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "vitest": "^5.1.0"
+  },
+  "description": "The duckpanel server SDK for Node.js, Bun, Deno and Workers.",
+  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpanel/duckpanel-js.git",
+    "directory": "packages/server"
+  },
+  "author": "duckpanel",
+  "keywords": [
+    "duckpanel",
+    "analytics",
+    "server"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

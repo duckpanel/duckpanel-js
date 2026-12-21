@@ -1,0 +1,57 @@
+# Changelog
+
+## 0.1.0 (2026-12-21)
+
+- Adopted contract 1.2. An omitted or blank endpoint now uses `https://ingest.duckpanel.io`. Invalid explicit endpoints warn and leave the client uninitialised. Web, React Native and server export `DEFAULT_ENDPOINT`.
+- Aligned all ten packages at 0.1.0 and updated peer ranges to `^0.1.0`. Packages include the MIT licence and changelog alongside the README and runtime files. Electron now builds and runs tests in the local checks.
+
+## @duckpanel/node 0.0.1 (unreleased)
+
+- Added an alias for all exports of `@duckpanel/server`.
+
+## @duckpanel/server 0.0.1 (unreleased)
+
+- Added in-memory server analytics, request contexts, error reports and bounded shutdown.
+- Added runtime entry points and verified conformance on Node, Deno, Bun and workerd.
+
+## @duckpanel/angular 0.0.1 (unreleased)
+
+- Added browser-only initialization, client injection and error reporting with Angular’s default handler.
+
+## @duckpanel/svelte 0.0.1 (unreleased)
+
+- Added browser-only initialization, safe client access and a SvelteKit client error hook.
+
+## @duckpanel/vue 0.0.1 (unreleased)
+
+- Added a Vue plugin, the `useDuckpanel()` composable and component error reporting.
+
+## @duckpanel/electron 0.0.1 (unreleased)
+
+- Added a preload bridge so all windows share the main process’s identity and event queue.
+- Capture renderer errors and save fatal main-process reports for the next launch.
+- Flush pending events for up to three seconds on quit.
+
+## @duckpanel/react 0.0.2 (unreleased)
+
+- Import `DuckpanelProvider` directly in a Next.js server layout without a client wrapper.
+
+## @duckpanel/react 0.0.1 (unreleased)
+
+- Added a React provider that starts the web SDK with the project key.
+
+## @duckpanel/web 0.0.3 (unreleased)
+
+- Load the web SDK with a script tag or paste-in snippet. Early calls replay in order.
+- The error rate limiter tracks at most 1,000 error types. When all are recent, it forgets the least recently seen one, so a new error type is still reported.
+- Set `ttl` at startup or on a single event to shorten its lifetime.
+- The SDK rejects invalid events before sending and keeps the project key out of the request body.
+- The first startup settings stand. The SDK warns about early calls and adjusts out-of-range settings to the nearest limit.
+- Requests time out after 30 seconds. Retries keep the same batch ID, and each dropped event is reported once.
+- Meets contract 1.0.
+
+## @duckpanel/react-native 0.0.3
+
+- Set `ttl` at startup or on a single event to shorten its lifetime.
+- Events report the operating system and version separately, use `ios` for iPads and format locales like `en-GB`.
+- Meets contract 1.0.

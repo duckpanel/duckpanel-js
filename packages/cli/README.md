@@ -1,0 +1,81 @@
+# duckpanel
+
+The duckpanel command line: upload a build's source maps, so a project's errors read as your own
+`.ts` file and line instead of a minified chunk.
+
+The command line is new; its options and its output can still change before 1.0.
+
+## Install
+
+```bash
+npm i duckpanel --save-dev
+npx duckpanel --help
+```
+
+Node 20 or newer. The package has **no runtime dependencies**: the published file is one bundle
+that imports nothing but Node's own modules, so `npx duckpanel` works on a machine that installed
+nothing else.
+
+## Upload a build's maps
+
+Three builds, three commands. In all three the token is an upload token from the project's
+Settings, "Upload tokens" — a build secret, never a person's token.
+
+After `eas update` (or `npx expo export`), from the app's root:
+
+```bash
+DUCKPANEL_UPLOAD_TOKEN=dp_up_… npx duckpanel sourcemaps upload dist
+```
+
+Every `*.map` under `dist/` that carries a debug id is uploaded; one without an id is skipped with
+a word.
+
+After a `vite build`, with the folder the `@duckpanel/web` Vite plugin kept the maps in:
+
+```bash
+DUCKPANEL_URL=https://app.example.com \
+DUCKPANEL_UPLOAD_TOKEN=dp_up_… npx duckpanel sourcemaps upload --build dist-maps
+```
+
+It reads `dist-maps/web-build.json` and uploads each chunk under its own file name. A Vite app has
+no `app.json`, so the address has to come from `--url` or `DUCKPANEL_URL`.
+
+Inside a build, as the app's `package.json` script:
+
+```json
+"scripts": {
+  "eas-build-on-success": "duckpanel sourcemaps upload --eas"
+}
+```
+
+EAS Build runs it after a successful build with the profile's environment in place. A build whose
+profile carries no token prints one line, sends nothing and exits **0**, so the build still
+succeeds and its maps are simply not uploaded; a development-client profile is skipped the same
+way, because its bundle has no map worth having.
+
+`npx duckpanel sourcemaps upload --help` lists the options.
+
+## Environment
+
+| Variable | What it is |
+|---|---|
+| `DUCKPANEL_UPLOAD_TOKEN` | The project's upload token (Settings, Upload tokens). Required, except in a `--eas` run, where it may be absent. |
+| `DUCKPANEL_URL` | The project's address. `--url` beats it, and it beats the `@duckpanel/react-native` entry in `app.json`. |
+| `EAS_BUILD_PROFILE`, `EAS_BUILD_PLATFORM` | Read only by `--eas`: which profile is building, and which platform's map to send. |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Every map uploaded, or nothing to do, or help/version asked for |
+| 1 | A map did not upload (the rest were still tried) |
+| 2 | The command could not start: no token outside a build, no address, no directory, nothing to upload, an unknown option |
+
+## The SDKs ship the same command
+
+`@duckpanel/web` and `@duckpanel/react-native` also install this upload as
+`duckpanel-upload-sourcemaps` — the same command, already inside the SDK, nothing extra to
+install. `npx duckpanel-upload-sourcemaps dist` and `npx duckpanel sourcemaps upload dist` do the
+same thing; only the name each line starts with differs.
+
+See the [web SDK](https://www.npmjs.com/package/@duckpanel/web) for Vite setup and the [React Native SDK](https://www.npmjs.com/package/@duckpanel/react-native) for Metro and Expo setup.

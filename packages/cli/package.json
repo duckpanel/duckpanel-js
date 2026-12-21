@@ -1,0 +1,47 @@
+{
+  "name": "duckpanel",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "The duckpanel command line: upload a build's source maps.",
+  "type": "module",
+  "bin": {
+    "duckpanel": "dist/duckpanel.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "tsup",
+    "prepack": "npm run build && node ../../scripts/package-docs.mjs",
+    "pretest": "npm run build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "vitest": "^5.1.0"
+  },
+  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpanel/duckpanel-js.git",
+    "directory": "packages/cli"
+  },
+  "author": "duckpanel",
+  "keywords": [
+    "duckpanel",
+    "analytics",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

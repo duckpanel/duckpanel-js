@@ -1,0 +1,199 @@
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { send } from '../../web/src/transport';
+import { exposeDuckpanel } from '../src/preload';
+import { init } from '../src/main';
+
+vi.mock('electron', () => ({
+  get app() { return app; },
+  get ipcMain() { return ipcMain; },
+  contextBridge: { exposeInMainWorld: (key: string, value: typeof api) => { expect(key).toBe('duckpanel'); api = value; } },
+  ipcRenderer: { invoke: async (channel: string, payload: unknown) => handlers.get(channel)!({}, structuredClone(payload)) },
+  screen: { getPrimaryDisplay: () => ({ size: { width: 800, height: 600 } }) },
+}));
+vi.mock('../../web/src/transport', () => ({ send: vi.fn(async () => 'ok') }));
+
+let dir: string;
+let ready: boolean;
+const preventDefault = vi.fn();
+const app = Object.assign(new EventEmitter(), {
+  getVersion: () => '1.2.3',
+  getPath: () => dir,
+  getLocale: () => 'en_GB',
+  isReady: () => ready,
+  quit: vi.fn((): void => { app.emit('before-quit', { preventDefault }); }),
+});
+const options = { key: 'pk_test', endpoint: 'http://localhost/ingest' };
+const batches = () => vi.mocked(send).mock.calls.map(call => JSON.parse(call[2]));
+let client: ReturnType<typeof init>;
+beforeEach(() => {
+  dir = mkdtempSync('.client-');
+  ready = false;
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  client?.destroy();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+it.each([['darwin', 'macos'], ['win32', 'windows'], ['linux', 'linux']] as const)(
+  'identifies the first batch as electron on %s', async (platform, os) => {
+    const original = process.platform;
+    Object.defineProperty(process, 'platform', { value: platform });
+    try {
+      client = init(options);
+      client.track('started');
+      ready = true;
+      client.track('ready');
+      await client.flush();
+      const [batch] = batches();
+      expect(batch.sdk.name).toBe('electron');
+      expect(batch.events[0].props).toMatchObject({ $platform: os, $os: os, $app_version: '1.2.3' });
+      expect(batch.events[0].props.$locale).toBe('en-GB');
+      expect(batch.events[0].props).not.toHaveProperty('$screen');
+      expect(batch.events[1].props).toMatchObject({ $screen: '800x600', $locale: 'en-GB' });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original });
+    }
+  },
+);
+
+it.each([false, true])('flushes once and resumes quit (hung = %s)', async hung => {
+  vi.useFakeTimers();
+  client = init(options);
+  const flush = vi.spyOn(client, 'flush');
+  if (hung) flush.mockReturnValue(new Promise(() => {}));
+  app.emit('before-quit', { preventDefault });
+  await vi.advanceTimersByTimeAsync(hung ? 2999 : 0);
+  if (hung) {
+    expect(app.quit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(app.quit).toHaveBeenCalledTimes(1);
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  expect(flush).toHaveBeenCalledTimes(1);
+});
+
+it.each(['kill', 'crash'])('recovers once after %s', async mode => {
+  const child = spawnSync(process.execPath, ['-e', `
+    const id = require.resolve('electron');
+    require.cache[id] = { exports: { ipcMain: { handle() {} }, app: {
+      getPath: () => ${JSON.stringify(dir)}, getVersion: () => '1', isReady: () => false, once() {}
+    } } };
+    const client = require('./dist/main.cjs').init(${JSON.stringify(options)});
+    function crashSite() { throw new Error('unexpected failure'); }
+    if ('${mode}' === 'crash') crashSite();
+    client.track('saved');
+    process.kill(process.pid, 'SIGKILL');
+  `], { timeout: 5000, encoding: 'utf8' });
+  if (mode === 'kill') expect(child.signal, child.stderr).toBe('SIGKILL');
+  else {
+    expect(child.status).toBe(1);
+    expect(child.stderr).toContain('Error: unexpected failure');
+  }
+  client = init(options);
+  await client.flush();
+  client.destroy();
+  client = init(options);
+  await client.flush();
+  const events = batches().flatMap(batch => batch.events);
+  expect(events).toHaveLength(1);
+  if (mode === 'kill') expect(events[0].event).toBe('saved');
+  else {
+    expect(events[0].event).toBe('$error');
+    expect(events[0].props).toMatchObject({ $fatal: true, $handled: false });
+    expect(events[0].props.$frames[0].function).toContain('crashSite');
+  }
+});
+
+it('keeps the manual call site and explicit version', async () => {
+  client = init({ ...options, appVersion: '2' });
+  function manualSite() { client.captureError(new Error('caught')); }
+  manualSite();
+  await client.flush();
+  const props = batches()[0].events[0].props;
+  expect(props.$app_version).toBe('2');
+  expect(props.$frames[0].function).toContain('manualSite');
+});
+
+const handlers = new Map<string, Function>();
+const ipcMain = {
+  handle(channel: string, handler: Function) {
+    expect(handlers.has(channel)).toBe(false);
+    handlers.set(channel, handler);
+  },
+  removeHandler: (channel: string) => handlers.delete(channel),
+};
+let api: Record<string, (...args: unknown[]) => unknown>;
+
+function bridge() {
+  client = init(options);
+  const target = new EventTarget();
+  vi.stubGlobal('window', target);
+  exposeDuckpanel();
+  return target;
+}
+
+it('forwards the public methods and returns main process answers', async () => {
+  bridge();
+  const props = { color: 'blue' };
+  const calls = {
+    track: ['open', props], identify: ['42'], register: [props], setUserProperties: [props],
+    setUserPropertiesOnce: [props], incrementUserProperty: ['opens', 2], reset: [],
+    optIn: [], optOut: [], captureError: [new TypeError('oops'), props],
+  };
+  expect(Object.keys(api).sort()).toEqual([...Object.keys(calls), 'flush', 'hasOptedOut'].sort());
+  for (const [key, args] of Object.entries(calls)) {
+    const spy = vi.spyOn(client, key as keyof typeof calls).mockImplementation(() => {});
+    await api[key]!(...args);
+    if (key === 'captureError') {
+      expect(spy).toHaveBeenCalledWith(expect.any(Error), props);
+      expect(spy.mock.calls[0]![0]).toMatchObject({ name: 'TypeError', message: 'oops', stack: (args[0] as Error).stack });
+    } else {
+      expect(spy).toHaveBeenCalledWith(...args);
+    }
+  }
+  vi.spyOn(client, 'hasOptedOut').mockReturnValue(true);
+  await expect(api.hasOptedOut!()).resolves.toBe(true);
+  const flush = vi.spyOn(client, 'flush').mockResolvedValue();
+  await expect(api.flush!()).resolves.toBeUndefined();
+  expect(flush).toHaveBeenCalledOnce();
+});
+
+it('ignores private methods and warns once', () => {
+  bridge();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const spy = vi.spyOn(client, 'sendError');
+  for (let i = 0; i < 2; i++) handlers.get('duckpanel:call')!({}, { method: 'sendError', args: [{}] });
+  expect(spy).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledOnce();
+});
+
+it('drops uncloneable calls and warns once', async () => {
+  bridge();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const spy = vi.spyOn(client, 'track');
+  for (let i = 0; i < 2; i++) await api.track!('bad', { fn() {} });
+  expect(spy).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn).toHaveBeenCalledWith('duckpanel: a value could not be sent to the main process');
+});
+
+it.each(['error', 'unhandledrejection'])('reports renderer %s with its original frames', async type => {
+  const target = bridge();
+  const error = new TypeError('broken');
+  error.stack = 'TypeError: broken\n    at render (/view.js:12:3)\n    at open (/app.js:4:5)';
+  target.dispatchEvent(Object.assign(new Event(type), { [type === 'error' ? 'error' : 'reason']: error }));
+  await api.flush!();
+  const events = batches().flatMap(batch => batch.events);
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ event: '$error', props: {
+    $error_type: 'TypeError', $error_message: 'broken',
+    $frames: [{ function: 'render', line: 12, column: 2 }, { function: 'open', line: 4 }],
+  } });
+});

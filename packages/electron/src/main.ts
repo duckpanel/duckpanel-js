@@ -1,0 +1,129 @@
+import { release } from 'node:os';
+import { join } from 'node:path';
+import { app, ipcMain, screen } from 'electron';
+import { Client, type InitOptions as WebOptions, type TrackOptions } from '../../web/src/client';
+import { startCapture } from '../../web/src/errors/capture';
+import { channel, methods } from './bridge';
+import { fileStorage } from './storage';
+
+export interface InitOptions extends Omit<WebOptions, 'storage' | 'sdkName'> {
+  storageDir?: string;
+}
+
+// Web snapshots autoProps at construction. Read locale and screen size at event time
+// so they survive reset without persisting the previous launch's display.
+function displayProps() {
+  const props: Record<string, string> = {};
+  if (app.isReady()) {
+    const { width, height } = screen.getPrimaryDisplay().size;
+    props.$screen = `${width}x${height}`;
+  }
+  try {
+    const [locale] = Intl.getCanonicalLocales(app.getLocale().replaceAll('_', '-'));
+    if (locale) props.$locale = locale;
+  } catch {
+    // Keep the runtime locale if Electron has no valid language tag.
+  }
+  return props;
+}
+
+class ElectronClient extends Client {
+  override track(event: string, props?: Record<string, unknown>, options?: TrackOptions) {
+    super.track(event, { ...displayProps(), ...props }, options);
+  }
+
+  override sendError(props: Record<string, unknown>) {
+    super.sendError({ ...displayProps(), ...props });
+  }
+}
+
+let client: Client | undefined;
+
+export function init(options: InitOptions): Client {
+  if (client) {
+    console.warn('duckpanel: init was already called; the first settings stand');
+    return client;
+  }
+  const platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux';
+  const instance = new ElectronClient({
+    ...options,
+    storage: fileStorage(options.storageDir ?? join(app.getPath('userData'), 'duckpanel')),
+    appVersion: options.appVersion ?? app.getVersion(),
+    autoProps: {
+      ...options.autoProps,
+      $platform: platform,
+      $os: platform,
+      // Darwin kernel versions are not macOS versions.
+      $os_version: platform === 'macos' ? process.getSystemVersion?.() : release(),
+    },
+    sdkName: 'electron',
+  });
+  if (instance.isDestroyed) return instance;
+  let warned = false;
+  ipcMain.handle(channel, (_, payload) => {
+    const method = methods.find(name => name === payload?.method);
+    if (!method) {
+      if (!warned) console.warn('duckpanel: unknown renderer method');
+      warned = true;
+      return;
+    }
+    const { args } = payload;
+    if (!Array.isArray(args)) return;
+    if (method === 'captureError') {
+      const { name, message, stack } = args[0] ?? {};
+      const error = new Error(message);
+      error.name = name ?? 'Error';
+      error.stack = stack;
+      return instance.captureError(error, args[1]);
+    }
+    return Reflect.apply(instance[method], instance, args);
+  });
+  client = instance;
+
+  let fatal = false;
+  const capture = startCapture({
+    ...options,
+    client: instance,
+    captureErrors: false,
+    environment: options.environment ?? (app.isPackaged === false ? 'development' : 'production'),
+    beforeSend(report) {
+      if (fatal) Object.assign(report, { $handled: false, $fatal: true });
+      return options.beforeSend ? options.beforeSend(report) : report;
+    },
+  });
+  function monitor(error: unknown) {
+    fatal = true;
+    try {
+      capture.captureError(error);
+    } finally {
+      fatal = false;
+    }
+  }
+  if (options.captureErrors !== false) process.on('uncaughtExceptionMonitor', monitor);
+
+  async function beforeQuit(event: Electron.Event) {
+    event.preventDefault();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, 3000); });
+    try {
+      await Promise.race([instance.flush(), deadline]);
+    } catch {
+      // A failed flush must still let the app quit.
+    } finally {
+      clearTimeout(timer);
+      app.quit();
+    }
+  }
+  app.once('before-quit', beforeQuit);
+  const destroy = instance.destroy.bind(instance);
+  instance.destroy = () => {
+    app.off('before-quit', beforeQuit);
+    process.off('uncaughtExceptionMonitor', monitor);
+    if (client === instance) {
+      ipcMain.removeHandler(channel);
+      client = undefined;
+    }
+    destroy();
+  };
+  return instance;
+}

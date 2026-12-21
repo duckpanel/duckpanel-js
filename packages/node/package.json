@@ -1,0 +1,41 @@
+{
+  "name": "@duckpanel/node",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": "./index.js",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test alias.test.mjs",
+    "prepack": "node ../../scripts/package-docs.mjs"
+  },
+  "peerDependencies": {
+    "@duckpanel/server": "^0.1.0"
+  },
+  "devDependencies": {
+    "@duckpanel/server": "file:../server"
+  },
+  "description": "Node.js alias for @duckpanel/server.",
+  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpanel/duckpanel-js.git",
+    "directory": "packages/node"
+  },
+  "author": "duckpanel",
+  "keywords": [
+    "duckpanel",
+    "analytics",
+    "node"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

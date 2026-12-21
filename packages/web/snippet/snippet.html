@@ -1,0 +1,22 @@
+<script>
+  (function (src) {
+    const queue = window.duckpanel = window.duckpanel || [];
+    if (!Array.isArray(queue)) return;
+
+    const methods = [
+      'init', 'track', 'identify', 'register', 'setUserProperties',
+      'setUserPropertiesOnce', 'incrementUserProperty', 'captureError',
+      'reset', 'flush', 'optIn', 'optOut'
+    ];
+    for (const name of methods) {
+      queue[name] = function (...args) {
+        queue.push([name, ...args]);
+      };
+    }
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = src;
+    document.head.appendChild(script);
+  })('/duckpanel.min.js');
+</script>

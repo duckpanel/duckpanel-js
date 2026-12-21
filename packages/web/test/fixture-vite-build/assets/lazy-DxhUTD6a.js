@@ -1,0 +1,1 @@
+function e(){throw Error(`duckpanel fixture: the lazy chunk threw`)}export{e as boom};

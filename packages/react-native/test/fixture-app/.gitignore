@@ -1,0 +1,6 @@
+# A fixture app: what `npm install` and `expo export` produce is never committed.
+node_modules/
+dist/
+.duckpanel/
+.expo/
+expo-env.d.ts

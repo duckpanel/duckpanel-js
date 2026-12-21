@@ -1,0 +1,72 @@
+{
+  "name": "@duckpanel/web",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "The duckpanel web SDK: batching, an offline outbox and a beacon flush.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "duckpanel-upload-sourcemaps": "bin/duckpanel-upload-sourcemaps.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./upload": {
+      "types": "./dist/upload/index.d.ts",
+      "import": "./dist/upload/index.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js"
+    }
+  },
+  "files": [
+    "dist",
+    "bin/duckpanel-upload-sourcemaps.mjs",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "tsup",
+    "prepack": "npm run build && node ../../scripts/package-docs.mjs",
+    "pretest": "npm run build",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "vite": "^8.3.8"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "jsdom": "^26.1.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.0"
+  },
+  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duckpanel/duckpanel-js.git",
+    "directory": "packages/web"
+  },
+  "author": "duckpanel",
+  "keywords": [
+    "duckpanel",
+    "analytics",
+    "web"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

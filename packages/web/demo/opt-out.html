@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Duckpanel opt-out demo</title>
+<h1>Duckpanel opt-out demo</h1>
+<form id="setup">
+  <label>Endpoint <input id="endpoint" value="https://localhost" required></label>
+  <label>Ingest key <input id="key" required></label>
+  <button id="start">Start</button>
+</form>
+<p>Tracking: <output id="state">not started</output></p>
+<p>Requests sent to /v1/batch: <output id="count">0</output></p>
+<fieldset id="actions" disabled>
+  <button id="track">Track an event</button>
+  <button id="out">Opt out</button>
+  <button id="in">Opt in</button>
+  <button id="flush">Flush</button>
+</fieldset>
+
+<script src="../dist/index.global.js"></script>
+<script>
+  const byId = id => document.getElementById(id)
+  let requests = 0
+  let n = 0
+
+  function countBatches(target, method) {
+    const send = target[method].bind(target)
+    target[method] = (url, ...args) => {
+      if (String(url.url ?? url).includes('/v1/batch')) {
+        byId('count').textContent = ++requests
+      }
+      return send(url, ...args)
+    }
+  }
+  countBatches(window, 'fetch')
+  if (navigator.sendBeacon) countBatches(navigator, 'sendBeacon')
+
+  function refresh() {
+    byId('state').textContent = duckpanel.hasOptedOut() ? 'off' : 'on'
+  }
+
+  byId('setup').onsubmit = event => {
+    event.preventDefault()
+    const endpoint = byId('endpoint').value
+    const key = byId('key').value
+    duckpanel.init({key, endpoint, flushAt: 1})
+    byId('actions').disabled = false
+    refresh()
+    localStorage.setItem('demo_endpoint', endpoint)
+    localStorage.setItem('demo_key', key)
+  }
+  byId('track').onclick = () => {
+    n++
+    duckpanel.track('demo_click', {n})
+  }
+  byId('out').onclick = () => duckpanel.optOut()
+  byId('in').onclick = () => duckpanel.optIn()
+  byId('flush').onclick = () => duckpanel.flush()
+  byId('actions').onclick = refresh
+
+  byId('endpoint').value = localStorage.getItem('demo_endpoint') || 'https://localhost'
+  byId('key').value = localStorage.getItem('demo_key') || ''
+  if (localStorage.getItem('demo_endpoint') && byId('key').value) byId('setup').requestSubmit()
+</script>
+</html>

@@ -1,0 +1,103 @@
+# @duckpanel/web
+
+Browser SDK for duckpanel contract 1.2.
+
+## Quick start
+
+```sh
+npm i @duckpanel/web
+```
+
+Replace `PROJECT_KEY` with your project key.
+
+```js
+import * as duckpanel from '@duckpanel/web'
+
+duckpanel.init({ key: 'PROJECT_KEY' })
+```
+
+With just the project key, the SDK sends events to `https://ingest.duckpanel.io`.
+
+## Script tag
+
+Copy `node_modules/@duckpanel/web/dist/duckpanel.min.js` to your site's public directory so it loads at `/duckpanel.min.js`. Choose one of the following examples.
+
+### Plain tag
+
+Set the key on the tag to start the SDK automatically.
+Use `push` for calls that might run before the file loads.
+
+```html
+<script async src="/duckpanel.min.js"
+        data-key="PROJECT_KEY"
+        data-app-version="1.4.0"></script>
+<script>
+  window.duckpanel = window.duckpanel || [];
+  duckpanel.push(['track', 'signup', { plan: 'pro' }]);
+</script>
+```
+
+Only `data-key` is required. Omit `data-endpoint` to use `https://ingest.duckpanel.io`.
+Optional settings include `data-app-version`, `data-environment` (`production`
+or `development`), `data-release`, `data-opt-out-by-default` (`"true"` opts
+out until the user makes a choice) and `data-ttl-days` (a default event
+lifetime of 1 to 3650 whole days).
+
+### Paste-in snippet
+
+For other settings or to call methods directly from the start, paste this
+into `<head>`. Call `init` before tracking. The [readable loader](snippet/snippet.html)
+shows how the snippet loads the same file asynchronously.
+
+```html
+<script>(function(n){const e=window.duckpanel=window.duckpanel||[];if(!Array.isArray(e))return;const s=["init","track","identify","register","setUserProperties","setUserPropertiesOnce","incrementUserProperty","captureError","reset","flush","optIn","optOut"];for(const t of s)e[t]=function(...c){e.push([t,...c])};const r=document.createElement("script");r.async=!0,r.src=n,document.head.appendChild(r)})("/duckpanel.min.js");</script>
+<script>
+  duckpanel.init({ key: 'PROJECT_KEY' });
+  duckpanel.track('signup', { plan: 'pro' });
+</script>
+```
+
+### Before and after loading
+
+Both installs queue early calls and replay them in order. Tag settings take
+effect first, so a second `init` warns and keeps the original settings.
+A failed or unknown call warns and replay continues.
+
+After loading, `window.duckpanel` exposes the full API and `push` runs calls
+immediately. Wait until the SDK loads to await the promise returned by
+`flush()` or read `hasOptedOut()`. The snippet queues `flush()` without
+returning a promise. Only the loaded SDK provides `hasOptedOut()`, which
+cannot be queued. Loading the file twice warns once and skips the second load.
+
+### CDN after the first release
+
+After the first release, you can replace `/duckpanel.min.js` in either
+example with `https://cdn.jsdelivr.net/npm/@duckpanel/web@<version>/dist/duckpanel.min.js`.
+Replace `<version>` with a published version.
+
+## Vite source maps
+
+Import `{ duckpanel }` from `@duckpanel/web/vite`. Add `duckpanel()` to your Vite plugins and set `build.sourcemap` to `'hidden'`. Run `npx duckpanel-upload-sourcemaps --build dist-maps` with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set in your build environment.
+
+## Self-hosting
+
+Pass `endpoint` explicitly. The SDK never reads `DUCKPANEL_ENDPOINT` implicitly.
+This example assumes your runtime or build tool provides `process.env`.
+
+```js
+duckpanel.init({ key: 'PROJECT_KEY', endpoint: process.env.DUCKPANEL_ENDPOINT })
+```
+
+Use an absolute HTTP or HTTPS URL without a query or fragment. The SDK strips
+trailing slashes and keeps the path. For `https://x.example/duckpanel/`, events
+go to `/duckpanel/v1/batch?key=…` and source maps to `/duckpanel/v1/sourcemaps`.
+For the script tag, set `data-endpoint="https://x.example/duckpanel/"`.
+
+A missing, null, empty or whitespace-only endpoint selects the hosted default.
+Any other invalid value leaves the client uninitialised. It ignores calls and
+never falls back to the hosted service. Initialise again with a valid URL
+after this warning.
+
+```text
+duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment
+```

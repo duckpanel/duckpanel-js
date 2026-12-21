@@ -1,0 +1,20 @@
+{
+  "message": "duckpanel fixture: the lazy chunk threw",
+  "frames": [
+    {
+      "file": "lazy-DxhUTD6a.js",
+      "line": 1,
+      "column": 26,
+      "function": "boom",
+      "source": "src/lazy.ts",
+      "sourceLine": 9
+    },
+    {
+      "file": "index-BpQDnU8Y.js",
+      "line": 1,
+      "column": 2371,
+      "source": "src/main.ts",
+      "sourceLine": 6
+    }
+  ]
+}

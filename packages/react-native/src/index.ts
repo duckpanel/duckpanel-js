@@ -1,0 +1,133 @@
+export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
+import { Client, type DuckpanelClient, type InitOptions as WebInitOptions } from '../../web/src/client';
+import { type BeforeSend, startCapture } from './capture';
+import { deviceProps } from './device';
+import { newId } from './ids';
+import { installWebGlobals } from './shim';
+import { expoStorage } from './storage';
+
+declare const __DEV__: boolean | undefined;
+
+export interface InitOptions extends Omit<WebInitOptions, 'captureErrors' | 'release'> {
+  /** `development` in a dev build (`__DEV__`) and `production` otherwise, unless set here. */
+  environment?: 'production' | 'development';
+  /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
+  captureConsole?: boolean;
+  /** Last look at a report: return it, edit it, or `null` to drop it. */
+  beforeSend?: BeforeSend;
+}
+
+/** The web SDK's client, plus what only a phone can do. */
+export interface DuckpanelReactNativeClient extends DuckpanelClient {
+  /** Reports an error the app caught itself, as handled. */
+  captureError(err: unknown, context?: Record<string, unknown>): void;
+  /** Stops the timers and puts back the handler, `fetch` and `console` the SDK wrapped. */
+  destroy(): void;
+}
+
+let last: DuckpanelReactNativeClient | null = null;
+
+/**
+ * Starts the SDK on the phone and returns its client.
+ *
+ * It is the web client underneath — same queue, same outbox, same `$error` report — with
+ * `expo-sqlite`'s synchronous storage so a fatal report reaches the disk before the crash
+ * handler returns, the device's own properties, and error capture on top.
+ */
+export function init(opts: InitOptions): DuckpanelReactNativeClient {
+  if (last) {
+    console.warn('duckpanel: init was already called; the first settings stand');
+    return last;
+  }
+  installWebGlobals();
+
+  const device = deviceProps();
+  const client = new Client({
+    ...opts,
+    // Every id on a phone comes from the SDK's own source, so no path ever reaches for the
+    // app's global `crypto` (`ids.ts`).
+    newId,
+    // The server records this in `sdk.name`, so a phone's report does not claim to be a web page.
+    sdkName: opts.sdkName ?? 'react-native',
+    storage: opts.storage ?? expoStorage(),
+    // The web client's auto props say `$platform: "web"`, `$os: detectOs()`, for every
+    // event including the ones it builds itself (`$identify`, `$set`): the phone's answer
+    // replaces them here, so no path can send a phone's report as a web page's.
+    autoProps: {
+      ...opts.autoProps,
+      $platform: device.$platform,
+      $os: device.$os,
+      ...(device.$locale ? { $locale: device.$locale } : {}),
+    },
+  });
+  if (client.isDestroyed) return client;
+  // Everything the app can read about its own phone, as super properties.
+  client.register(device);
+
+  const capture = startCapture({
+    client,
+    environment: environment(opts.environment),
+    captureConsole: opts.captureConsole,
+    beforeSend: opts.beforeSend,
+  });
+
+  // Whatever a previous launch left queued — a crash before its first flush — goes now.
+  void client.flush();
+
+  const current: DuckpanelReactNativeClient = {
+    track: (event, props, options) => client.track(event, props, options),
+    sendError: (props) => client.sendError(props),
+    captureError: (err, context) => capture.captureError(err, context),
+    trailSnapshot: () => client.trailSnapshot(),
+    register: (props) => client.register(props),
+    identify: (userId) => client.identify(userId),
+    setUserProperties: (props) => client.setUserProperties(props),
+    setUserPropertiesOnce: (props) => client.setUserPropertiesOnce(props),
+    incrementUserProperty: (name, by) => client.incrementUserProperty(name, by),
+    // A logout clears both trails: the client's own and the capture's (screens, console
+    // lines, failed requests), so a report under the new id never carries the old user's.
+    // The client's reset also drops every super property, the phone's own among them: they
+    // describe the device, not the user, so they go straight back.
+    reset: () => {
+      client.reset();
+      client.register(deviceProps());
+      capture.reset();
+    },
+    // The phone capture keeps its own crumbs, so clear them on both transitions.
+    optOut: () => {
+      client.optOut();
+      capture.reset();
+    },
+    optIn: () => {
+      client.optIn();
+      // An opted-out start dropped the device properties registered at init.
+      client.register(deviceProps());
+      capture.reset();
+    },
+    hasOptedOut: () => client.hasOptedOut(),
+    flush: () => client.flush(),
+    distinctId: () => client.distinctId(),
+    destroy: () => {
+      if (last !== current) return;
+      last = null;
+      capture.stop();
+      client.destroy();
+    },
+  };
+  last = current;
+  return current;
+}
+
+export { addCrumb } from './capture';
+export type { BeforeSend } from './capture';
+export { deviceProps, debugId } from './device';
+export { expoStorage } from './storage';
+export { useDuckpanelScreens } from './screens';
+export type { KeyValueStorage } from '../../web/src/storage';
+export type { DuckpanelClient } from '../../web/src/client';
+
+/** A dev build counts as `development`: a report from a phone at a desk is not a production one. */
+function environment(chosen: 'production' | 'development' | undefined): 'production' | 'development' {
+  if (chosen) return chosen;
+  return typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production';
+}

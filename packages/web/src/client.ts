@@ -1,0 +1,570 @@
+import { resolveEndpoint } from '../../internal/endpoint';
+import { backoff, clamp, encodeBatch } from '../../internal/wire';
+import { autoProps } from './auto';
+import { captureFor } from './errors/capture';
+import { ERROR_EVENT, MAX_REPORT_BYTES, type BeforeSend, holdToBudget } from './errors/report';
+import { type Crumb, Trail, byteLength } from './errors/trail';
+import { type KeyValueStorage, defaultStorage, memoryStorage } from './storage';
+import { send } from './transport';
+import { type Ttl, eventTtlDays, validTtl } from './ttl';
+import { validateEvent } from './validate';
+import { SDK_NAME, SDK_VERSION } from './version';
+
+export interface InitOptions {
+  /** The project's ingest key. */
+  key: string;
+  /** The server's base URL: batches go to `${endpoint}/v1/batch`. A trailing `/` is ignored. */
+  endpoint?: string | null;
+  /** @internal */
+  requestTimeoutMs?: number;
+  /**
+   * How long everything this client sends is kept: any mix of `months`, `weeks` and `days`,
+   * adding up to 1 to 3650 days, counted from each event's own time. A `track` call's own `ttl`
+   * can only shorten it. Absent leaves every event without one. An invalid value warns and is
+   * ignored.
+   */
+  ttl?: Ttl;
+  /** Starts opted out until `optIn()`, for apps that ask for consent first. A saved choice wins. */
+  optOutByDefault?: boolean;
+  /** Reported as `$app_version`; optional. */
+  appVersion?: string;
+  /** How many queued events trigger a batch. */
+  flushAt?: number;
+  /** How long queued events wait before a batch. */
+  flushIntervalMs?: number;
+  /** Queue plus outbox cap; the oldest events go once it is passed. */
+  maxQueuedEvents?: number;
+  /** Where to persist. Defaults to localStorage with an in-memory fallback. */
+  storage?: KeyValueStorage;
+  /**
+   * The SDK's name in the batch (`sdk.name`). `web` unless a wrapper says otherwise: the
+   * React Native SDK, which is this client on a phone (Plan 9), sends `react-native`.
+   */
+  sdkName?: string;
+  /**
+   * Props merged over the auto props, for a runtime that is not a browser: the React Native
+   * SDK replaces `$platform` / `$os` here, because `auto.ts` can only answer "a web page".
+   * They sit under the caller's own props, as the auto props always do.
+   */
+  autoProps?: Record<string, unknown>;
+  /**
+   * How a fresh id is minted: the distinct id, the anonymous id, the session id, `batch_id`.
+   * Defaults to the browser's `crypto.randomUUID`, read at each call. The React Native SDK
+   * passes its own source, because a phone's runtime may have no `crypto` at all — and its
+   * `crypto` is the app's, not this SDK's to complete (Plan 9, decision 8a).
+   */
+  newId?: () => string;
+  /** Report the page's uncaught errors and unhandled rejections. On by default (§7.1). */
+  captureErrors?: boolean;
+  /** `development` when the page is served from this machine, unless this says otherwise. */
+  environment?: 'production' | 'development';
+  /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
+  captureConsole?: boolean;
+  /** Last look at a report: return it, edit it, or `null` to drop it. */
+  beforeSend?: BeforeSend;
+  /** `<app version>+<build>`, sent with each report as `$release`. */
+  release?: string;
+}
+
+/** Options for one `track` call. */
+export interface TrackOptions {
+  /** How long this event is kept (`months`, `weeks`, `days`); with an init `ttl` the shorter wins. */
+  ttl?: Ttl;
+}
+
+export interface DuckpanelClient {
+  readonly isDestroyed?: boolean;
+  track(event: string, props?: Record<string, unknown>, options?: TrackOptions): void;
+  /**
+   * Queues an `$error` report through the normal queue and outbox. Internal: the error
+   * core builds the props (`errors/report.ts`); an app tracks events, never reports.
+   */
+  sendError(props: Record<string, unknown>): void;
+  /**
+   * Reports an error the app caught itself, as handled. `init` wires it to the page's capture
+   * (Plan 10); reporting is never the app's job to build (§7.1).
+   */
+  captureError(err: unknown, context?: Record<string, unknown>): void;
+  /** The recent crumbs, oldest first: what a report's `$trail` is built from. */
+  trailSnapshot(): Crumb[];
+  register(props: Record<string, unknown>): void;
+  identify(userId: string): void;
+  setUserProperties(props: Record<string, unknown>): void;
+  setUserPropertiesOnce(props: Record<string, unknown>): void;
+  incrementUserProperty(name: string, by?: number): void;
+  optOut(): void;
+  optIn(): void;
+  hasOptedOut(): boolean;
+  reset(): void;
+  flush(): Promise<void>;
+  distinctId(): string;
+}
+
+/** One event as it waits in the queue: already carrying every property it will send. */
+interface QueuedEvent {
+  event: string;
+  time: number;
+  distinct_id: string;
+  props: Record<string, unknown>;
+  /** Kept beside `props`, never inside it; absent when the event has no lifetime. */
+  ttl_days?: number;
+}
+
+/** One built batch: the body is final, so a retry resends exactly the same bytes. */
+interface OutboxEntry {
+  batch_id: string;
+  body: string;
+  attempts: number;
+  next_at: number;
+  count: number;
+}
+
+const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
+export class Client implements DuckpanelClient {
+  private readonly key: string;
+  private readonly requestTimeoutMs?: number;
+  private readonly endpoint: string;
+  private readonly flushAt: number;
+  private readonly maxQueuedEvents: number;
+  private readonly storage: KeyValueStorage;
+  private readonly sdkName: string;
+  private readonly prefix: string;
+  private readonly auto: Record<string, unknown>;
+  private readonly newId: () => string;
+  /** The init-level lifetime every event gets; `undefined` when none was set. */
+  private readonly ttl: Ttl | undefined;
+
+  private distinct: string;
+  /** The install's anonymous id: the same as `distinct` until `identify` separates them. */
+  private anon: string;
+
+  private superProps: Record<string, unknown>;
+  /** What the app did recently, for the next report's `$trail`. */
+  private trail = new Trail();
+  private queue: QueuedEvent[];
+  private outbox: OutboxEntry[];
+  private dropped: number;
+  private optedOut: boolean;
+  private destroyed = false;
+
+  private sessionId: string;
+  private lastTrackAt = Date.now();
+  private sending: Promise<void> = Promise.resolve();
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private flushTimer?: ReturnType<typeof setInterval>;
+
+  constructor(opts: InitOptions) {
+    this.key = opts.key;
+    this.requestTimeoutMs = opts.requestTimeoutMs;
+    const endpoint = resolveEndpoint(opts.endpoint);
+    this.endpoint = endpoint ?? '';
+    // A refused instance must never read or drain a previous session's outbox.
+    if (!endpoint) {
+      this.destroyed = true;
+      opts = { key: opts.key, storage: memoryStorage(), newId: () => '', optOutByDefault: true };
+    }
+    this.flushAt = clamp('flush_at', opts.flushAt ?? 50, 1, 500);
+    this.maxQueuedEvents = clamp('max_queued_events', opts.maxQueuedEvents ?? 10_000, 100, 100_000);
+    this.storage = opts.storage ?? defaultStorage();
+    this.sdkName = opts.sdkName ?? SDK_NAME;
+    this.prefix = `dp_${opts.key}_`;
+    this.auto = { ...autoProps(opts.appVersion), ...opts.autoProps };
+    this.newId = opts.newId ?? browserId;
+    this.ttl = validTtl(opts.ttl, Date.now());
+    this.sessionId = this.newId();
+
+    [this.distinct, this.anon] = this.loadIds();
+    this.superProps = this.read('super', {});
+    this.queue = this.read('queue', []);
+    this.outbox = this.read<OutboxEntry[]>('outbox', []).map((entry) => ({ ...entry, next_at: 0 }));
+    this.dropped = this.read('dropped', 0);
+    const choice = this.read<'out' | 'in' | null>('opt', null);
+    this.optedOut = choice === null ? opts.optOutByDefault ?? false : choice === 'out';
+    if (this.optedOut) this.clearPending();
+
+    if (this.destroyed) return;
+    const interval = clamp('flush_interval', opts.flushIntervalMs ?? 10_000, 1_000, 600_000);
+    this.flushTimer = setInterval(() => void this.flush(), interval);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    // `window` alone does not mean a browser: React Native's `window` is the global object
+    // and has no DOM events, so the capability is what is checked.
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', this.onPageHide);
+    }
+    // Batches left behind by the last page load are due immediately.
+    if (this.outbox.length > 0) void this.enqueueSend(false);
+  }
+
+  track(event: string, props: Record<string, unknown> = {}, options?: TrackOptions): void {
+    if (this.optedOut) return;
+    if (event === ERROR_EVENT) {
+      console.warn(`duckpanel: ${ERROR_EVENT} is the SDK's own report name, ignored`);
+      return;
+    }
+    const reason = validateEvent(event, this.mergedProps(props));
+    if (reason) {
+      this.dropped += 1;
+      this.write('dropped', this.dropped);
+      console.warn(`duckpanel: ${reason}; event dropped`);
+      return;
+    }
+    this.trail.add({ t: Date.now(), kind: 'event', message: event, data: props });
+    this.enqueue(event, props, true, this.ttlFor(event, Date.now(), options));
+  }
+
+  sendError(props: Record<string, unknown>): void {
+    if (this.optedOut) return;
+    // The wire holds the *merged* props to 64 KiB, and refuses the whole batch over it: the
+    // report gives up trail and frames for the props the client puts around it. Super props
+    // too big to leave any room (an app's mistake) are left off this one event, so the report
+    // and the events queued beside it still arrive.
+    const report = { ...props };
+    const around = { ...this.superProps, ...this.auto, $session_id: this.sessionId };
+    holdToBudget(report, MAX_REPORT_BYTES - sizeOf(around));
+    const fits = sizeOf({ ...around, ...report }) <= MAX_REPORT_BYTES;
+    this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()));
+  }
+
+  trailSnapshot(): Crumb[] {
+    return this.trail.snapshot();
+  }
+
+  captureError(err: unknown, context?: Record<string, unknown>): void {
+    captureFor(this)?.captureError(err, context);
+  }
+
+  /**
+   * The days an event at `time` carries: the SDK's own `$` events (and `$error`) have no
+   * per-call option and keep the init value; any other event sends the shorter of the two, when
+   * both are given. An invalid value has already warned and counts as absent.
+   */
+  private ttlFor(event: string, time: number, options?: TrackOptions): number | undefined {
+    const init = this.ttl === undefined ? undefined : eventTtlDays(this.ttl, time);
+    if (event.startsWith('$')) return init;
+    const ttl = validTtl(options?.ttl, time);
+    const own = ttl === undefined ? undefined : eventTtlDays(ttl, time);
+    if (own === undefined) return init;
+    if (init === undefined) return own;
+    return Math.min(own, init);
+  }
+
+  // Auto and session properties sit under the caller's, so the caller always wins.
+  private mergedProps(props: Record<string, unknown>, withSuper = true) {
+    return {
+      ...(withSuper ? this.superProps : {}),
+      ...this.auto,
+      $session_id: this.sessionId,
+      ...props,
+    };
+  }
+
+  /** The one queue path: `track` and `sendError` differ only in their name and their trail. */
+  private enqueue(
+    event: string,
+    props: Record<string, unknown>,
+    withSuper = true,
+    ttlDays?: number,
+  ): void {
+    const now = Date.now();
+    if (now - this.lastTrackAt > SESSION_TIMEOUT_MS) this.sessionId = this.newId();
+    this.lastTrackAt = now;
+
+    this.queue.push({
+      event,
+      time: now,
+      distinct_id: this.distinct,
+      props: this.mergedProps(props, withSuper),
+      ...(ttlDays === undefined ? {} : { ttl_days: ttlDays }),
+    });
+
+    const before = this.dropped;
+    this.trim();
+    if (this.dropped !== before) this.write('dropped', this.dropped);
+    this.write('queue', this.queue);
+
+    if (this.queue.length >= this.flushAt) void this.enqueueSend(this.buildBatch());
+  }
+
+  register(props: Record<string, unknown>): void {
+    if (this.optedOut) return;
+    this.superProps = { ...this.superProps, ...props };
+    this.write('super', this.superProps);
+  }
+
+  /**
+   * Names the person behind this install: an `$identify` event linking the anonymous id
+   * to `userId`, which every later event carries. The same id twice sends nothing.
+   */
+  identify(userId: string): void {
+    if (this.optedOut) return;
+    if (!userId) {
+      console.warn('duckpanel: identify() needs a user id, ignored');
+      return;
+    }
+    if (userId === this.distinct) return;
+    this.distinct = userId;
+    this.write('distinct_id', this.distinct);
+    this.track('$identify', { $anon_distinct_id: this.anon });
+  }
+
+  /** Nested under `$set` so a user property can never collide with an auto prop. */
+  setUserProperties(props: Record<string, unknown>): void {
+    this.track('$set', { $set: props });
+  }
+
+  setUserPropertiesOnce(props: Record<string, unknown>): void {
+    this.track('$set_once', { $set_once: props });
+  }
+
+  incrementUserProperty(name: string, by = 1): void {
+    this.track('$add', { $add: { [name]: by } });
+  }
+
+  /**
+   * A logout: a new anonymous id, no super properties, a new session, and an empty trail.
+   * The queue and the outbox stay, because they belong to the id that is going away and are
+   * still sent — but a crumb from before the logout must not travel with a report under the
+   * new id.
+   */
+  reset(): void {
+    this.anon = this.newId();
+    this.distinct = this.anon;
+    this.superProps = {};
+    this.clearTrail();
+    this.sessionId = this.newId();
+    this.lastTrackAt = Date.now();
+    this.write('distinct_id', this.distinct);
+    this.write('anon_id', this.anon);
+    this.write('super', this.superProps);
+  }
+
+  optOut(): void {
+    this.optedOut = true;
+    this.clearPending();
+    this.write('opt', 'out');
+    this.clearTrail();
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
+  optIn(): void {
+    if (this.destroyed) return;
+    this.optedOut = false;
+    this.write('opt', 'in');
+    this.clearTrail();
+  }
+
+  hasOptedOut(): boolean {
+    return this.optedOut;
+  }
+
+  private clearPending(): void {
+    this.queue = [];
+    this.outbox = [];
+    this.dropped = 0;
+    this.write('queue', this.queue);
+    this.write('outbox', this.outbox);
+    this.write('dropped', this.dropped);
+  }
+
+  private clearTrail(): void {
+    this.trail = new Trail();
+    // The capture's own crumbs (screens, failed requests, log lines) go with it.
+    captureFor(this)?.reset();
+  }
+
+  flush(): Promise<void> {
+    return this.enqueueSend(this.buildBatch());
+  }
+
+  distinctId(): string {
+    return this.distinct;
+  }
+
+  get isDestroyed(): boolean {
+    return this.destroyed;
+  }
+
+  /** Stops the timers and the page listeners, and the capture's. Nothing is sent after this. */
+  destroy(): void {
+    this.destroyed = true;
+    captureFor(this)?.stop();
+    clearInterval(this.flushTimer);
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', this.onPageHide);
+    }
+  }
+
+  /** Moves a batch off the queue and into the outbox, which is persisted before sending. */
+  private buildBatch(): boolean {
+    if (this.optedOut || this.queue.length === 0) return false;
+    const events = this.queue.splice(0, this.flushAt);
+    const batch_id = this.newId();
+    let body: string;
+    try {
+      body = encodeBatch(batch_id, this.sdkName, SDK_VERSION, this.dropped, events);
+    } catch {
+      // A prop JSON cannot encode (a cycle, a BigInt) must never throw into the app:
+      // the batch goes unsent, and the events it held are counted as lost.
+      this.dropped += events.length;
+      this.write('dropped', this.dropped);
+      this.write('queue', this.queue);
+      return false;
+    }
+
+    if (this.dropped > 0) {
+      this.dropped = 0;
+      this.write('dropped', 0);
+    }
+    this.outbox.push({ batch_id, body, attempts: 0, next_at: 0, count: events.length });
+    this.write('queue', this.queue);
+    this.write('outbox', this.outbox);
+    return true;
+  }
+
+  /** Serializes sends, so two flushes can never race the same batch to the server. */
+  private enqueueSend(built: boolean): Promise<void> {
+    if (built || this.outbox.length > 0) {
+      this.sending = this.sending.then(() => this.sendOutbox()).catch(() => {});
+    }
+    return this.sending;
+  }
+
+  private async sendOutbox(): Promise<void> {
+    for (const entry of [...this.outbox]) {
+      // An opt-out followed by opt-in during the previous send invalidates this snapshot.
+      if (this.destroyed || this.optedOut || !this.outbox.includes(entry)) continue;
+      if (Date.now() < entry.next_at) continue;
+      const result = await send(this.endpoint, this.key, entry.body, { beacon: false, requestTimeoutMs: this.requestTimeoutMs });
+      if (result !== 'retry') {
+        this.remove(entry);
+      } else {
+        // `attempts` counts the retries already made, so the first wait is 1s.
+        entry.next_at = Date.now() + backoff(entry.attempts);
+        entry.attempts += 1;
+      }
+      this.write('outbox', this.outbox);
+    }
+    this.scheduleRetry();
+  }
+
+  private remove(entry: OutboxEntry): void {
+    this.outbox = this.outbox.filter((candidate) => candidate !== entry);
+  }
+
+  private scheduleRetry(): void {
+    if (this.destroyed) return;
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+    const now = Date.now();
+    const due = this.outbox.reduce<number | undefined>(
+      (earliest, entry) => (entry.next_at > now && (earliest === undefined || entry.next_at < earliest)
+        ? entry.next_at
+        : earliest),
+      undefined,
+    );
+    if (due === undefined) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.enqueueSend(false);
+    }, due - now);
+  }
+
+  /** The tab is going away: one more batch, then beacon everything that is still pending. */
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') this.beaconOutbox();
+  };
+
+  private readonly onPageHide = (): void => {
+    this.beaconOutbox();
+  };
+
+  private beaconOutbox(): void {
+    if (this.optedOut) return;
+    this.buildBatch();
+    // The outbox keeps the batches: a later fetch acknowledges them, and the server
+    // dedupes whatever the beacon already delivered.
+    for (const entry of [...this.outbox]) {
+      void send(this.endpoint, this.key, entry.body, { beacon: true, requestTimeoutMs: this.requestTimeoutMs });
+    }
+  }
+
+  /**
+   * Drops the oldest data once the cap is passed, counting what went: the oldest
+   * built batches first, then the oldest queued events. A batch goes whole, so an
+   * eviction can land below the cap.
+   */
+  private trim(): void {
+    let total = this.queue.length + this.outbox.reduce((sum, entry) => sum + entry.count, 0);
+    const batches = this.outbox.length;
+    while (total > this.maxQueuedEvents && this.outbox.length > 0) {
+      const oldest = this.outbox.shift();
+      if (!oldest) break;
+      this.dropped += oldest.count;
+      total -= oldest.count;
+    }
+    while (total > this.maxQueuedEvents && this.queue.length > 0) {
+      this.queue.shift();
+      this.dropped += 1;
+      total -= 1;
+    }
+    // An eviction has to reach storage too, or a closed tab resurrects the batch.
+    if (this.outbox.length !== batches) this.write('outbox', this.outbox);
+  }
+
+  /**
+   * `[distinct, anon]`, each under its own key: a reload after `identify` keeps the user
+   * id and still knows the install's anonymous id, which a later identify and `reset`
+   * both need. An install from before `identify` existed is its own anonymous id.
+   */
+  private loadIds(): [string, string] {
+    const stored = this.read<string | null>('distinct_id', null);
+    const distinct = stored || this.newId();
+    if (!stored) this.write('distinct_id', distinct);
+
+    const storedAnon = this.read<string | null>('anon_id', null);
+    const anon = storedAnon || distinct;
+    if (!storedAnon) this.write('anon_id', anon);
+    return [distinct, anon];
+  }
+
+  private read<T>(name: string, fallback: T): T {
+    try {
+      const raw = this.storage.get(this.prefix + name);
+      return raw === null ? fallback : (JSON.parse(raw) as T);
+    } catch {
+      return fallback;
+    }
+  }
+
+  private write(name: string, value: unknown): void {
+    try {
+      this.storage.set(this.prefix + name, JSON.stringify(value));
+    } catch {
+      // A full or blocked storage must not break the app: the in-memory state goes on.
+    }
+  }
+}
+
+/** The browser's own source, read at each call: a global may be gone or replaced later. */
+function browserId(): string {
+  return globalThis.crypto.randomUUID();
+}
+
+/** Props' size on the wire, in bytes; one that cannot encode counts as too big to send. */
+function sizeOf(props: Record<string, unknown>): number {
+  try {
+    return byteLength(JSON.stringify(props));
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
