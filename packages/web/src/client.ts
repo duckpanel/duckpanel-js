@@ -754,10 +754,18 @@ export class Client implements DuckpanelClient {
     this.endSummary();
     this.sendVitals();
     this.buildBatch();
-    // The outbox keeps the batches: a later fetch acknowledges them, and the server
-    // dedupes whatever the beacon already delivered.
+    // Native sendBeacon only confirms queueing. The keepalive fetch fallback
+    // gets a server response, so a following flush must wait for its acknowledgement.
+    const native = typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function';
     for (const entry of [...this.outbox]) {
-      void send(this.endpoint, this.key, entry.body, { beacon: true, requestTimeoutMs: this.requestTimeoutMs });
+      const pending = send(this.endpoint, this.key, entry.body, { beacon: true, requestTimeoutMs: this.requestTimeoutMs });
+      if (!native) {
+        this.sending = Promise.all([this.sending, pending]).then(([, result]) => {
+          if (result === 'retry' || !this.outbox.includes(entry)) return;
+          this.remove(entry);
+          this.write('outbox', this.outbox);
+        }).catch(() => {});
+      }
     }
   }
 

@@ -124,3 +124,19 @@ test('disabled skips construction and manual recording', () => {
   expect(construct).not.toHaveBeenCalled();
   expect(hide()).toEqual([]);
 });
+
+test.each([[204, 1], [503, 2]] as const)('background then flush retries vitals only if needed (keepalive status %i)', async (status, attempts) => {
+  const post = vi.fn(async () => new Response(null, { status: 204 }));
+  post.mockResolvedValueOnce(new Response(null, { status }));
+  vi.stubGlobal('fetch', post);
+  start();
+  vi.stubGlobal('navigator', { ...navigator, sendBeacon: undefined });
+  history.pushState({}, '', '/p/42?x=1');
+  client.recordVitals({ lcp: 1200.4, fcp: 800, cls: 0.1234 });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(JSON.parse(client['outbox'][0]!.body).events).toMatchObject([{ event: '$web_vitals' }]);
+  await client.flush();
+  expect(post).toHaveBeenCalledTimes(attempts);
+  expect(client['outbox']).toEqual([]);
+});
