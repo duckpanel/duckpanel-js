@@ -16,6 +16,8 @@ duckpanel.init({ key: 'PROJECT_KEY' })
 
 With just the project key, the SDK sends events to `https://ingest.duckpanel.io`.
 
+The web SDK automatically measures [screen loads, web vitals, network requests and Chromium hangs](packages/web/README.md#what-each-kind-needs).
+
 **Without a bundler**
 
 Copy `node_modules/@duckpanel/web/dist/duckpanel.min.js` to your site's public directory so it loads at `/duckpanel.min.js`.

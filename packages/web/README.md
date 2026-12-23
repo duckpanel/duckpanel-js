@@ -26,6 +26,23 @@ of them. Browser navigation automatically replaces ID-like path segments with `*
 
 ## Performance
 
+### What each kind needs
+
+React, Vue, Angular and Svelte get all supported measurements through `init`.
+The [plain script tag](#plain-tag) uses the defaults. To customise them, pass
+`performance` to `init` in the [paste-in snippet](#paste-in-snippet).
+
+| Kind | Web support | What it needs |
+| --- | --- | --- |
+| Screen load | Yes | A visible page, a manual or automatic `screen()` call and `requestAnimationFrame`. |
+| Web vitals | Yes | Browser performance entries for each metric. |
+| Network | Yes | HTTP or HTTPS requests through `fetch` or `XMLHttpRequest`. |
+| Hangs | Duration only | Long Tasks API support (Chromium only). |
+| App start | N/A | On the web, TTFB, FCP and LCP measure page startup. |
+| Frame stats | Cannot measure | Browsers lack consistent frame timings across engines. INP measures responsiveness. |
+
+### Automatic measurements
+
 On visible pages, `$screen_load` measures the time from `screen()` to just after the next
 paint. Browser history changes trigger this automatically when the normalized route changes.
 Set `performance: { screenLoad: false }` to disable screen load measurements.
@@ -42,7 +59,8 @@ segments become `*`. If the location is unavailable, the path defaults to `/`.
   shifts after recent input. The SDK reports thousandths of a point.
 - **INP** (interaction to next paint) records the worst interaction seen. This matches
   the usual calculation below 50 interactions. The SDK keeps the slowest interaction
-  instead of excluding one per 50, so longer visits can report a higher value.
+  instead of excluding one per 50, so visits with 50 or more interactions can report
+  a higher value.
 
 All timings are in milliseconds. Web vitals ignore `performanceSampleRate`.
 Set `performance: { webVitals: false }` to disable them.

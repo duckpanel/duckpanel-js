@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The web SDK now reports `$screen_load`, `$web_vitals`, `$network_stats` and `$hang` (Chromium only). Use `networkName` to group or omit requests and `hangThresholdMs` to set the hang threshold.
+- `reset()` now keeps the current screen. Web history changes that resolve to the current screen name no longer add duplicate breadcrumbs or screen loads.
 - Added `time(name)` and `timeEnd(name, props?)` for custom timings, and `screen(name)` to set the current screen.
 - Error reports now include `$mechanism` and, when known, `$screen_name`. Web route breadcrumbs use normalised paths.
 - `track()` now refuses the reserved performance event names `$timing`, `$app_start`, `$screen_load`, `$web_vitals`, `$hang`, `$frame_stats` and `$network_stats`.
