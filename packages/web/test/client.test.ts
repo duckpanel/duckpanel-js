@@ -1261,3 +1261,86 @@ test('only the first batch built after 50 drops reports them', async () => {
   expect(first.sdk.dropped).toBe(50);
   expect(second.sdk.dropped).toBeUndefined();
 });
+
+test('timings include only performance properties and the init lifetime', async () => {
+  const fetch = stubFetch();
+  let now = 0;
+  const client = makeClient({
+    clock: () => now, ttl: { days: 3 },
+    autoProps: { $browser: 'b', $screen: 's', $locale: 'l', $os: 'os', $os_version: '1' },
+  });
+  client.register({ plan: 'pro', $platform: 'super' });
+  client.time('checkout');
+  now += 1234;
+  client.timeEnd('checkout', { cart: 3 });
+  expect(client.trailSnapshot()).toEqual([]);
+  await client.flush();
+  expect((await bodies(fetch))[0].events).toEqual([expect.objectContaining({
+    event: '$timing', ttl_days: 3,
+    props: {
+      $platform: 'web', $session_id: expect.any(String), $os: 'os', $os_version: '1',
+      $name: 'checkout', $duration_ms: 1234, cart: 3,
+    },
+  })]);
+});
+
+test('timers restart even at capacity and reject extra or missing names', async () => {
+  const fetch = stubFetch();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let now = 0;
+  const client = makeClient({ clock: () => now });
+  for (let i = 0; i < 100; i++) client.time(String(i));
+  client.time('extra');
+  expect(warn).toHaveBeenCalledTimes(1);
+  client.timeEnd('extra');
+  expect(warn).toHaveBeenCalledTimes(2);
+  now = 20;
+  client.time('0');
+  expect(warn).toHaveBeenCalledTimes(3);
+  now += 1.6;
+  client.timeEnd('0');
+  await client.flush();
+  expect((await bodies(fetch))[0].events).toMatchObject([{ props: { $name: '0', $duration_ms: 2 } }]);
+});
+
+test('invalid names, excessive durations and invalid timing props drop only that timing', async () => {
+  const fetch = stubFetch();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let now = 0;
+  const client = makeClient({ clock: () => now });
+  for (const name of ['', 42 as unknown as string, 'a'.repeat(256)]) {
+    client.time(name);
+    client.timeEnd(name);
+  }
+  expect(warn).toHaveBeenCalledTimes(6);
+  client.time('slow');
+  now += 86_400_001;
+  client.timeEnd('slow');
+  expect(warn).toHaveBeenCalledTimes(7);
+  for (const key of ['$x', '$name', '$duration_ms', 'oversized']) {
+    client.time('bad');
+    client.timeEnd('bad', { [key]: key === 'oversized' ? 'a'.repeat(8193) : 1 });
+  }
+  expect(warn).toHaveBeenCalledTimes(11);
+  client.time('ok');
+  client.timeEnd('ok');
+  await client.flush();
+  expect((await bodies(fetch))[0].events).toMatchObject([{ props: { $name: 'ok' } }]);
+});
+
+test('opt-out clears timers and silently ignores timing calls', async () => {
+  const fetch = stubFetch();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const client = makeClient({ clock: () => 0 });
+  client.time('before');
+  client.optOut();
+  client.time('');
+  client.time('during');
+  client.timeEnd('missing');
+  expect(warn).not.toHaveBeenCalled();
+  client.optIn();
+  client.timeEnd('before');
+  client.timeEnd('during');
+  await client.flush();
+  expect(fetch).not.toHaveBeenCalled();
+});

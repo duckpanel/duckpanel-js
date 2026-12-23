@@ -48,6 +48,14 @@ function active(call: string): Client | undefined {
   }
 }
 
+export function time(name: string): void {
+  active('time')?.time(name);
+}
+
+export function timeEnd(name: string, props?: Record<string, unknown>): void {
+  active('timeEnd')?.timeEnd(name, props);
+}
+
 export function track(
   event: string,
   props?: Record<string, unknown>,

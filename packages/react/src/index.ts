@@ -31,6 +31,8 @@ export function DuckpanelProvider({ options, children }: ProviderProps) {
 // Web exposes the public operations before init, but not the client internals.
 const fallbackClient: DuckpanelClient = {
   track: web.track,
+  time: web.time,
+  timeEnd: web.timeEnd,
   captureError: web.captureError,
   register: web.register,
   identify: web.identify,

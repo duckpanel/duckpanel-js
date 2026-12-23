@@ -17,6 +17,8 @@ export interface InitOptions {
   endpoint?: string | null;
   /** @internal */
   requestTimeoutMs?: number;
+  /** @internal */
+  clock?: () => number;
   /**
    * How long everything this client sends is kept: any mix of `months`, `weeks` and `days`,
    * adding up to 1 to 3650 days, counted from each event's own time. A `track` call's own `ttl`
@@ -74,6 +76,8 @@ export interface TrackOptions {
 
 export interface DuckpanelClient {
   readonly isDestroyed?: boolean;
+  time(name: string): void;
+  timeEnd(name: string, props?: Record<string, unknown>): void;
   track(event: string, props?: Record<string, unknown>, options?: TrackOptions): void;
   /**
    * Queues an `$error` report through the normal queue and outbox. Internal: the error
@@ -121,6 +125,8 @@ interface OutboxEntry {
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 export class Client implements DuckpanelClient {
+  private readonly timers = new Map<string, number>();
+  private readonly clock: () => number;
   private readonly key: string;
   private readonly requestTimeoutMs?: number;
   private readonly endpoint: string;
@@ -155,6 +161,7 @@ export class Client implements DuckpanelClient {
 
   constructor(opts: InitOptions) {
     this.key = opts.key;
+    this.clock = opts.clock ?? (() => performance.now());
     this.requestTimeoutMs = opts.requestTimeoutMs;
     const endpoint = resolveEndpoint(opts.endpoint);
     this.endpoint = endpoint ?? '';
@@ -214,6 +221,67 @@ export class Client implements DuckpanelClient {
     this.enqueue(event, props, true, this.ttlFor(event, Date.now(), options));
   }
 
+  time(name: string): void {
+    if (this.optedOut || this.destroyed) return;
+    if (validateEvent(name, {})) {
+      console.warn('duckpanel: timer name must contain 1 to 255 characters');
+      return;
+    }
+    if (this.timers.has(name)) {
+      console.warn('duckpanel: timer already running, restarting');
+    } else if (this.timers.size >= 100) {
+      console.warn('duckpanel: already running 100 timers');
+      return;
+    }
+    this.timers.set(name, this.clock());
+  }
+
+  timeEnd(name: string, props?: Record<string, unknown>): void {
+    if (this.optedOut || this.destroyed) return;
+    const start = this.timers.get(name);
+    if (start === undefined) {
+      console.warn('duckpanel: timer is not running');
+      return;
+    }
+    this.timers.delete(name);
+    const duration = Math.round(this.clock() - start);
+    if (!Number.isFinite(duration) || duration < 0 || duration > 86_400_000) {
+      console.warn('duckpanel: timer duration outside 0 to 24 hours');
+      return;
+    }
+    this.queuePerformance('$timing', { $name: name, $duration_ms: duration }, props);
+  }
+
+  private queuePerformance(
+    event: string,
+    fields: Record<string, unknown>,
+    caller: Record<string, unknown> = {},
+  ): void {
+    if (this.optedOut || this.destroyed) return;
+    if (Object.keys(caller ?? {}).some(key => key.startsWith('$'))) {
+      console.warn('duckpanel: timing properties cannot start with $');
+      return;
+    }
+    const props: Record<string, unknown> = {};
+    for (const key of ['$platform', '$os', '$os_version', '$app_version', '$device_model']) {
+      if (key in this.auto) props[key] = this.auto[key];
+    }
+    const now = Date.now();
+    const summary = event === '$frame_stats' || event === '$network_stats';
+    if (!summary) props.$session_id = this.sessionId;
+    const merged = { ...props, ...caller, ...fields };
+    const reason = validateEvent(event, merged);
+    if (reason) {
+      console.warn(`duckpanel: ${reason}; event dropped`);
+      return;
+    }
+    if (!summary) {
+      this.touchSession(now);
+      merged.$session_id = this.sessionId;
+    }
+    this.queueEvent(event, merged, now, this.ttlFor(event, now));
+  }
+
   sendError(props: Record<string, unknown>): void {
     if (this.optedOut) return;
     // The wire holds the *merged* props to 64 KiB, and refuses the whole batch over it: the
@@ -260,7 +328,6 @@ export class Client implements DuckpanelClient {
     };
   }
 
-  /** The one queue path: `track` and `sendError` differ only in their name and their trail. */
   private enqueue(
     event: string,
     props: Record<string, unknown>,
@@ -268,14 +335,21 @@ export class Client implements DuckpanelClient {
     ttlDays?: number,
   ): void {
     const now = Date.now();
+    this.touchSession(now);
+    this.queueEvent(event, this.mergedProps(props, withSuper), now, ttlDays);
+  }
+
+  private touchSession(now: number): void {
     if (now - this.lastTrackAt > SESSION_TIMEOUT_MS) this.sessionId = this.newId();
     this.lastTrackAt = now;
+  }
 
+  private queueEvent(event: string, props: Record<string, unknown>, now: number, ttlDays?: number): void {
     this.queue.push({
       event,
       time: now,
       distinct_id: this.distinct,
-      props: this.mergedProps(props, withSuper),
+      props,
       ...(ttlDays === undefined ? {} : { ttl_days: ttlDays }),
     });
 
@@ -342,6 +416,7 @@ export class Client implements DuckpanelClient {
 
   optOut(): void {
     this.optedOut = true;
+    this.timers.clear();
     this.clearPending();
     this.write('opt', 'out');
     this.clearTrail();
@@ -391,6 +466,7 @@ export class Client implements DuckpanelClient {
   destroy(): void {
     this.destroyed = true;
     captureFor(this)?.stop();
+    this.timers.clear();
     clearInterval(this.flushTimer);
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;

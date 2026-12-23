@@ -75,6 +75,8 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   void client.flush();
 
   const current: DuckpanelReactNativeClient = {
+    time: (name) => client.time(name),
+    timeEnd: (name, props) => client.timeEnd(name, props),
     track: (event, props, options) => client.track(event, props, options),
     sendError: (props) => client.sendError(props),
     captureError: (err, context) => capture.captureError(err, context),
