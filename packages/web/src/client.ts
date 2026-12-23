@@ -26,6 +26,17 @@ export interface InitOptions {
    * ignored.
    */
   ttl?: Ttl;
+  /** Each performance measurement is enabled unless explicitly set to false. */
+  performance?: {
+    appStart?: boolean;
+    screenLoad?: boolean;
+    webVitals?: boolean;
+    hangs?: boolean;
+    frames?: boolean;
+    network?: boolean;
+  };
+  /** Fraction of installs measuring screen load, frames and network. Defaults to 1 (range 0–1). */
+  performanceSampleRate?: number;
   /** Starts opted out until `optIn()`, for apps that ask for consent first. A saved choice wins. */
   optOutByDefault?: boolean;
   /** Reported as `$app_version`; optional. */
@@ -128,6 +139,8 @@ interface OutboxEntry {
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 export class Client implements DuckpanelClient {
+  private readonly switches: NonNullable<InitOptions['performance']>;
+  private readonly sampled: boolean;
   private readonly timers = new Map<string, number>();
   private readonly clock: () => number;
   private readonly key: string;
@@ -179,6 +192,18 @@ export class Client implements DuckpanelClient {
     this.storage = opts.storage ?? defaultStorage();
     this.sdkName = opts.sdkName ?? SDK_NAME;
     this.prefix = `dp_${opts.key}_`;
+    this.switches = { ...opts.performance };
+    let { performanceSampleRate: rate = 1 } = opts;
+    if (typeof rate !== 'number' || Number.isNaN(rate)) {
+      console.warn('duckpanel: performance_sample_rate must be a number, using 1');
+      rate = 1;
+    }
+    let draw = this.read<number | null>('sample', null);
+    if (typeof draw !== 'number' || draw < 0 || draw >= 1) {
+      draw = Math.random();
+      this.write('sample', draw);
+    }
+    this.sampled = draw < clamp('performance_sample_rate', rate, 0, 1);
     this.auto = { ...autoProps(opts.appVersion), ...opts.autoProps };
     this.newId = opts.newId ?? browserId;
     this.ttl = validTtl(opts.ttl, Date.now());
@@ -206,6 +231,11 @@ export class Client implements DuckpanelClient {
     }
     // Batches left behind by the last page load are due immediately.
     if (this.outbox.length > 0) void this.enqueueSend(false);
+  }
+
+  private measures(kind: keyof NonNullable<InitOptions['performance']>): boolean {
+    if (this.switches[kind] === false) return false;
+    return this.sampled || (kind !== 'screenLoad' && kind !== 'frames' && kind !== 'network');
   }
 
   track(event: string, props: Record<string, unknown> = {}, options?: TrackOptions): void {

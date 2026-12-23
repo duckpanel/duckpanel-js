@@ -1362,3 +1362,38 @@ test('screen limits count code points and invalid names leave the trail alone', 
   expect(app.currentScreen()).toBeUndefined();
   expect(app.trailSnapshot()).toEqual([]);
 });
+
+const kinds = ['appStart', 'screenLoad', 'webVitals', 'hangs', 'frames', 'network'] as const;
+
+test('performance switches default on and only explicit false disables a kind', () => {
+  const defaults = makeClient();
+  expect(kinds.filter(kind => defaults['measures'](kind))).toEqual(kinds);
+  const client = makeClient({ performance: { frames: false } });
+  expect(kinds.filter(kind => client['measures'](kind))).toEqual(kinds.filter(k => k !== 'frames'));
+});
+
+test.each([
+  [1.5, true], [-1, false], ['x', true], [NaN, true],
+] as const)('invalid performance rate %s warns and uses the corrected rate', (rate, enabled) => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const client = makeClient({ performanceSampleRate: rate });
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^duckpanel: .*performance/));
+  expect(client['measures']('frames')).toBe(enabled);
+});
+
+test('one stored draw is compared with each new performance rate', () => {
+  const draw = vi.spyOn(Math, 'random').mockReturnValue(0.6);
+  const out = makeClient({ performanceSampleRate: 0.5 });
+  expect(out['measures']('network')).toBe(false);
+  expect(localStorage.getItem(`dp_${KEY}_sample`)).toBe('0.6');
+  const inside = makeClient({ performanceSampleRate: 0.7 });
+  expect(inside['measures']('network')).toBe(true);
+  expect(draw).toHaveBeenCalledTimes(1);
+});
+
+test('sampling applies only to screen load, frames and network', () => {
+  const out = makeClient({ performanceSampleRate: 0 });
+  expect(kinds.filter(kind => out['measures'](kind))).toEqual(['appStart', 'webVitals', 'hangs']);
+  const inside = makeClient({ performanceSampleRate: 1 });
+  expect(kinds.filter(kind => inside['measures'](kind))).toEqual(kinds);
+});
