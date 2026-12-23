@@ -12,7 +12,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
-      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load',
+      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals',
     ],
     skips: {
       'C-PLAT-5': 'Browser pages have no package version.',
@@ -112,6 +112,13 @@ async function execute(command) {
     case 'close':
       window.dispatchEvent(new Event('pagehide'));
       return;
+    case 'perf_vitals': {
+      const values = {};
+      for (const key of ['lcp_ms', 'inp_ms', 'cls', 'fcp_ms', 'ttfb_ms']) {
+        if (key in command) values[key.replace('_ms', '')] = command[key];
+      }
+      return client.recordVitals(values);
+    }
     case 'perf_screen': return client.recordScreenLoad(command.duration_ms);
     case 'perf_calls':
       for (const { url, method, duration_ms, status } of command.calls) {

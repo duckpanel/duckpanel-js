@@ -28,8 +28,24 @@ of them. Browser navigation automatically replaces ID-like path segments with `*
 
 On visible pages, `$screen_load` measures the time from `screen()` to just after the next
 paint. Browser history changes trigger this automatically when the normalized route changes.
-`$web_vitals` covers the initial page load. Set `performance: { screenLoad: false }` to
-disable screen load measurements.
+Set `performance: { screenLoad: false }` to disable screen load measurements.
+
+The SDK sends one `$web_vitals` event per page load when the page first becomes hidden
+or fires `pagehide`. It omits unavailable metrics and sends nothing if none are available.
+`$page` is the path when the first value arrives, usually the landing page. ID-like
+segments become `*`. If the location is unavailable, the path defaults to `/`.
+
+- **FCP** measures time to first contentful paint.
+- **LCP** measures time to largest contentful paint.
+- **TTFB** measures time to first byte of the navigation response.
+- **CLS** measures cumulative layout shift in the highest-scoring window, excluding
+  shifts after recent input. The SDK reports thousandths of a point.
+- **INP** (interaction to next paint) records the worst interaction seen. This matches
+  the usual calculation below 50 interactions. The SDK keeps the slowest interaction
+  instead of excluding one per 50, so longer visits can report a higher value.
+
+All timings are in milliseconds. Web vitals ignore `performanceSampleRate`.
+Set `performance: { webVitals: false }` to disable them.
 
 By default the SDK groups fetch and XMLHttpRequest calls by endpoint and HTTP method
 in one-minute `$network_stats` summaries. Fetch timing ends when the promise settles.

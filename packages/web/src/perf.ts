@@ -2,6 +2,49 @@ import type { Client } from './client';
 
 export function startMeasuring(client: Client): () => void {
   if (typeof globalThis.performance?.now !== 'function') return () => {};
+  const observers: PerformanceObserver[] = [];
+  if (client.measures('webVitals') && typeof PerformanceObserver !== 'undefined') {
+    let inp = 0, cls = 0, sum = 0, start = 0, last = 0;
+    function observe(type: string, record: (entry: PerformanceEntry & {
+      interactionId?: number; hadRecentInput?: boolean; value?: number; responseStart?: number;
+    }) => void) {
+      try {
+        if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return;
+        const observer = new PerformanceObserver(list => {
+          try {
+            for (const entry of list.getEntries()) record(entry);
+          } catch { /* Recording must not interrupt the page. */ }
+        });
+        observers.push(observer);
+        observer.observe({ type, buffered: true, ...(type === 'event' && { durationThreshold: 16 }) });
+      } catch { /* Some browsers support only a subset of the options. */ }
+    }
+    observe('paint', entry => {
+      if (entry.name === 'first-contentful-paint') client.recordVitals({ fcp: entry.startTime });
+    });
+    observe('largest-contentful-paint', entry => client.recordVitals({ lcp: entry.startTime }));
+    observe('navigation', entry => client.recordVitals({ ttfb: entry.responseStart! }));
+    observe('layout-shift', entry => {
+      if (entry.hadRecentInput) return;
+      const time = entry.startTime;
+      if (!sum || time - last >= 1000 || time - start >= 5000) {
+        start = time;
+        sum = 0;
+      }
+      last = time;
+      sum += entry.value!;
+      cls = Math.max(cls, sum);
+      client.recordVitals({ cls });
+    });
+    function interaction(entry: PerformanceEntry) {
+      inp = Math.max(inp, entry.duration);
+      client.recordVitals({ inp });
+    }
+    observe('first-input', interaction);
+    observe('event', entry => {
+      if (entry.interactionId! > 0) interaction(entry);
+    });
+  }
   const stopXHR = client.measures('network') && typeof XMLHttpRequest !== 'undefined'
     ? measureXHR(client) : undefined;
 
@@ -24,6 +67,7 @@ export function startMeasuring(client: Client): () => void {
   return () => {
     if (client.onScreen === onScreen) client.onScreen = undefined;
     stopXHR?.();
+    for (const observer of observers) observer.disconnect();
   };
 }
 

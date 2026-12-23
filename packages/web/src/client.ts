@@ -1,4 +1,4 @@
-import { endpointName } from '../../internal/route';
+import { endpointName, routeName } from '../../internal/route';
 import { resolveEndpoint } from '../../internal/endpoint';
 import { Summary } from '../../internal/summary';
 import { backoff, clamp, encodeBatch } from '../../internal/wire';
@@ -171,6 +171,8 @@ export class Client implements DuckpanelClient {
   /** What the app did recently, for the next report's `$trail`. */
   private trail = new Trail();
   private screenName?: string;
+  private vitals?: Record<string, unknown>;
+  private vitalsSent = false;
   private screenLoads: number[] = [];
   /** @internal */
   onScreen?: () => void;
@@ -303,6 +305,27 @@ export class Client implements DuckpanelClient {
     if (this.screenLoads.length >= 60) return;
     this.screenLoads.push(now);
     this.queuePerformance('$screen_load', { $screen_name: this.screenName, $duration_ms: duration });
+  }
+
+  /** @internal */
+  recordVitals(values: Partial<Record<'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb', number>>): void {
+    if (this.optedOut || this.destroyed || this.vitalsSent || !this.measures('webVitals')) return;
+    for (const [key, value] of Object.entries(values)) {
+      const rounded = Math.round(key === 'cls' ? value * 1000 : value);
+      if (!Number.isFinite(rounded) || rounded < 0) {
+        console.warn('duckpanel: invalid web vital', key);
+        continue;
+      }
+      this.vitals ??= { $page: routeName(globalThis.location?.pathname ?? '/') };
+      this.vitals[key === 'cls' ? '$cls_milli' : `$${key}_ms`] = rounded;
+    }
+  }
+
+  private sendVitals(): void {
+    if (!this.vitals) return;
+    this.vitalsSent = true;
+    this.queuePerformance('$web_vitals', this.vitals);
+    this.vitals = undefined;
   }
 
   time(name: string): void {
@@ -574,6 +597,7 @@ export class Client implements DuckpanelClient {
 
   optOut(): void {
     this.optedOut = true;
+    this.vitals = undefined;
     this.timers.clear();
     this.clearSummary();
     this.clearPending();
@@ -728,6 +752,7 @@ export class Client implements DuckpanelClient {
   private beaconOutbox(): void {
     if (this.optedOut) return;
     this.endSummary();
+    this.sendVitals();
     this.buildBatch();
     // The outbox keeps the batches: a later fetch acknowledges them, and the server
     // dedupes whatever the beacon already delivered.
