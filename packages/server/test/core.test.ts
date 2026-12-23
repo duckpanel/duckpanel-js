@@ -41,6 +41,20 @@ test('captureError uses the explicit ID, then the context ID, then $server', asy
   expect(events[0].props.$frames[0].line).not.toBe(events[1].props.$frames[0].line);
 });
 
+test('track refuses reserved event names', async () => {
+  const client = new ServerClient('k', options);
+  client.track('a', '$error');
+  expect(console.warn).toHaveBeenCalledWith('duckpanel: use captureError for $error');
+  for (const name of ['$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats']) {
+    client.track('a', name);
+    expect(console.warn).toHaveBeenLastCalledWith(expect.stringContaining(name));
+  }
+  client.track('a', 'valid');
+  await client.flush();
+  expect(console.warn).toHaveBeenCalledTimes(8);
+  expect(batch().events).toMatchObject([{ event: 'valid' }]);
+});
+
 test('scopes, overrides, merged limits, TTL and user updates', async () => {
   const c = new ServerClient('a b', { ...options, defaultProps: { key: 0 }, ttl: { days: 3 } });
   const a = c.context('a', { key: 1 });

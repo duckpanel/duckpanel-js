@@ -7,7 +7,7 @@ import { type Crumb, Trail, byteLength } from './errors/trail';
 import { type KeyValueStorage, defaultStorage, memoryStorage } from './storage';
 import { send } from './transport';
 import { type Ttl, eventTtlDays, validTtl } from './ttl';
-import { validateEvent } from './validate';
+import { RESERVED_EVENTS, validateEvent } from './validate';
 import { SDK_NAME, SDK_VERSION } from './version';
 
 export interface InitOptions {
@@ -199,8 +199,8 @@ export class Client implements DuckpanelClient {
 
   track(event: string, props: Record<string, unknown> = {}, options?: TrackOptions): void {
     if (this.optedOut) return;
-    if (event === ERROR_EVENT) {
-      console.warn(`duckpanel: ${ERROR_EVENT} is the SDK's own report name, ignored`);
+    if (RESERVED_EVENTS.includes(event)) {
+      console.warn(`duckpanel: ${event} is the SDK's own report name, ignored`);
       return;
     }
     const reason = validateEvent(event, this.mergedProps(props));

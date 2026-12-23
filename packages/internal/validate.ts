@@ -1,5 +1,9 @@
 import { byteLength } from './errors/trail';
 
+export const RESERVED_EVENTS: readonly string[] = [
+  '$error', '$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats',
+];
+
 function tooDeep(value: unknown, remaining = 3): boolean {
   if (value === null || typeof value !== 'object') return false;
   return remaining === 0 || Object.values(value).some(child => tooDeep(child, remaining - 1));

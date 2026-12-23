@@ -2,7 +2,7 @@ export { DEFAULT_ENDPOINT, resolveEndpoint } from '../../internal/endpoint';
 import { resolveEndpoint } from '../../internal/endpoint';
 import { Delivery, type DeliveryOptions } from './delivery';
 import { eventTtlDays, validTtl, type Ttl } from '../../internal/ttl';
-import { validateEvent } from '../../internal/validate';
+import { RESERVED_EVENTS, validateEvent } from '../../internal/validate';
 import { Limiter, limitKey } from '../../internal/errors/limiter';
 import { buildReport, holdToBudget, MAX_REPORT_BYTES, MAX_MESSAGE_BYTES, type BeforeSend } from '../../internal/errors/report';
 import { byteLength, truncateBytes } from '../../internal/errors/trail';
@@ -127,7 +127,9 @@ export class ServerClient {
 
   private record(id: string | undefined, event: string, values: Props, opts: TrackOptions, scope: Props = {}) {
     if (!this.valid(id)) return;
-    if (event === '$error') return warn('use captureError for $error');
+    if (RESERVED_EVENTS.includes(event)) {
+      return warn(event === '$error' ? 'use captureError for $error' : `${event} is reserved, ignored`);
+    }
     try {
       const props = JSON.parse(JSON.stringify(this.merge(scope, values)));
       if (!props || typeof props !== 'object' || Array.isArray(props)) return warn('invalid event properties');

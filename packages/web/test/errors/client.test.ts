@@ -47,18 +47,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("track('$error') is refused", async () => {
+test('track refuses reserved event names', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const fetchMock = vi.fn().mockResolvedValue({ status: 200 });
   vi.stubGlobal('fetch', fetchMock);
   const track = makeClient();
 
   track.track('$error', { $error_type: 'TypeError', $error_message: 'boom' });
+  expect(warn).toHaveBeenCalledWith("duckpanel: $error is the SDK's own report name, ignored");
+  for (const name of ['$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats']) {
+    track.track(name);
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining(name));
+  }
   track.track('level_started', { level: 1 });
   await track.flush();
 
-  expect(warn).toHaveBeenCalledTimes(1);
-  expect(warn.mock.calls[0]![0]).toContain('$error');
+  expect(warn).toHaveBeenCalledTimes(8);
   const [body] = await bodies(fetchMock);
   // Only the real event went: the reserved name never reaches the queue.
   expect(body.events).toHaveLength(1);
