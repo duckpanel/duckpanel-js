@@ -69,6 +69,7 @@ export function buildReport(err: unknown, opts: ReportOptions): Record<string, u
     $error_message: isError ? messageOf(err) : truncateBytes(wellFormed(print(err)), MAX_MESSAGE_BYTES),
     $frames: isError ? parseStack(err.stack ?? '') : [],
     $trail: opts.trail.slice(-MAX_CRUMBS).map(fit),
+    $mechanism: 'exception',
     $handled: opts.handled,
     $fatal: opts.fatal,
     $repeats: opts.repeats ?? 0,

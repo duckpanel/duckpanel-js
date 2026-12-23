@@ -36,7 +36,7 @@ test('captureError uses the explicit ID, then the context ID, then $server', asy
   expect(console.warn).toHaveBeenCalledTimes(4);
   const events = batch().events;
   expect(events.map((e: any) => e.distinct_id)).toEqual(['$server', 'direct', 'bound', 'other']);
-  expect(events[0].props).toMatchObject({ $trail: [], $environment: 'production' });
+  expect(events[0].props).toMatchObject({ $mechanism: 'exception', $handled: true, $trail: [], $environment: 'production' });
   for (const e of events) expect(e.props.$frames[0].file).toContain('core.test.ts');
   expect(events[0].props.$frames[0].line).not.toBe(events[1].props.$frames[0].line);
 });

@@ -94,6 +94,7 @@ test('window_error_becomes_one_report', async () => {
   expect(sent[0]).toMatchObject({
     $error_type: 'Error',
     $error_message: 'boom',
+    $mechanism: 'exception',
     $handled: false,
     $fatal: false,
     // jsdom's page is on localhost, and a report from a dev server is a development one.
@@ -125,7 +126,7 @@ test('captureError_is_handled_with_context', async () => {
 
   const sent = reports(calls);
   expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({ $handled: true, $fatal: false, $context: { screen: 'vault' } });
+  expect(sent[0]).toMatchObject({ $mechanism: 'exception', $handled: true, $fatal: false, $context: { screen: 'vault' } });
 });
 
 test('cross_origin_script_error_groups_once', async () => {
