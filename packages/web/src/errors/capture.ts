@@ -1,5 +1,6 @@
 import { routeName } from '../../../internal/route';
-import type { DuckpanelClient } from '../client';
+import { startMeasuring } from '../perf';
+import type { Client, DuckpanelClient } from '../client';
 import { Limiter, limitKey } from './limiter';
 import { networkCrumb } from './network';
 import { type BeforeSend, buildReport, print } from './report';
@@ -7,7 +8,7 @@ import { type Crumb, MAX_CRUMBS, Trail } from './trail';
 
 export interface CaptureOptions {
   /** The web SDK's client: the queue, the outbox and the trail are its own. */
-  client: DuckpanelClient;
+  client: Client;
   environment: 'production' | 'development';
   /** `$release`: the app's version and build, from `init({release})`. */
   release?: string;
@@ -133,6 +134,7 @@ export function startCapture(opts: CaptureOptions): Capture {
   const page = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
 
   if (page) {
+    restores.push(startMeasuring(client));
     // 1. The page's own errors. `captureErrors: false` switches off these two listeners and
     //    nothing else: the crumbs below are what a report the app makes itself travels with.
     if (opts.captureErrors !== false) {
@@ -183,13 +185,31 @@ export function startCapture(opts: CaptureOptions): Capture {
     // 4. Failed requests as crumbs: a rejection or a status of 400 and over.
     const realFetch = globalThis.fetch;
     if (typeof realFetch === 'function') {
+      const measure = client.measures('network') && typeof globalThis.performance?.now === 'function';
       const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-        let response: Response;
+        let timing: { url: string; method: string; start: number } | undefined;
+        if (measure && !stopped) {
+          try {
+            const request = typeof input === 'object' && 'url' in input ? input : undefined;
+            const url = new URL(request?.url ?? String(input), location.href).href;
+            const method = init?.method ?? request?.method ?? 'GET';
+            timing = { url, method, start: performance.now() };
+          } catch {
+            // An unnameable request still goes through.
+          }
+        }
+        let response: Response | undefined;
         try {
           response = await realFetch(input, init);
         } catch (error) {
           networkCrumb(trail, input, init, 0);
           throw error;
+        } finally {
+          try {
+            if (timing) client.recordRequest(timing.url, timing.method, performance.now() - timing.start, response?.status);
+          } catch {
+            // Preserve the page's response or rejection.
+          }
         }
         if (!response.ok) networkCrumb(trail, input, init, response.status);
         return response;

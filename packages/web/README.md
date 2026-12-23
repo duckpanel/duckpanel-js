@@ -24,6 +24,23 @@ Call `duckpanel.screen('Checkout')` to add a screen breadcrumb and include the c
 screen on error reports. Names passed to `screen()` are sent as given, so keep IDs out
 of them. Browser navigation automatically replaces ID-like path segments with `*`.
 
+## Performance
+
+By default the SDK groups fetch and XMLHttpRequest calls by endpoint and HTTP method
+in one-minute `$network_stats` summaries. Fetch timing ends when the promise settles.
+XHR timing ends at `loadend`. Server errors (5xx) and calls without an answer count
+as failures. The SDK's own calls are never counted. Measurement never reads bodies or headers.
+
+Set individual switches in `performance` to `false` to disable a measurement, for example
+`performance: { network: false }`. The `performanceSampleRate` option selects a fraction
+of installations from 0 to 1 (default 1) for network and screen load measurements.
+
+Endpoint names keep the host and path, replace ID-like segments with `*`, and omit
+credentials, queries and fragments. For example, `https://example.org/api/orders/42?view=full`
+becomes `example.org/api/orders/*`. To customise grouping, pass
+`networkName(url, method, name)` to `init`. It receives the absolute URL, uppercase method
+and default name. Return a non-empty name without sensitive data, or `null` to omit the call.
+
 ## Custom timings
 
 Start a timer with `time(name)`. Call `timeEnd(name, props?)` to send a `$timing` event

@@ -241,7 +241,8 @@ export class Client implements DuckpanelClient {
     if (this.outbox.length > 0) void this.enqueueSend(false);
   }
 
-  private measures(kind: keyof NonNullable<InitOptions['performance']>): boolean {
+  /** @internal */
+  measures(kind: keyof NonNullable<InitOptions['performance']>): boolean {
     if (this.switches[kind] === false) return false;
     return this.sampled || (kind !== 'screenLoad' && kind !== 'frames' && kind !== 'network');
   }

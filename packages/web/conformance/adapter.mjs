@@ -12,7 +12,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
-      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment',
+      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network',
     ],
     skips: {
       'C-PLAT-5': 'Browser pages have no package version.',
