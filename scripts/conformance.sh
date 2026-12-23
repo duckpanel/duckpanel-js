@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 contract=${DUCKPANEL_CONTRACT:-$(./scripts/contract.sh)}
 (cd packages/web && npm run build) >&2
-node "$contract/dist/cli.js" --adapter "node packages/web/conformance/adapter.mjs" | tee docs/conformance/contract-1.2.txt
+node "$contract/dist/cli.js" --adapter "node packages/web/conformance/adapter.mjs" | tee docs/conformance/contract-1.3.txt
 
 (cd packages/server && npm run build) >&2
 runtimes=(node deno bun workerd)

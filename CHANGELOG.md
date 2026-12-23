@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added `time(name)` and `timeEnd(name, props?)` for custom timings, and `screen(name)` to set the current screen.
+- Error reports now include `$mechanism` and, when known, `$screen_name`. Web route breadcrumbs use normalised paths.
+- `track()` now refuses the reserved performance event names `$timing`, `$app_start`, `$screen_load`, `$web_vitals`, `$hang`, `$frame_stats` and `$network_stats`.
+- Added the `performance` and `performanceSampleRate` options to control automatic performance measurements and sampling.
+
 ## 0.1.0 (2026-12-21)
 
 - Adopted contract 1.2. An omitted or blank endpoint now uses `https://ingest.duckpanel.io`. Invalid explicit endpoints warn and leave the client uninitialised. Web, React Native and server export `DEFAULT_ENDPOINT`.

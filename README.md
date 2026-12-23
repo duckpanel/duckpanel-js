@@ -49,7 +49,7 @@ duckpanel: invalid endpoint; expected an http(s) base URL without query or fragm
 
 ## Packages
 
-Meets duckpanel contract 1.2. See the [web report](docs/conformance/contract-1.2.txt).
+Meets duckpanel contract 1.3. See the [web report](docs/conformance/contract-1.3.txt).
 
 The [server SDK](packages/server/README.md) (`npm i @duckpanel/server`) supports Node, Deno, Bun and Cloudflare Workers. [The Node package](packages/node/README.md) (`npm i @duckpanel/node @duckpanel/server`) is an alias with the same exports.
 

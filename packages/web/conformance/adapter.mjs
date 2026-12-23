@@ -9,7 +9,7 @@ send({
   hello: {
     sdk: 'web',
     version: pkg.version,
-    contract: '1.2',
+    contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
       'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment',
@@ -23,6 +23,11 @@ send({
 
 console.warn = (...args) => send({ warning: args.join(' ') });
 globalThis.window = new EventTarget();
+globalThis.location = { pathname: '/' };
+globalThis.history = {
+  pushState(_state, _title, path) { location.pathname = path.split(/[?#]/)[0]; },
+  replaceState() {},
+};
 globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
 Object.defineProperty(globalThis, 'navigator', {
   value: { language: Intl.DateTimeFormat('en-US').resolvedOptions().locale, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Firefox/130.0' },
@@ -45,21 +50,36 @@ const storage = {
 
 function webOptions(options = {}) {
   return Object.fromEntries(Object.entries(options).map(([key, value]) => [
-    key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()), value,
+    key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+    key === 'performance' && value ? webOptions(value) : value,
   ]));
 }
+
+let now = 0;
+let client;
 
 async function execute(command) {
   const { cmd, props, options } = command;
   switch (cmd) {
     case 'endpoint': return sdk.resolveEndpoint(command.endpoint);
     case 'init':
-      sdk.init({
+      client = sdk.init({
+        clock: () => now,
         ...webOptions(options),
         key: command.key,
         storage,
       });
       return;
+    case 'clock':
+      now += command.advance_ms;
+      client.checkDue();
+      return;
+    case 'screen': return sdk.screen(command.name);
+    case 'time':
+      sdk.time(command.name);
+      return;
+    case 'time_end': return sdk.timeEnd(command.name, props);
+    case 'route': return history.pushState(null, '', command.path);
     case 'track': return sdk.track(command.event, props, webOptions(options));
     case 'identify': return sdk.identify(command.user_id);
     case 'set': return sdk.setUserProperties(props);
@@ -74,7 +94,10 @@ async function execute(command) {
     case 'opt_out': return sdk.optOut();
     case 'opt_in': return sdk.optIn();
     case 'has_opted_out': return sdk.hasOptedOut();
-    case 'capture_error': return sdk.captureError(command.message, command.context);
+    case 'capture_error':
+      if (!command.unhandled) return sdk.captureError(command.message, command.context);
+      window.dispatchEvent(Object.assign(new Event('error'), { error: new Error(command.message) }));
+      return;
     case 'flush': return sdk.flush();
     case 'background':
       document.visibilityState = 'hidden';
@@ -83,11 +106,13 @@ async function execute(command) {
     case 'close':
       window.dispatchEvent(new Event('pagehide'));
       return;
+    case 'route_name':
     case 'ttl_days': {
-      // The bundle keeps the raw conversion private. Expose it only in memory.
+      // The bundle keeps these helpers private. Expose it only in memory.
       const bundle = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
-      const source = Buffer.from(bundle + '\nexport { ttlDays };').toString('base64');
-      const { ttlDays } = await import('data:text/javascript;base64,' + source);
+      const source = Buffer.from(bundle + '\nexport { ttlDays, routeName };').toString('base64');
+      const { ttlDays, routeName } = await import('data:text/javascript;base64,' + source);
+      if (cmd === 'route_name') return routeName(command.route);
       return ttlDays(command.ttl, command.time_ms);
     }
     default: throw new Error('Unknown command: ' + cmd);

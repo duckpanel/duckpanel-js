@@ -1,6 +1,6 @@
 # @duckpanel/web
 
-Browser SDK for duckpanel contract 1.2.
+Browser SDK for duckpanel contract 1.3.
 
 ## Quick start
 
