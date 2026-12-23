@@ -78,6 +78,7 @@ export function startCapture(opts: CaptureOptions): Capture {
       const report = buildReport(err, {
         handled,
         fatal,
+        screenName: client.currentScreen?.(),
         trail: snapshot(),
         context,
         debugId: text(device.$debug_id),

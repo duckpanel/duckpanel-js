@@ -1,10 +1,10 @@
 import {
-  init, track, time, timeEnd, identify, register, setUserProperties, setUserPropertiesOnce,
+  init, track, time, timeEnd, screen, identify, register, setUserProperties, setUserPropertiesOnce,
   incrementUserProperty, captureError, reset, flush, optIn, optOut, hasOptedOut,
 } from './index';
 
 const methods = {
-  init, track, time, timeEnd, identify, register, setUserProperties, setUserPropertiesOnce,
+  init, track, time, timeEnd, screen, identify, register, setUserProperties, setUserPropertiesOnce,
   incrementUserProperty, captureError, reset, flush, optIn, optOut,
 };
 

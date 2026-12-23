@@ -1,3 +1,4 @@
+import { routeName } from '../../../internal/route';
 import type { DuckpanelClient } from '../client';
 import { Limiter, limitKey } from './limiter';
 import { networkCrumb } from './network';
@@ -21,6 +22,7 @@ export interface CaptureOptions {
 }
 
 export interface Capture {
+  readonly trail: Trail;
   /** An error the app caught itself. */
   captureError(err: unknown, context?: Record<string, unknown>): void;
   /** Forgets the crumbs this capture keeps: a logout clears them along with the client's own. */
@@ -80,6 +82,7 @@ export function startCapture(opts: CaptureOptions): Capture {
       const report = buildReport(err, {
         handled,
         fatal,
+        screenName: client.currentScreen?.(),
         trail: snapshot(),
         context,
         debugId: debugId(),
@@ -122,7 +125,7 @@ export function startCapture(opts: CaptureOptions): Capture {
 
   /** The path only: a token or a session id in a query string never reaches a report (§7.4). */
   function screenCrumb(): void {
-    addCrumb({ t: Date.now(), kind: 'screen', message: globalThis.location?.pathname ?? '' });
+    if (globalThis.location) client.screen(routeName(location.pathname));
   }
 
   // `window` alone does not mean a browser: React Native's `window` is the global object and
@@ -216,6 +219,7 @@ export function startCapture(opts: CaptureOptions): Capture {
   }
 
   const handle: Capture = {
+    trail,
     captureError: (err, context) => capture(err, true, false, context),
     reset: () => trail.clear(),
     stop() {

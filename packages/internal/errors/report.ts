@@ -41,6 +41,7 @@ export interface ReportOptions {
   /** The debug id of the bundle the frames came from: how the map is found (§7.7). */
   debugId?: string;
   /** `<app version>+<build>`. */
+  screenName?: string;
   release?: string;
   /** The Expo OTA update id. */
   updateId?: string;
@@ -75,6 +76,7 @@ export function buildReport(err: unknown, opts: ReportOptions): Record<string, u
   };
   // An empty string is the same as nothing: the server defaults each of these.
   if (opts.debugId) report.$debug_id = field(opts.debugId);
+  if (opts.screenName) report.$screen_name = opts.screenName;
   if (opts.release) report.$release = field(opts.release);
   if (opts.updateId) report.$update_id = field(opts.updateId);
   if (opts.context) report.$context = wellFormedValue(opts.context);

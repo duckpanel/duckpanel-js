@@ -76,6 +76,9 @@ export interface TrackOptions {
 
 export interface DuckpanelClient {
   readonly isDestroyed?: boolean;
+  screen(name: string): void;
+  /** @internal */
+  currentScreen?(): string | undefined;
   time(name: string): void;
   timeEnd(name: string, props?: Record<string, unknown>): void;
   track(event: string, props?: Record<string, unknown>, options?: TrackOptions): void;
@@ -147,6 +150,7 @@ export class Client implements DuckpanelClient {
   private superProps: Record<string, unknown>;
   /** What the app did recently, for the next report's `$trail`. */
   private trail = new Trail();
+  private screenName?: string;
   private queue: QueuedEvent[];
   private outbox: OutboxEntry[];
   private dropped: number;
@@ -219,6 +223,27 @@ export class Client implements DuckpanelClient {
     }
     this.trail.add({ t: Date.now(), kind: 'event', message: event, data: props });
     this.enqueue(event, props, true, this.ttlFor(event, Date.now(), options));
+  }
+
+  currentScreen(): string | undefined {
+    return this.screenName;
+  }
+
+  screen(name: string): void {
+    if (this.optedOut || this.destroyed) return;
+    if (typeof name !== 'string' || !name) {
+      console.warn('duckpanel: screen name must be a non-empty string');
+      return;
+    }
+    const chars = [...name];
+    if (chars.length > 200) {
+      console.warn('duckpanel: screen name truncated to 200 characters');
+      name = chars.slice(0, 200).join('');
+    }
+    this.screenName = name;
+    // Keep browser screens in order with network and log crumbs even in the same millisecond.
+    const trail = captureFor(this)?.trail ?? this.trail;
+    trail.add({ t: Date.now(), kind: 'screen', message: name });
   }
 
   time(name: string): void {
@@ -445,6 +470,7 @@ export class Client implements DuckpanelClient {
   }
 
   private clearTrail(): void {
+    this.screenName = undefined;
     this.trail = new Trail();
     // The capture's own crumbs (screens, failed requests, log lines) go with it.
     captureFor(this)?.reset();

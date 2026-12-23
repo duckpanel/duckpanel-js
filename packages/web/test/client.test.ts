@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { type Client, type Ttl, init } from '../src/index';
+import { Client, type Ttl, init } from '../src/index';
 
 const ENDPOINT = 'http://ingest.test';
 const KEY = 'pk_test';
@@ -1343,4 +1343,22 @@ test('opt-out clears timers and silently ignores timing calls', async () => {
   client.timeEnd('during');
   await client.flush();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test('screen limits count code points and invalid names leave the trail alone', () => {
+  const app = new Client({ key: KEY, endpoint: ENDPOINT });
+  clients.push(app);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const name = '😀'.repeat(200);
+  app.screen(name + 'x');
+  app.screen('');
+  app.screen(42 as never);
+  expect(warn).toHaveBeenCalledTimes(3);
+  expect(app.currentScreen()).toBe(name);
+  expect(app.trailSnapshot()).toMatchObject([{ kind: 'screen', message: name }]);
+  app.optOut();
+  app.screen('private');
+  app.optIn();
+  expect(app.currentScreen()).toBeUndefined();
+  expect(app.trailSnapshot()).toEqual([]);
 });

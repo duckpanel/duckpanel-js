@@ -32,6 +32,7 @@ export function DuckpanelProvider({ options, children }: ProviderProps) {
 const fallbackClient: DuckpanelClient = {
   track: web.track,
   time: web.time,
+  screen: web.screen,
   timeEnd: web.timeEnd,
   captureError: web.captureError,
   register: web.register,

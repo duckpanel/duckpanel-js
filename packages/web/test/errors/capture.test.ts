@@ -214,7 +214,7 @@ test('history_navigation_is_a_screen_crumb_without_query', async () => {
   const calls = installFetch();
   const app = makeClient();
 
-  history.pushState({}, '', '/vault?token=abc#frag');
+  history.pushState({}, '', '/orders/77?token=abc#frag');
   history.replaceState({}, '', '/settings?secret=1');
   window.dispatchEvent(new PopStateEvent('popstate'));
 
@@ -224,7 +224,8 @@ test('history_navigation_is_a_screen_crumb_without_query', async () => {
   const sent = reports(calls);
   const trail = sent[0]!.$trail as Record<string, unknown>[];
   const screens = trail.filter((crumb) => crumb.kind === 'screen').map((crumb) => crumb.message);
-  expect(screens).toEqual(['/vault', '/settings', '/settings']);
+  expect(sent[0]!.$screen_name).toBe('/settings');
+  expect(screens).toEqual(['/orders/*', '/settings', '/settings']);
   // A token or a session id in a URL never reaches a report (§7.4).
   expect(JSON.stringify(trail)).not.toContain('token=abc');
   expect(JSON.stringify(trail)).not.toContain('secret=1');
@@ -402,4 +403,24 @@ test('auto_props_from_the_user_agent', () => {
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
   );
   expect(autoProps()).toMatchObject({ $os: 'android', $os_version: '14', $browser: 'chrome' });
+});
+
+test('screen names reach beforeSend and error reports', async () => {
+  const calls = installFetch();
+  const seen: unknown[] = [];
+  const app = makeClient({ beforeSend(report) {
+    seen.push(report.$screen_name);
+    return report;
+  } });
+  app.captureError(new Error('first'));
+  app.screen('Order 8841');
+  app.captureError(new Error('second'));
+  await app.flush();
+  const sent = reports(calls);
+  expect(seen).toEqual([undefined, 'Order 8841']);
+  expect(sent[0]).not.toHaveProperty('$screen_name');
+  expect(sent[1]).toMatchObject({
+    $screen_name: 'Order 8841',
+    $trail: [{ kind: 'screen', message: 'Order 8841' }],
+  });
 });

@@ -129,7 +129,7 @@ function pasteSnippet() {
 it('queues calls while one async script loads', () => {
   const stub = pasteSnippet();
   for (const name of [
-    'init', 'track', 'time', 'timeEnd', 'identify', 'register', 'setUserProperties', 'setUserPropertiesOnce',
+    'init', 'track', 'time', 'timeEnd', 'screen', 'identify', 'register', 'setUserProperties', 'setUserPropertiesOnce',
     'incrementUserProperty', 'captureError', 'reset', 'flush', 'optIn', 'optOut',
   ] as const) expect(typeof stub[name]).toBe('function');
   expect(stub.hasOptedOut).toBeUndefined();

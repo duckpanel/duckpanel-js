@@ -48,6 +48,10 @@ function active(call: string): Client | undefined {
   }
 }
 
+export function screen(name: string): void {
+  active('screen')?.screen(name);
+}
+
 export function time(name: string): void {
   active('time')?.time(name);
 }
