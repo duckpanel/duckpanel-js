@@ -1,3 +1,4 @@
+import { endpointName } from '../../internal/route';
 import { resolveEndpoint } from '../../internal/endpoint';
 import { Summary } from '../../internal/summary';
 import { backoff, clamp, encodeBatch } from '../../internal/wire';
@@ -38,6 +39,8 @@ export interface InitOptions {
   };
   /** Fraction of installs measuring screen load, frames and network. Defaults to 1 (range 0–1). */
   performanceSampleRate?: number;
+  /** Override the default endpoint name or return null to omit the request. */
+  networkName?: (url: string, method: string, name: string) => string | null;
   /** Starts opted out until `optIn()`, for apps that ask for consent first. A saved choice wins. */
   optOutByDefault?: boolean;
   /** Reported as `$app_version`; optional. */
@@ -148,6 +151,7 @@ export class Client implements DuckpanelClient {
   private readonly clock: () => number;
   private readonly key: string;
   private readonly requestTimeoutMs?: number;
+  private readonly networkName: InitOptions['networkName'];
   private readonly endpoint: string;
   private readonly flushAt: number;
   private readonly maxQueuedEvents: number;
@@ -181,6 +185,7 @@ export class Client implements DuckpanelClient {
 
   constructor(opts: InitOptions) {
     this.key = opts.key;
+    this.networkName = opts.networkName;
     this.clock = opts.clock ?? (() => performance.now());
     this.requestTimeoutMs = opts.requestTimeoutMs;
     const endpoint = resolveEndpoint(opts.endpoint);
@@ -314,6 +319,27 @@ export class Client implements DuckpanelClient {
   recordFrame(ms: number): void {
     ms = Math.round(ms);
     this.windowFor('frames', ms)?.frame(this.screenName ?? 'unknown', ms);
+  }
+
+  /** @internal */
+  recordRequest(url: string, method: string, ms: number, status?: number): void {
+    if (this.optedOut || this.destroyed || !this.measures('network')) return;
+    if (url === this.endpoint || url.startsWith(this.endpoint + '/')) return;
+    let name = endpointName(url);
+    if (!name) return;
+    method = method.toUpperCase();
+    if (this.networkName) {
+      let override;
+      try {
+        override = this.networkName(url, method, name);
+      } catch {
+        // Treat a thrown callback like an invalid return value.
+      }
+      if (override === null) return;
+      if (typeof override === 'string' && override) name = override;
+      else console.warn('duckpanel: networkName failed, using the default name');
+    }
+    this.recordCall(name, method, ms, status === undefined || status >= 500);
   }
 
   /** @internal */

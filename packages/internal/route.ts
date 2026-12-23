@@ -5,3 +5,12 @@ export function routeName(path: string): string {
     .map(segment => idSegment.test(segment) ? '*' : segment)
     .join('/');
 }
+
+export function endpointName(url: string): string | undefined {
+  try {
+    const { protocol, host, pathname } = new URL(url);
+    if (protocol === 'http:' || protocol === 'https:') return host + routeName(pathname);
+  } catch {
+    // Ignore malformed URLs.
+  }
+}

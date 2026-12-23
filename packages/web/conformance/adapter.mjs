@@ -48,6 +48,11 @@ const storage = {
   },
 };
 
+function testNetworkName(url, method, name) {
+  if (url.includes('/drop/')) return null;
+  return url.includes('/rename/') ? 'renamed' : name;
+}
+
 function webOptions(options = {}) {
   return Object.fromEntries(Object.entries(options).map(([key, value]) => [
     key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
@@ -66,6 +71,7 @@ async function execute(command) {
       client = sdk.init({
         clock: () => now,
         ...webOptions(options),
+        ...(options?.network_name === 'test' && { networkName: testNetworkName }),
         key: command.key,
         storage,
       });
@@ -106,12 +112,19 @@ async function execute(command) {
     case 'close':
       window.dispatchEvent(new Event('pagehide'));
       return;
+    case 'perf_calls':
+      for (const { url, method, duration_ms, status } of command.calls) {
+        client.recordRequest(url, method, duration_ms, status);
+      }
+      return;
+    case 'endpoint_name':
     case 'route_name':
     case 'ttl_days': {
       // The bundle keeps these helpers private. Expose it only in memory.
       const bundle = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
-      const source = Buffer.from(bundle + '\nexport { ttlDays, routeName };').toString('base64');
-      const { ttlDays, routeName } = await import('data:text/javascript;base64,' + source);
+      const source = Buffer.from(bundle + '\nexport { ttlDays, routeName, endpointName };').toString('base64');
+      const { ttlDays, routeName, endpointName } = await import('data:text/javascript;base64,' + source);
+      if (cmd === 'endpoint_name') return endpointName(command.url);
       if (cmd === 'route_name') return routeName(command.route);
       return ttlDays(command.ttl, command.time_ms);
     }

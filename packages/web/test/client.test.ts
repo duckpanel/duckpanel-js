@@ -1535,3 +1535,56 @@ test('reset keeps the screen for error reports and opt-out clears it', async () 
   client.optOut();
   expect(client.currentScreen()).toBeUndefined();
 });
+
+function requests(options = {}) {
+  const fetch = stubFetch();
+  let now = 0;
+  const client = makeClient({ endpoint: 'https://host.example/', clock: () => now, ...options });
+  return {
+    client,
+    async stats() {
+      now += MINUTE_MS;
+      client.checkDue();
+      await client.flush();
+      return (await bodies(fetch)).flatMap(batch => batch.events.map((event: any) => event.props));
+    },
+  };
+}
+
+test('requests exclude ingestion and count missing answers and server errors', async () => {
+  const { client, stats } = requests();
+  client.recordRequest('https://host.example', 'post', 1);
+  client.recordRequest('https://host.example/v1/batch?key=k', 'post', 1);
+  const statuses = [undefined, 503, 404, 0];
+  for (const status of statuses) client.recordRequest('https://host.example.evil/s-' + status, 'get', 2, status);
+  expect(await stats()).toMatchObject(statuses.map((status, i) => ({
+    $endpoint: 'host.example.evil/s-' + status, $method: 'GET', $failed: i < 2 ? 1 : 0,
+  })));
+});
+
+test('networkName can drop and rename requests', async () => {
+  const networkName = vi.fn().mockReturnValueOnce(null).mockReturnValueOnce('renamed');
+  const { client, stats } = requests({ networkName });
+  client.recordRequest('https://h/a/1', 'get', 1);
+  client.recordRequest('https://h/b', 'get', 1);
+  expect(networkName).toHaveBeenNthCalledWith(1, 'https://h/a/1', 'GET', 'h/a/*');
+  expect(await stats()).toMatchObject([{ $endpoint: 'renamed' }]);
+});
+
+test.each([() => 42, () => '', () => { throw Error(); }])('bad networkName warns once and falls back', async networkName => {
+  const { client, stats } = requests({ networkName });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  client.recordRequest('https://u:p@h/x?token=1#f', 'get', 1);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(await stats()).toMatchObject([{ $endpoint: 'h/x' }]);
+});
+
+test.each([{ performance: { network: false } }, { performanceSampleRate: 0 }, { optOutByDefault: true }])(
+  'inactive network skips naming %o', async options => {
+    const networkName = vi.fn();
+    const { client, stats } = requests({ ...options, networkName });
+    client.recordRequest('https://h/x', 'get', 1);
+    expect(networkName).not.toHaveBeenCalled();
+    expect(await stats()).toEqual([]);
+  },
+);
