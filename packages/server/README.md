@@ -87,6 +87,20 @@ request.increment('checkouts')
 
 For `captureError(error, { distinctId, context })`, the report's `distinct_id` comes from an explicit valid `distinctId` on the call, then the context handle's ID, then the fixed literal `$server`. For example, `request.captureError(error)` uses `userId` and `client.captureError(error)` uses `$server`. An explicitly empty or non-string ID warns and drops the report, even on a handle. The optional `context` object adds details to the report.
 
+## Timings
+
+Start a timer with `client.time(name, distinctId)`. On a request handle, `request.time(name)` uses the bound ID.
+
+```js
+const timer = client.time('import', userId)
+const rows = await importRows()
+timer.end({ rows })
+```
+
+`timer.end(props?)` sends a `$timing` event with `$name` and `$duration_ms`. The timer uses a monotonic clock and rounds to the nearest whole millisecond. The event includes automatic properties and the properties you pass to `end`. It omits `defaultProps` and context properties.
+
+Use a nonempty string ID and a name of 1–255 characters. Invalid inputs or calls before initialisation or after shutdown warn and return a timer that does nothing. The SDK warns and drops timings over 24 hours or with caller property names starting with `$`. A second `end` warns and sends nothing.
+
 ## Shutdown and limits
 
 Use `await client.flush()` to send pending work and keep using the client. At process shutdown, stop accepting requests, finish active work and call `const { undelivered } = await client.shutdown()`. This stops timers and waits up to `shutdownTimeoutMs` (default 5000, range 0–60000). Later calls warn and are ignored. The queue lives in memory, so unsent events cannot survive a restart or isolate eviction.
@@ -97,14 +111,14 @@ A server handles many users concurrently. It never remembers a current user, tra
 
 ## Conformance
 
-SDK contract v1.2.0, server profile. The suite automatically skips C-SRV-8 on the three process runtimes because they lack the per-request capability.
+SDK contract v1.3.0, server profile (untagged suite). The suite automatically skips C-SRV-8 on the three process runtimes because they lack the per-request capability.
 
 | Runtime | Passed | Failed | Skipped |
 | --- | ---: | ---: | ---: |
-| Node | 38 | 0 | 1 |
-| Deno | 38 | 0 | 1 |
-| Bun | 38 | 0 | 1 |
-| workerd | 39 | 0 | 0 |
+| Node | 46 | 0 | 1 |
+| Deno | 46 | 0 | 1 |
+| Bun | 46 | 0 | 1 |
+| workerd | 47 | 0 | 0 |
 
 ## Self-hosting
 
