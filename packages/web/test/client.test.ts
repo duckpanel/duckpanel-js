@@ -1397,3 +1397,107 @@ test('sampling applies only to screen load, frames and network', () => {
   const inside = makeClient({ performanceSampleRate: 1 });
   expect(kinds.filter(kind => inside['measures'](kind))).toEqual(kinds);
 });
+
+test('summaries share a minute from the first measurement', async () => {
+  const fetch = stubFetch();
+  let now = 0;
+  const client = makeClient({ clock: () => now });
+  now = 90000;
+  client.recordFrame(4.4);
+  client.screen('home');
+  client.recordFrame(5);
+  client.recordCall('users', 'get', 10, false);
+  client.recordCall('users', 'GET', 10.6, true);
+  client.recordCall('users', 'post', 5, true);
+  now += 59999;
+  client.checkDue();
+  await client.flush();
+  expect(fetch).not.toHaveBeenCalled();
+  now++;
+  client.checkDue();
+  await client.flush();
+  const [{ events }] = await bodies(fetch);
+  expect(events).toHaveLength(4);
+  for (const { props } of events) expect(props).not.toHaveProperty('$session_id');
+  const zeros = Array(14).fill(0);
+  expect(events).toMatchObject([
+    { event: '$frame_stats', props: { $scene: 'unknown', $buckets: [1,0,...zeros] } },
+    { event: '$frame_stats', props: { $scene: 'home', $buckets: [0,1,...zeros] } },
+    { event: '$network_stats', props: { $endpoint: 'users', $method: 'GET', $failed: 1, $buckets: [1,1,...zeros] } },
+    { event: '$network_stats', props: { $method: 'POST', $failed: 1, $buckets: [1,0,...zeros] } },
+  ]);
+});
+
+test('one timeout closes capped scene and call groups', async () => {
+  const fetch = stubFetch();
+  const client = makeClient({ flushAt: 100, flushIntervalMs: 120000 });
+  const timers = vi.getTimerCount();
+  for (let i = 0; i < 11; i++) {
+    client.screen(String(i));
+    client.recordFrame(1);
+  }
+  for (let i = 0; i < 51; i++) client.recordCall(String(i), 'get', 1, true);
+  expect(vi.getTimerCount()).toBe(timers + 1);
+  vi.advanceTimersByTime(60000);
+  await client.flush();
+  const [{ events }] = await bodies(fetch);
+  expect(events).toHaveLength(62);
+  expect(events[10].props.$scene).toBe('other');
+  expect(events[61].props).toMatchObject({ $endpoint: 'other', $method: 'OTHER', $failed: 1 });
+});
+
+test.each(['visibilitychange', 'pagehide'])('%s includes summaries in the beacon', async event => {
+  stubFetch();
+  const beacon = vi.fn().mockReturnValue(true);
+  vi.stubGlobal('navigator', { ...navigator, sendBeacon: beacon });
+  const client = makeClient();
+  client.recordFrame(4);
+  Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  (event === 'pagehide' ? window : document).dispatchEvent(new Event(event));
+  vi.useRealTimers();
+  expect(JSON.parse(await blobText(beacon.mock.calls[0]![1])).events[0].event).toBe('$frame_stats');
+});
+
+test('invalid measurements warn without opening a window or losing valid values', async () => {
+  const fetch = stubFetch();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const client = makeClient();
+  const timers = vi.getTimerCount();
+  client.recordFrame(-1);
+  client.recordCall('users', 'GET', Infinity, false);
+  expect(vi.getTimerCount()).toBe(timers);
+  client.recordFrame(1);
+  client.recordFrame(NaN);
+  expect(warn).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(60000);
+  await client.flush();
+  expect((await bodies(fetch))[0].events[0].props.$buckets).toEqual([1,...Array(15).fill(0)]);
+});
+
+test.each([{ performance: { frames: false, network: false } }, { performanceSampleRate: 0 }, { optOutByDefault: true }])(
+  'inactive summaries start no timer %o', async opts => {
+    const fetch = stubFetch();
+    const client = makeClient(opts);
+    const timers = vi.getTimerCount();
+    client.recordFrame(1);
+    client.recordCall('users', 'GET', 1, false);
+    expect(vi.getTimerCount()).toBe(timers);
+    vi.advanceTimersByTime(60000);
+    await client.flush();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+test('opt-out and destroy discard open summaries', async () => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  client.recordFrame(1);
+  client.optOut();
+  client.optIn();
+  vi.advanceTimersByTime(60000);
+  await client.flush();
+  client.recordFrame(1);
+  client.destroy();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
+});

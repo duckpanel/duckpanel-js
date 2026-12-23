@@ -1,4 +1,5 @@
 import { resolveEndpoint } from '../../internal/endpoint';
+import { Summary } from '../../internal/summary';
 import { backoff, clamp, encodeBatch } from '../../internal/wire';
 import { autoProps } from './auto';
 import { captureFor } from './errors/capture';
@@ -141,6 +142,8 @@ const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 export class Client implements DuckpanelClient {
   private readonly switches: NonNullable<InitOptions['performance']>;
   private readonly sampled: boolean;
+  private summary?: Summary;
+  private summaryTimer?: ReturnType<typeof setTimeout>;
   private readonly timers = new Map<string, number>();
   private readonly clock: () => number;
   private readonly key: string;
@@ -305,6 +308,51 @@ export class Client implements DuckpanelClient {
       return;
     }
     this.queuePerformance('$timing', { $name: name, $duration_ms: duration }, props);
+  }
+
+  /** @internal */
+  recordFrame(ms: number): void {
+    ms = Math.round(ms);
+    this.windowFor('frames', ms)?.frame(this.screenName ?? 'unknown', ms);
+  }
+
+  /** @internal */
+  recordCall(endpoint: string, method: string, ms: number, failed: boolean): void {
+    ms = Math.round(ms);
+    this.windowFor('network', ms)?.call(endpoint, method, ms, failed);
+  }
+
+  private windowFor(kind: 'frames' | 'network', ms: number): Summary | undefined {
+    if (this.optedOut || this.destroyed || !this.measures(kind)) return;
+    if (!Number.isFinite(ms) || ms < 0) {
+      console.warn('duckpanel: invalid performance duration');
+      return;
+    }
+    this.checkDue();
+    if (!this.summary) {
+      this.summary = new Summary(this.clock() + 60000);
+      this.summaryTimer = setTimeout(() => this.checkDue(), 60000);
+    }
+    return this.summary;
+  }
+
+  /** @internal */
+  checkDue(): void {
+    if (this.summary && this.clock() >= this.summary.due) this.endSummary();
+  }
+
+  private clearSummary(): void {
+    clearTimeout(this.summaryTimer);
+    this.summary = undefined;
+    this.summaryTimer = undefined;
+  }
+
+  private endSummary(): void {
+    const summary = this.summary;
+    if (!summary) return;
+    this.clearSummary();
+    for (const stats of summary.frames.values()) this.queuePerformance('$frame_stats', stats);
+    for (const stats of summary.calls.values()) this.queuePerformance('$network_stats', stats);
   }
 
   private queuePerformance(
@@ -472,6 +520,7 @@ export class Client implements DuckpanelClient {
   optOut(): void {
     this.optedOut = true;
     this.timers.clear();
+    this.clearSummary();
     this.clearPending();
     this.write('opt', 'out');
     this.clearTrail();
@@ -523,6 +572,7 @@ export class Client implements DuckpanelClient {
     this.destroyed = true;
     captureFor(this)?.stop();
     this.timers.clear();
+    this.clearSummary();
     clearInterval(this.flushTimer);
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
@@ -622,6 +672,7 @@ export class Client implements DuckpanelClient {
 
   private beaconOutbox(): void {
     if (this.optedOut) return;
+    this.endSummary();
     this.buildBatch();
     // The outbox keeps the batches: a later fetch acknowledges them, and the server
     // dedupes whatever the beacon already delivered.
