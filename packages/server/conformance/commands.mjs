@@ -2,6 +2,8 @@ import { ServerClient, resolveEndpoint, ttlDays } from '@duckpanel/server';
 
 export const client = new ServerClient();
 const handles = new Map();
+const timers = new Map();
+let now = 0;
 
 function camel(options = {}) {
   return Object.fromEntries(Object.entries(options).map(([key, value]) => [
@@ -16,7 +18,20 @@ export function execute(command) {
   if (typeof context === 'string' && !handle) throw Error('Unknown context');
   switch (cmd) {
     case 'endpoint': return resolveEndpoint(command.endpoint);
-    case 'init': return client.init(command.key, options);
+    case 'init': return client.init(command.key, { ...options, clock: () => now });
+    case 'clock':
+      now += command.advance_ms;
+      return;
+    case 'time': {
+      const key = String(command.id);
+      timers.set(key, (handle ?? client).time(command.name, id));
+      return key;
+    }
+    case 'time_end': {
+      const timer = timers.get(command.timer);
+      if (!timer) throw Error('Unknown timer');
+      return timer.end(props);
+    }
     case 'context': {
       const key = String(command.id);
       handles.set(key, client.context(id, props));

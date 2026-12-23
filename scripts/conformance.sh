@@ -14,7 +14,7 @@ for runtime in "${runtimes[@]}"; do
     deno) adapter="deno run -A packages/server/conformance/adapter.mjs" ;;
     workerd) adapter="node packages/server/conformance/workerd-bridge.mjs" ;;
   esac
-  node "$contract/dist/cli.js" --adapter "$adapter" >"docs/conformance/contract-1.2-server-$runtime.txt" &
+  node "$contract/dist/cli.js" --adapter "$adapter" >"docs/conformance/contract-1.3-server-$runtime.txt" &
   pids+=("$!")
 done
 
@@ -22,6 +22,6 @@ result=0
 for i in "${!runtimes[@]}"; do
   wait "${pids[$i]}" || result=1
   echo "Server (${runtimes[$i]})" >&2
-  cat "docs/conformance/contract-1.2-server-${runtimes[$i]}.txt"
+  cat "docs/conformance/contract-1.3-server-${runtimes[$i]}.txt"
 done
 exit "$result"

@@ -6,7 +6,7 @@ const send = message => console.log(JSON.stringify(message));
 
 export async function run(capability, execute) {
   send({ hello: {
-    sdk: 'server', version: pkg.version, contract: '1.2',
+    sdk: 'server', version: pkg.version, contract: '1.3',
     capabilities: ['server', 'context', 'exceptions', 'gzip', 'instances', 'await_flush', capability],
     skips: {},
   } });
