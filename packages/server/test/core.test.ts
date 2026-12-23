@@ -206,3 +206,69 @@ test('a refused server endpoint leaves init available and discards early events'
   expect(batch().events).toMatchObject([{ event: 'accepted' }]);
   await client.shutdown();
 });
+
+test('timers send automatic and caller properties once at end time', async () => {
+  let now = 10;
+  const client = new ServerClient('k', { ...options, clock: () => now, defaultProps: { key: 1 }, ttl: { days: 3 } });
+  const timer = client.time('job', 'u-9');
+  now += 40;
+  vi.advanceTimersByTime(100);
+  timer.end({ ok: true });
+  timer.end();
+  expect(console.warn).toHaveBeenCalledWith('duckpanel: timer already ended');
+  await client.flush();
+  expect(batch().events).toMatchObject([{ event: '$timing', distinct_id: 'u-9', time: Date.now(), ttl_days: 3 }]);
+  expect(batch().events[0].props).toEqual({
+    $platform: 'server', $runtime: 'unknown', ok: true, $name: 'job', $duration_ms: 40,
+  });
+});
+
+test('context timers use only the bound or overridden ID', async () => {
+  const client = new ServerClient('k', options);
+  const handle = client.context('bound', { ctx: 1 });
+  handle.time('job').end();
+  handle.time('job', 'other').end();
+  await client.flush();
+  expect(batch().events).toMatchObject([{ distinct_id: 'bound' }, { distinct_id: 'other' }]);
+  for (const event of batch().events) expect(event.props).not.toHaveProperty('ctx');
+});
+
+test('refused timers warn once and remain inert', async () => {
+  const client = new ServerClient();
+  const early = client.time('job', 'id');
+  client.init('k', options);
+  early.end();
+  for (const id of ['', 4, undefined]) client.time('job', id as string).end();
+  for (const name of ['', 'x'.repeat(256)]) client.time(name, 'id').end();
+  const pending = client.time('job', 'id');
+  await client.shutdown();
+  pending.end();
+  client.time('job', 'id').end();
+  expect(console.warn).toHaveBeenCalledTimes(8);
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('timers round elapsed milliseconds and enforce the inclusive day limit', async () => {
+  let now = 0;
+  const client = new ServerClient('k', { ...options, clock: () => now });
+  for (const duration of [86_400_001, 86_400_000, 1.4, -1, NaN]) {
+    now = 0;
+    const timer = client.time('job', 'id');
+    now = duration;
+    timer.end();
+  }
+  await client.flush();
+  expect(console.warn).toHaveBeenCalledTimes(3);
+  expect(batch().events.map((e: any) => e.props.$duration_ms)).toEqual([86_400_000, 1]);
+});
+
+test('invalid timing properties consume the timer and drop the event', async () => {
+  const client = new ServerClient('k', options);
+  const timer = client.time('job', 'id');
+  timer.end({ $x: 1 });
+  timer.end();
+  client.time('job', 'id').end({ x: 'x'.repeat(8193) });
+  await client.flush();
+  expect(console.warn).toHaveBeenCalledTimes(3);
+  expect(post).not.toHaveBeenCalled();
+});

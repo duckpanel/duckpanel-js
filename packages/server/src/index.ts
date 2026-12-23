@@ -20,7 +20,11 @@ export interface ServerOptions extends Omit<DeliveryOptions, 'endpoint'> {
   debugId?: string;
   updateId?: string;
   beforeSend?: BeforeSend;
+  /** @internal */
+  clock?: () => number;
 }
+export interface Timer { end(props?: Props): void }
+const inertTimer: Timer = { end() {} };
 export interface TrackOptions { time?: number; ttl?: Ttl }
 export interface ErrorOptions { distinctId?: string; context?: Props }
 type Runtime = { name: 'unknown' | 'node' | 'bun' | 'deno' | 'workerd'; version?: string };
@@ -74,6 +78,39 @@ export class ServerClient {
     this.record(distinctId, event, props, options);
   }
 
+  time(name: string, distinctId: string): Timer {
+    if (!this.valid(distinctId)) return inertTimer;
+    if (validateEvent(name, {})) {
+      warn('timer name must contain 1 to 255 characters');
+      return inertTimer;
+    }
+    const clock = this.options.clock ?? (() => performance.now());
+    const start = clock();
+    let ended = false;
+    return {
+      end: (caller = {}) => {
+        if (ended) return warn('timer already ended');
+        ended = true;
+        if (!this.valid(distinctId)) return;
+        const duration = Math.round(clock() - start);
+        if (!Number.isFinite(duration) || duration < 0 || duration > 86_400_000) {
+          return warn('timer duration outside 0 to 24 hours');
+        }
+        try {
+          if (Object.keys(caller ?? {}).some(key => key.startsWith('$'))) {
+            return warn('timing properties cannot start with $');
+          }
+          const props = { ...this.auto, ...caller, $name: name, $duration_ms: duration };
+          const reason = validateEvent('$timing', props);
+          if (reason) return warn(reason);
+          this.enqueue(distinctId, '$timing', JSON.parse(JSON.stringify(props)), Date.now());
+        } catch {
+          warn('invalid event properties');
+        }
+      },
+    };
+  }
+
   setUserProperties(distinctId: string, props: Props) {
     this.track(distinctId, '$set', { $set: props });
   }
@@ -100,6 +137,7 @@ export class ServerClient {
       this.record('distinctId' in opts ? opts.distinctId : distinctId, event, values, opts, scope);
     return {
       track,
+      time: (name: string, id = distinctId) => this.time(name, id),
       setUserProperties: (values: Props, id = distinctId) => track('$set', { $set: values }, { distinctId: id }),
       setOnce: (values: Props, id = distinctId) => track('$set_once', { $set_once: values }, { distinctId: id }),
       increment: (name: string | Record<string, number>, by = 1, id = distinctId) =>
