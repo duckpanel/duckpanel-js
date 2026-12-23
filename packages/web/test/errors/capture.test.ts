@@ -226,7 +226,7 @@ test('history_navigation_is_a_screen_crumb_without_query', async () => {
   const trail = sent[0]!.$trail as Record<string, unknown>[];
   const screens = trail.filter((crumb) => crumb.kind === 'screen').map((crumb) => crumb.message);
   expect(sent[0]!.$screen_name).toBe('/settings');
-  expect(screens).toEqual(['/orders/*', '/settings', '/settings']);
+  expect(screens).toEqual(['/orders/*', '/settings']);
   // A token or a session id in a URL never reaches a report (§7.4).
   expect(JSON.stringify(trail)).not.toContain('token=abc');
   expect(JSON.stringify(trail)).not.toContain('secret=1');

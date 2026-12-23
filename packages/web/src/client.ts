@@ -171,6 +171,9 @@ export class Client implements DuckpanelClient {
   /** What the app did recently, for the next report's `$trail`. */
   private trail = new Trail();
   private screenName?: string;
+  private screenLoads: number[] = [];
+  /** @internal */
+  onScreen?: () => void;
   private queue: QueuedEvent[];
   private outbox: OutboxEntry[];
   private dropped: number;
@@ -280,9 +283,26 @@ export class Client implements DuckpanelClient {
       name = chars.slice(0, 200).join('');
     }
     this.screenName = name;
+    try { this.onScreen?.(); } catch { /* Browser timing is optional. */ }
     // Keep browser screens in order with network and log crumbs even in the same millisecond.
     const trail = captureFor(this)?.trail ?? this.trail;
     trail.add({ t: Date.now(), kind: 'screen', message: name });
+  }
+
+  /** @internal */
+  recordScreenLoad(ms: number): void {
+    if (this.optedOut || this.destroyed || !this.screenName || !this.measures('screenLoad')) return;
+    const duration = Math.round(ms);
+    if (!Number.isFinite(duration) || duration < 0) {
+      console.warn('duckpanel: invalid performance duration');
+      return;
+    }
+    if (duration > 60000) return;
+    const now = this.clock();
+    while (this.screenLoads.length && now - this.screenLoads[0]! >= 60000) this.screenLoads.shift();
+    if (this.screenLoads.length >= 60) return;
+    this.screenLoads.push(now);
+    this.queuePerformance('$screen_load', { $screen_name: this.screenName, $duration_ms: duration });
   }
 
   time(name: string): void {

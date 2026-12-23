@@ -126,7 +126,9 @@ export function startCapture(opts: CaptureOptions): Capture {
 
   /** The path only: a token or a session id in a query string never reaches a report (§7.4). */
   function screenCrumb(): void {
-    if (globalThis.location) client.screen(routeName(location.pathname));
+    if (!globalThis.location) return;
+    const name = routeName(location.pathname);
+    if (name !== client.currentScreen?.()) client.screen(name);
   }
 
   // `window` alone does not mean a browser: React Native's `window` is the global object and

@@ -26,6 +26,11 @@ of them. Browser navigation automatically replaces ID-like path segments with `*
 
 ## Performance
 
+On visible pages, `$screen_load` measures the time from `screen()` to just after the next
+paint. Browser history changes trigger this automatically when the normalized route changes.
+`$web_vitals` covers the initial page load. Set `performance: { screenLoad: false }` to
+disable screen load measurements.
+
 By default the SDK groups fetch and XMLHttpRequest calls by endpoint and HTTP method
 in one-minute `$network_stats` summaries. Fetch timing ends when the promise settles.
 XHR timing ends at `loadend`. Server errors (5xx) and calls without an answer count

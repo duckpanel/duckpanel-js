@@ -1,8 +1,33 @@
 import type { Client } from './client';
 
 export function startMeasuring(client: Client): () => void {
-  if (!client.measures('network') || typeof XMLHttpRequest === 'undefined' ||
-      typeof globalThis.performance?.now !== 'function') return () => {};
+  if (typeof globalThis.performance?.now !== 'function') return () => {};
+  const stopXHR = client.measures('network') && typeof XMLHttpRequest !== 'undefined'
+    ? measureXHR(client) : undefined;
+
+  function onScreen() {
+    if (document.visibilityState === 'hidden') return;
+    const start = performance.now();
+    requestAnimationFrame(() => {
+      if (client.onScreen !== onScreen) return;
+      setTimeout(() => {
+        try {
+          if (client.onScreen === onScreen) client.recordScreenLoad(performance.now() - start);
+        } catch { /* Recording must not interrupt the page. */ }
+      }, 0);
+    });
+  }
+
+  if (client.measures('screenLoad') && typeof requestAnimationFrame === 'function') {
+    client.onScreen = onScreen;
+  }
+  return () => {
+    if (client.onScreen === onScreen) client.onScreen = undefined;
+    stopXHR?.();
+  };
+}
+
+function measureXHR(client: Client) {
 
   const proto = XMLHttpRequest.prototype;
   const { open, send } = proto;
