@@ -12,7 +12,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
-      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals',
+      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs',
     ],
     skips: {
       'C-PLAT-5': 'Browser pages have no package version.',
@@ -119,6 +119,7 @@ async function execute(command) {
       }
       return client.recordVitals(values);
     }
+    case 'perf_hang': return client.recordHang(command.duration_ms);
     case 'perf_screen': return client.recordScreenLoad(command.duration_ms);
     case 'perf_calls':
       for (const { url, method, duration_ms, status } of command.calls) {

@@ -39,6 +39,8 @@ export interface InitOptions {
   };
   /** Fraction of installs measuring screen load, frames and network. Defaults to 1 (range 0–1). */
   performanceSampleRate?: number;
+  /** Chromium only. Long task threshold in ms (default 500, minimum 250). Set performance.hangs to false to stop it. */
+  hangThresholdMs?: number;
   /** Override the default endpoint name or return null to omit the request. */
   networkName?: (url: string, method: string, name: string) => string | null;
   /** Starts opted out until `optIn()`, for apps that ask for consent first. A saved choice wins. */
@@ -172,6 +174,8 @@ export class Client implements DuckpanelClient {
   private trail = new Trail();
   private screenName?: string;
   private vitals?: Record<string, unknown>;
+  private readonly hangThresholdMs: number;
+  private lastHang = -Infinity;
   private vitalsSent = false;
   private screenLoads: number[] = [];
   /** @internal */
@@ -206,6 +210,13 @@ export class Client implements DuckpanelClient {
     this.sdkName = opts.sdkName ?? SDK_NAME;
     this.prefix = `dp_${opts.key}_`;
     this.switches = { ...opts.performance };
+    const { hangThresholdMs = 500 } = opts;
+    if (!Number.isFinite(hangThresholdMs)) {
+      console.warn('duckpanel: hangThresholdMs must be a finite number, using 500');
+      this.hangThresholdMs = 500;
+    } else {
+      this.hangThresholdMs = clamp('hangThresholdMs', hangThresholdMs, 250, Infinity);
+    }
     let { performanceSampleRate: rate = 1 } = opts;
     if (typeof rate !== 'number' || Number.isNaN(rate)) {
       console.warn('duckpanel: performanceSampleRate must be a number, using 1');
@@ -305,6 +316,24 @@ export class Client implements DuckpanelClient {
     if (this.screenLoads.length >= 60) return;
     this.screenLoads.push(now);
     this.queuePerformance('$screen_load', { $screen_name: this.screenName, $duration_ms: duration });
+  }
+
+  /** @internal */
+  recordHang(ms: number): void {
+    if (this.optedOut || this.destroyed || !this.measures('hangs')) return;
+    const duration = Math.round(ms);
+    if (!Number.isFinite(duration) || duration < 0) {
+      console.warn('duckpanel: invalid performance duration');
+      return;
+    }
+    if (duration < this.hangThresholdMs) return;
+    const now = this.clock();
+    if (now - this.lastHang < 10000) return;
+    this.lastHang = now;
+    this.queuePerformance('$hang', {
+      $duration_ms: duration,
+      ...(this.screenName && { $screen_name: this.screenName }),
+    });
   }
 
   /** @internal */

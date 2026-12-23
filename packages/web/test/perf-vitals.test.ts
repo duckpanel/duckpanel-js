@@ -140,3 +140,55 @@ test.each([[204, 1], [503, 2]] as const)('background then flush retries vitals o
   expect(post).toHaveBeenCalledTimes(attempts);
   expect(client['outbox']).toEqual([]);
 });
+
+test.each([[100, 250], ['x', 500], [undefined, 500], [900, 900]] as const)(
+  'hang threshold %s takes effect at %i ms', (hangThresholdMs, threshold) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    start({ hangThresholdMs });
+    expect(warn).toHaveBeenCalledTimes(hangThresholdMs === 100 || hangThresholdMs === 'x' ? 1 : 0);
+    client.recordHang(threshold - 1);
+    client.recordHang(threshold);
+    expect(client['queue']).toMatchObject([{ event: '$hang', props: { $duration_ms: threshold } }]);
+    expect(client['queue'][0]!.props).not.toHaveProperty('$screen_name');
+  },
+);
+
+test('hangs ignore sampling and allow one per ten seconds', () => {
+  let now = 0;
+  start({ performanceSampleRate: 0, clock: () => now });
+  client.recordHang(499);
+  client.screen('Feed');
+  client.recordHang(600);
+  client.recordHang(700);
+  now += 10000;
+  client.recordHang(799.8);
+  expect(client['queue']).toMatchObject([
+    { event: '$hang', props: { $duration_ms: 600, $screen_name: 'Feed', $session_id: expect.any(String) } },
+    { event: '$hang', props: { $duration_ms: 800 } },
+  ]);
+});
+
+test.each([{ performance: { hangs: false } }, { optOutByDefault: true }])('inactive hangs %o', options => {
+  start(options);
+  client.recordHang(600);
+  expect(client['queue']).toEqual([]);
+});
+
+test('long tasks work independently of vitals and disconnect on destroy', () => {
+  const { Observer, emit, disconnect } = fakeObservers();
+  Observer.supportedEntryTypes.push('longtask');
+  start({ performance: { webVitals: false } });
+  emit.longtask!({ duration: 800 });
+  expect(client['queue']).toMatchObject([{ event: '$hang', props: { $duration_ms: 800 } }]);
+  vi.spyOn(client, 'recordHang').mockImplementation(() => { throw Error(); });
+  expect(() => emit.longtask!({ duration: 900 })).not.toThrow();
+  client.destroy();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+test.each([true, false])('no long task observer when disabled or unsupported (supported=%s)', supported => {
+  const { Observer, emit } = fakeObservers();
+  if (supported) Observer.supportedEntryTypes.push('longtask');
+  start({ performance: { hangs: !supported } });
+  expect(emit.longtask).toBeUndefined();
+});

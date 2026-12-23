@@ -47,6 +47,12 @@ segments become `*`. If the location is unavailable, the path defaults to `/`.
 All timings are in milliseconds. Web vitals ignore `performanceSampleRate`.
 Set `performance: { webVitals: false }` to disable them.
 
+Chromium browsers report a `$hang` when a long task blocks the main thread for at least
+500 ms. Set `hangThresholdMs` to change the threshold (minimum 250 ms) or
+`performance: { hangs: false }` to disable it. The SDK reports at most one hang every
+10 seconds, regardless of sampling. Safari and Firefox send no hangs. Long tasks provide
+no stack trace, so the web SDK sends no error report for a hang.
+
 By default the SDK groups fetch and XMLHttpRequest calls by endpoint and HTTP method
 in one-minute `$network_stats` summaries. Fetch timing ends when the promise settles.
 XHR timing ends at `loadend`. Server errors (5xx) and calls without an answer count

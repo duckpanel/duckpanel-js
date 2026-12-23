@@ -3,22 +3,23 @@ import type { Client } from './client';
 export function startMeasuring(client: Client): () => void {
   if (typeof globalThis.performance?.now !== 'function') return () => {};
   const observers: PerformanceObserver[] = [];
-  if (client.measures('webVitals') && typeof PerformanceObserver !== 'undefined') {
+  function observe(type: string, record: (entry: PerformanceEntry & {
+    interactionId?: number; hadRecentInput?: boolean; value?: number; responseStart?: number;
+  }) => void) {
+    try {
+      if (typeof PerformanceObserver === 'undefined' || !PerformanceObserver.supportedEntryTypes?.includes(type)) return;
+      const observer = new PerformanceObserver(list => {
+        try {
+          for (const entry of list.getEntries()) record(entry);
+        } catch { /* Recording must not interrupt the page. */ }
+      });
+      observers.push(observer);
+      observer.observe({ type, buffered: true, ...(type === 'event' && { durationThreshold: 16 }) });
+    } catch { /* Some browsers support only a subset of the options. */ }
+  }
+  if (client.measures('hangs')) observe('longtask', entry => client.recordHang(entry.duration));
+  if (client.measures('webVitals')) {
     let inp = 0, cls = 0, sum = 0, start = 0, last = 0;
-    function observe(type: string, record: (entry: PerformanceEntry & {
-      interactionId?: number; hadRecentInput?: boolean; value?: number; responseStart?: number;
-    }) => void) {
-      try {
-        if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return;
-        const observer = new PerformanceObserver(list => {
-          try {
-            for (const entry of list.getEntries()) record(entry);
-          } catch { /* Recording must not interrupt the page. */ }
-        });
-        observers.push(observer);
-        observer.observe({ type, buffered: true, ...(type === 'event' && { durationThreshold: 16 }) });
-      } catch { /* Some browsers support only a subset of the options. */ }
-    }
     observe('paint', entry => {
       if (entry.name === 'first-contentful-paint') client.recordVitals({ fcp: entry.startTime });
     });
