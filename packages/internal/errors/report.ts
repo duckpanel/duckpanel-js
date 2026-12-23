@@ -41,8 +41,8 @@ export interface ReportOptions {
   /** The debug id of the bundle the frames came from: how the map is found (§7.7). */
   debugId?: string;
   /** `<app version>+<build>`. */
-  screenName?: string;
   release?: string;
+  screenName?: string;
   /** The Expo OTA update id. */
   updateId?: string;
   environment: 'production' | 'development';

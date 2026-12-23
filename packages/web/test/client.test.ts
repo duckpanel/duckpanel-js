@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { Client, type Ttl, init } from '../src/index';
+import { memoryStorage } from '../src/storage';
 
 const ENDPOINT = 'http://ingest.test';
 const KEY = 'pk_test';
@@ -1377,7 +1378,7 @@ test.each([
 ] as const)('invalid performance rate %s warns and uses the corrected rate', (rate, enabled) => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const client = makeClient({ performanceSampleRate: rate });
-  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^duckpanel: .*performance/));
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^duckpanel: .*performanceSampleRate/));
   expect(client['measures']('frames')).toBe(enabled);
 });
 
@@ -1500,4 +1501,37 @@ test('opt-out and destroy discard open summaries', async () => {
   client.destroy();
   expect(vi.getTimerCount()).toBe(0);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test('an early summary timer re-arms only for the remaining time', async () => {
+  const fetch = stubFetch();
+  let now = 0;
+  const client = makeClient({ storage: memoryStorage(), clock: () => now, flushIntervalMs: 120000 });
+  vi.advanceTimersByTime(0);
+  const timers = vi.getTimerCount();
+  client.recordFrame(4);
+  expect(vi.getTimerCount()).toBe(timers + 1);
+  now = 59990;
+  vi.advanceTimersByTime(60000);
+  await client.flush();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(timers + 1);
+  now = 60000;
+  vi.advanceTimersByTime(10);
+  expect(vi.getTimerCount()).toBe(timers);
+  await client.flush();
+  expect(await bodies(fetch)).toMatchObject([{ events: [{ event: '$frame_stats' }] }]);
+});
+
+test('reset keeps the screen for error reports and opt-out clears it', async () => {
+  const fetch = stubFetch();
+  const client = makeClient({ captureErrors: true });
+  client.screen('home');
+  client.reset();
+  expect(client.currentScreen()).toBe('home');
+  client.captureError(new Error('after reset'));
+  await client.flush();
+  expect(await bodies(fetch)).toMatchObject([{ events: [{ props: { $screen_name: 'home' } }] }]);
+  client.optOut();
+  expect(client.currentScreen()).toBeUndefined();
 });

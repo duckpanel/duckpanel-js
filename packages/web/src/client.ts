@@ -198,7 +198,7 @@ export class Client implements DuckpanelClient {
     this.switches = { ...opts.performance };
     let { performanceSampleRate: rate = 1 } = opts;
     if (typeof rate !== 'number' || Number.isNaN(rate)) {
-      console.warn('duckpanel: performance_sample_rate must be a number, using 1');
+      console.warn('duckpanel: performanceSampleRate must be a number, using 1');
       rate = 1;
     }
     let draw = this.read<number | null>('sample', null);
@@ -206,7 +206,7 @@ export class Client implements DuckpanelClient {
       draw = Math.random();
       this.write('sample', draw);
     }
-    this.sampled = draw < clamp('performance_sample_rate', rate, 0, 1);
+    this.sampled = draw < clamp('performanceSampleRate', rate, 0, 1);
     this.auto = { ...autoProps(opts.appVersion), ...opts.autoProps };
     this.newId = opts.newId ?? browserId;
     this.ttl = validTtl(opts.ttl, Date.now());
@@ -331,9 +331,17 @@ export class Client implements DuckpanelClient {
     this.checkDue();
     if (!this.summary) {
       this.summary = new Summary(this.clock() + 60000);
-      this.summaryTimer = setTimeout(() => this.checkDue(), 60000);
+      this.armSummary();
     }
     return this.summary;
+  }
+
+  private armSummary(): void {
+    if (!this.summary) return;
+    this.summaryTimer = setTimeout(() => {
+      this.checkDue();
+      this.armSummary();
+    }, Math.max(0, this.summary.due - this.clock()));
   }
 
   /** @internal */
@@ -523,6 +531,7 @@ export class Client implements DuckpanelClient {
     this.clearSummary();
     this.clearPending();
     this.write('opt', 'out');
+    this.screenName = undefined;
     this.clearTrail();
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
@@ -549,7 +558,6 @@ export class Client implements DuckpanelClient {
   }
 
   private clearTrail(): void {
-    this.screenName = undefined;
     this.trail = new Trail();
     // The capture's own crumbs (screens, failed requests, log lines) go with it.
     captureFor(this)?.reset();
