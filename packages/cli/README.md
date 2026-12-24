@@ -116,3 +116,4 @@ If a file sent by this run ends as failed or too large, the command exits 1.
 It also exits 1 if any file is still pending at the deadline. Use `--timeout S` only
 with `--wait` to set a non-negative whole number of seconds (default 600).
 Rate-limit delays during polling count toward this limit.
+With `--timeout 0`, the command uploads files and makes no further checks, reporting any pending files as still waiting.

@@ -194,7 +194,7 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
     }
   }
   deadline = Date.now() + (timeout ?? 600) * 1000;
-  while (pending.size && remaining()) {
+  polling: while (pending.size && remaining()) {
     for (const sent of pending) {
       if (!remaining()) break;
       const { path } = sent.file;
@@ -203,7 +203,9 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
         const answer = await retry(() => check(url, auth, AbortSignal.timeout(Math.min(remaining(), 2147483647))));
         if (report(path, readState(answer))) pending.delete(sent);
       } catch (error) {
-        if (error === expired || !remaining()) break;
+        if (error === expired || !remaining() || (error instanceof Error && error.name === 'TimeoutError')) {
+          break polling;
+        }
         if (error instanceof Fatal) {
           warn(`${name}: ${error.message}`);
           return 1;

@@ -13,13 +13,13 @@ export async function fakeSymbols(options: {
   token?: string;
   noWorker?: boolean;
   tooMany?: number;
-  states?: Record<string, State>;
+  states?: Record<string, State | State[]>;
   limit?: boolean;
   full?: boolean;
   throttlePut?: boolean;
   throttlePoll?: boolean;
 } = {}) {
-  const uploads = new Map<string, State>();
+  const uploads = new Map<string, State | State[]>();
   const requests: { method?: string; url?: string; headers: IncomingHttpHeaders; bytes: number }[] = [];
   const server = createServer(async (req, res) => {
     const call = { method: req.method, url: req.url, headers: req.headers, bytes: 0 };
@@ -30,7 +30,8 @@ export async function fakeSymbols(options: {
       res.writeHead(status);
       res.end(JSON.stringify(body));
     };
-    const held = uploads.get(fingerprint);
+    const stored = uploads.get(fingerprint);
+    const held = Array.isArray(stored) ? stored[0] : stored;
     if (held && options.throttlePoll) {
       res.setHeader('Retry-After', '60');
       return reply(429, { error: 'too many symbol uploads' });
@@ -43,8 +44,10 @@ export async function fakeSymbols(options: {
       res.setHeader('Retry-After', '0');
       return reply(429, { error: 'too many symbol uploads' });
     }
-    if (req.method === 'GET' && pathname === '/v1/symbols/check')
+    if (req.method === 'GET' && pathname === '/v1/symbols/check') {
+      if (Array.isArray(stored) && stored.length > 1) uploads.set(fingerprint, stored.slice(1));
       return held ? reply(200, { ...record, ...held }) : reply(404, { error: 'unknown fingerprint' });
+    }
     if (req.method !== 'PUT' || pathname !== '/v1/symbols') return reply(400, { error: 'bad route' });
     if (options.noWorker) return reply(503, { error: 'symbol conversion is not set up on this server' });
     if (options.full) {

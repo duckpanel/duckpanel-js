@@ -232,3 +232,16 @@ test('429 during --wait does not outlast --timeout', async () => {
   expect(result.stderr).toContain('rate limited by the server');
   expect(result.stderr).toContain('still waiting ' + app);
 });
+
+test('--wait polls again after five seconds until done', async () => {
+  options.states = { App: [
+    { state: 'waiting' },
+    { state: 'done', debug_ids: [{ debug_id: 'one', state: 'done' }] },
+  ] };
+  const start = Date.now();
+  const result = await upload(app, '--wait', '--timeout', '7');
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain(`done ${app} (one)\n`);
+  expect(fake.requests.map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'GET']);
+  expect(Date.now() - start).toBeGreaterThanOrEqual(5000);
+}, 8000);
