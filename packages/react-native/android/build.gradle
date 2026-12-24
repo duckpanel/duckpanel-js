@@ -4,6 +4,7 @@ plugins {
 }
 
 group = 'io.duckpanel.rn'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
 
 android {
   namespace 'io.duckpanel.rn'

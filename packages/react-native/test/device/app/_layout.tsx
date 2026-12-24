@@ -11,12 +11,15 @@ declare const process: { env: Record<string, string | undefined> };
 const scenarios: Record<string, () => void> = {
   native: () => {
     let version: string | undefined;
+    let started = false;
     try {
-      version = requireOptionalNativeModule<{ version(): string }>('DuckpanelNative')?.version();
+      const native = requireOptionalNativeModule<{ version(): string; started(): boolean }>('DuckpanelNative');
+      version = native?.version();
+      started = native?.started() === true;
     } catch {
       // Send a failed result so the runner can distinguish it from a launch timeout.
     }
-    duckpanel.track('native version', { version: version ?? '' });
+    duckpanel.track('native version', { version: version ?? '', started });
   },
   // The app starts with the package installed and no native feature enabled.
   start: () => {

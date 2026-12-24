@@ -1,8 +1,11 @@
-import type { InitOptions } from './index';
+import type { NativeClient } from './measure';
+
+type NativeOptions = ReturnType<NativeClient['nativeOptions']>;
 
 interface DuckpanelNative {
   version(): string;
-  start(options: InitOptions): void;
+  started(): boolean;
+  start(options: NativeOptions): void;
   stop(): void;
 }
 
@@ -15,7 +18,7 @@ function nativeModule(): DuckpanelNative | undefined {
   }
 }
 
-export function nativeHooks(options: InitOptions) {
+export function nativeHooks(options: NativeOptions) {
   const native = nativeModule();
   return {
     start() {

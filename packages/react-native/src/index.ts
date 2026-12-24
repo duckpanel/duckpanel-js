@@ -82,7 +82,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
-  const native = nativeHooks(opts);
+  const native = nativeHooks(client.nativeOptions());
   if (!client.hasOptedOut()) native.start();
   const stopMeasuring = startMeasuring(client);
   const capture = startCapture({

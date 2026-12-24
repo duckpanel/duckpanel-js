@@ -150,7 +150,7 @@ interface OutboxEntry {
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 export class Client implements DuckpanelClient {
   private readonly switches: NonNullable<InitOptions['performance']>;
-  private readonly sampled: boolean;
+  protected readonly sampled: boolean;
   private summary?: Summary;
   private summaryTimer?: ReturnType<typeof setTimeout>;
   private readonly timers = new Map<string, number>();
@@ -178,7 +178,7 @@ export class Client implements DuckpanelClient {
   private trail = new Trail();
   private screenName?: string;
   private vitals?: Record<string, unknown>;
-  private readonly hangThresholdMs: number;
+  protected readonly hangThresholdMs: number;
   private lastHang = -Infinity;
   private vitalsSent = false;
   private screenLoads: number[] = [];

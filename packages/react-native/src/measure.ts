@@ -4,6 +4,18 @@ import { Client } from '../../web/src/client';
 declare const __DEV__: boolean | undefined;
 
 export class NativeClient extends Client {
+  nativeOptions() {
+    return {
+      captureErrors: true,
+      appStart: this.measures('appStart'),
+      frames: this.measures('frames'),
+      hangs: this.measures('hangs'),
+      hangThresholdMs: this.hangThresholdMs,
+      hangErrorMs: 2000,
+      sampled: this.sampled,
+    };
+  }
+
   background() {
     this.endSummary();
     void this.flush().catch(() => {});
