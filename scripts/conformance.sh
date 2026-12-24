@@ -27,4 +27,14 @@ done
 
 (cd packages/electron && npm run build) >&2
 node "$contract/dist/cli.js" --adapter "node packages/electron/conformance/adapter.mjs" | tee docs/conformance/contract-1.3-electron.txt
+for attempt in {0..50}; do
+  leaked=$(ps -axo pid=,command= | awk 'index($0, ENVIRON["PWD"] "/") && /workerd/')
+  [[ -z "$leaked" ]] && break
+  if (( attempt == 50 )); then
+    printf 'Leaked workerd processes:\n%s\n' "$leaked" >&2
+    result=1
+    break
+  fi
+  sleep 0.1
+done
 exit "$result"
