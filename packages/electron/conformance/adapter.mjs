@@ -1,0 +1,100 @@
+import { register } from 'node:module';
+import { createInterface } from 'node:readline';
+import { app, contextBridge } from './electron.mjs';
+
+register('./loader.mjs', import.meta.url);
+const sdk = await import('../dist/main.js');
+
+const send = message => console.log(JSON.stringify(message));
+send({
+  hello: {
+    sdk: 'electron',
+    version: app.getVersion(),
+    contract: '1.3',
+    capabilities: [
+      'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
+    ],
+    skips: {
+      'C-PLAT-11': 'Automatic hooks require native tests.',
+    },
+  },
+});
+
+console.warn = (...args) => send({ warning: args.join(' ') });
+
+function camelOptions(options = {}) {
+  return Object.fromEntries(Object.entries(options).map(([key, value]) => [
+    key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+    key === 'performance' && value ? camelOptions(value) : value,
+  ]));
+}
+
+let now = 0;
+const { exposeDuckpanel } = await import('../dist/preload.js');exposeDuckpanel();let client = contextBridge.duckpanel;
+
+async function execute(command) {
+  const { cmd, props, options } = command;
+  switch (cmd) {
+    case 'endpoint': return sdk.resolveEndpoint(command.endpoint);
+    case 'init':
+      client = sdk.init({
+        clock: () => now,
+        ...camelOptions(options),
+        key: command.key,
+        storageDir: process.env.DUCKPANEL_CONFORMANCE_STATE_DIR,
+      });
+      return;
+    case 'clock':
+      now += command.advance_ms;
+      client.checkDue();
+      return;
+    case 'screen': return client.screen(command.name);
+    case 'time':
+      client.time(command.name);
+      return;
+    case 'time_end': return client.timeEnd(command.name, props);
+    case 'route': return client.screen(sdk.routeName(command.path));
+    case 'track': return client.track(command.event, props, camelOptions(options));
+    case 'identify': return client.identify(command.user_id);
+    case 'set': return client.setUserProperties(props);
+    case 'set_once': return client.setUserPropertiesOnce(props);
+    case 'add': {
+      const entries = Object.entries(props);
+      if (entries.length !== 1) throw new Error('Electron increments one property per call');
+      return client.incrementUserProperty(...entries[0]);
+    }
+    case 'register': return client.register(props);
+    case 'reset': return client.reset();
+    case 'opt_out': return client.optOut();
+    case 'opt_in': return client.optIn();
+    case 'has_opted_out': return client.hasOptedOut();
+    case 'capture_error':
+      if (!command.unhandled) return client.captureError(command.message, command.context);
+      process.emit('uncaughtExceptionMonitor', new Error(command.message));
+      return;
+    case 'flush': return client.flush();
+    case 'close':
+      if (!app.listenerCount('before-quit')) return;
+      return new Promise(resolve => {
+        app.once('quit', resolve);
+        app.emit('before-quit', { preventDefault() {} });
+      });
+    case 'endpoint_name': return sdk.endpointName(command.url);
+    case 'route_name': return sdk.routeName(command.route);
+    case 'ttl_days': return sdk.ttlDays(command.ttl, command.time_ms);
+    default: throw new Error('Unknown command: ' + cmd);
+  }
+}
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const command = JSON.parse(line);
+  const { id } = command;
+  try {
+    const value = await execute(command);
+    send({ id, ok: true, value: value ?? null });
+  } catch (error) {
+    send({ id, ok: false, error: String(error) });
+  }
+  if (command.cmd === 'close') process.exit(0);
+}

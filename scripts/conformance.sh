@@ -24,4 +24,7 @@ for i in "${!runtimes[@]}"; do
   echo "Server (${runtimes[$i]})" >&2
   cat "docs/conformance/contract-1.3-server-${runtimes[$i]}.txt"
 done
+
+(cd packages/electron && npm run build) >&2
+node "$contract/dist/cli.js" --adapter "node packages/electron/conformance/adapter.mjs" | tee docs/conformance/contract-1.3-electron.txt
 exit "$result"
