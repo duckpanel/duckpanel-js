@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- React Native now exports `screen`, `time`, `timeEnd`, `track`, `captureError`, `register`, `identify`, `setUserProperties`, `setUserPropertiesOnce`, `incrementUserProperty`, `reset`, `flush`, `optOut`, `optIn` and `hasOptedOut` as module-level functions. It also exports the `TrackOptions` type.
+- React Native now accepts `release` in `init` to override the device's release on error reports.
+- In React Native, an explicit `appVersion` now takes precedence over the device's version.
+- In React Native, `useDuckpanelScreens()` now sets the current screen using a normalised route name.
+- React Native now exports `routeName` to normalise route names.
+
 - Electron renderers now expose `screen`, `time`, `timeEnd` and `routeName` on `window.duckpanel`.
 - Electron now measures cold app starts, screen loads, web vitals and hangs. Set `hangErrorMs` to control when the watchdog captures the main thread's stack for a hang error.
 - Electron now measures network requests in the main process. In renderers, call `measureNetwork()` from `@duckpanel/electron/renderer` once per page.
