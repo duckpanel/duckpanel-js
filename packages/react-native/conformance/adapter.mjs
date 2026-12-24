@@ -10,6 +10,16 @@ globalThis.ErrorUtils = {
 };
 globalThis.__DEV__ = true;
 
+let frameTime = 0;
+let frameId = 0;
+const frames = new Map();
+performance.now = () => frameTime;
+globalThis.requestAnimationFrame = callback => {
+  frames.set(++frameId, callback);
+  return frameId;
+};
+globalThis.cancelAnimationFrame = id => frames.delete(id);
+
 register('./loader.mjs', import.meta.url);
 const sdk = await import('../dist/index.js');
 
@@ -21,7 +31,8 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version'
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
+      'screen_load', 'lifecycle'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -40,6 +51,7 @@ function camelOptions(options = {}) {
 
 let now = 0;
 let client;
+let screenName;
 
 async function execute(command) {
   const { cmd, props, options } = command;
@@ -58,7 +70,19 @@ async function execute(command) {
     case 'background':
       AppState.emit('change', 'background');
       return;
-    case 'screen': return sdk.screen(command.name);
+    case 'screen':
+      screenName = command.name;
+      return sdk.screen(screenName);
+    case 'perf_screen': {
+      // Repeated loads can target the same screen without another screen command.
+      if (!frames.size && screenName) sdk.screen(screenName);
+      frameTime += command.duration_ms;
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback(frameTime);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return;
+    }
     case 'time':
       sdk.time(command.name);
       return;

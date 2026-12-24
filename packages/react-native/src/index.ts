@@ -1,6 +1,7 @@
 export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
-import { Client, type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOptions } from '../../web/src/client';
+import { NativeClient, startMeasuring } from './measure';
+import { type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOptions } from '../../web/src/client';
 import { type BeforeSend, startCapture } from './capture';
 import { current } from './current';
 import { deviceProps } from './device';
@@ -48,7 +49,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     return props;
   }
   const device = appProps();
-  const client = new Client({
+  const client = new NativeClient({
     ...opts,
     // Every id on a phone comes from the SDK's own source, so no path ever reaches for the
     // app's global `crypto` (`ids.ts`).
@@ -73,6 +74,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   // Everything the app can read about its own phone, as super properties.
   client.register(device);
 
+  const stopMeasuring = startMeasuring(client);
   const capture = startCapture({
     client,
     release: opts.release,
@@ -123,6 +125,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     destroy: () => {
       if (current.client !== active) return;
       delete current.client;
+      stopMeasuring();
       capture.stop();
       client.destroy();
     },
