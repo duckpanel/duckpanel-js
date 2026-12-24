@@ -26,6 +26,20 @@ of them. Browser navigation automatically replaces ID-like path segments with `*
 
 The SDK shortens file paths in stack frames but sends the error message as your app wrote it, so edit `report.$error_message` in `beforeSend` to remove personal data from the message.
 
+## Logs on error reports
+
+When you enable logs, your app's console text can leave the device as written, including personal data. The server makes a best-effort attempt to remove secrets. Use `beforeAttachment` to edit `lines` or drop the log by returning `false`. Return `true` synchronously to keep it.
+
+Both switches are off by default. Set `attachLogs: true` in `init` and enable **Accept device logs** in the project. Logs accompany unhandled exceptions by default. Set `attachOn: 'all'` to include handled exceptions too.
+
+The SDK wraps the page's `console.log`, `info`, `warn`, `error` and `debug`, including SDK warnings. It skips `table`, `dir`, `trace`, `group` and device logs. DevTools may show the SDK wrapper as the source line. You can add the SDK file to the DevTools ignore list.
+
+Each call produces one line with an ISO timestamp, level and space-separated string values. Newlines become literal `\n`. The SDK keeps the last 500 lines in memory, up to 2,048 UTF-8 bytes each, and drops the oldest lines to fit 256 KiB before compression. Reset and opt-out clear the log.
+
+## Screenshots
+
+A browser page cannot take screenshots. Setting `attachScreenshot: true` warns once and attaches no screenshot.
+
 ## Performance
 
 ### What each kind needs

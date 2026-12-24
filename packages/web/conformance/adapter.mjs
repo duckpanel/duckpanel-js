@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import * as sdk from '../dist/index.js';
 import pkg from '../package.json' with { type: 'json' };
 
-const send = message => console.log(JSON.stringify(message));
+const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 send({
   hello: {
     sdk: 'web',
@@ -12,7 +12,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
-      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs',
+      'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs', 'logs',
     ],
     skips: {
       'C-PLAT-5': 'Browser pages have no package version.',
@@ -53,6 +53,14 @@ function testNetworkName(url, method, name) {
   return url.includes('/rename/') ? 'renamed' : name;
 }
 
+function testAttachment({ kind, screenName, errorType, handled, fatal, lines }) {
+  if (kind === 'screenshot') return false;
+  lines.splice(0, lines.length, JSON.stringify({
+    kind, screen_name: screenName, error_type: errorType, handled, fatal, count: lines.length,
+  }));
+  return true;
+}
+
 function webOptions(options = {}) {
   return Object.fromEntries(Object.entries(options).map(([key, value]) => [
     key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
@@ -72,9 +80,13 @@ async function execute(command) {
         clock: () => now,
         ...webOptions(options),
         ...(options?.network_name === 'test' && { networkName: testNetworkName }),
+        ...(options?.before_attachment === 'test' && { beforeAttachment: testAttachment }),
         key: command.key,
         storage,
       });
+      return;
+    case 'attachment_source':
+      for (const line of command.log ?? []) client.recordLog(line);
       return;
     case 'clock':
       now += command.advance_ms;

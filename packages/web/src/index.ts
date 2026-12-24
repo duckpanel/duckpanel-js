@@ -1,6 +1,7 @@
 export { DEFAULT_ENDPOINT, resolveEndpoint } from '../../internal/endpoint';
 import { pageEnvironment } from './auto';
 import { Client, type DuckpanelClient, type InitOptions, type TrackOptions } from './client';
+import { wrapConsole } from './console-log';
 import { startCapture } from './errors/capture';
 
 export type { DuckpanelClient, InitOptions, TrackOptions } from './client';
@@ -26,7 +27,7 @@ export function init(opts: InitOptions): DuckpanelClient {
   // one flush sends both, and a report survives the page closing like any other event. The
   // capture registers itself against the client, which is how the client's `captureError`,
   // `reset` and `destroy` reach it.
-  startCapture({
+  const capture = startCapture({
     client,
     environment: opts.environment ?? pageEnvironment(),
     release: opts.release,
@@ -34,6 +35,15 @@ export function init(opts: InitOptions): DuckpanelClient {
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
   });
+  if (opts.attachScreenshot === true) console.warn('duckpanel: a browser page cannot take screenshots');
+  if (opts.attachLogs === true) {
+    const restore = wrapConsole(line => client.recordLog(line));
+    const stop = capture.stop;
+    capture.stop = () => {
+      restore();
+      stop();
+    };
+  }
   last = client;
   return last;
 }
