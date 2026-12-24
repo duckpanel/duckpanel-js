@@ -1,3 +1,4 @@
+export const captureUnhandled = 'captureUnhandled';
 export const vitalsChannel = 'duckpanel:vitals';
 export const channel = 'duckpanel:call';
 export const methods = [

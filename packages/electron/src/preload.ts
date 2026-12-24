@@ -2,13 +2,13 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { locationPath, routeName } from '../../internal/route';
 import { startMeasuring } from '../../web/src/perf';
 import type { Client } from '../../web/src/client';
-import { channel, methods, vitalsChannel } from './bridge';
+import { captureUnhandled, channel, methods, vitalsChannel } from './bridge';
 
 export function exposeDuckpanel() {
   let warned = false;
   async function invoke(method: string, ...args: unknown[]) {
     try {
-      if (method === 'captureError') {
+      if (method === 'captureError' || method === captureUnhandled) {
         const error = args[0] as Partial<Error> | null;
         args[0] = {
           name: error?.name ?? 'Error',
@@ -94,17 +94,15 @@ export function exposeDuckpanel() {
     measuring: () => invoke('measuring'),
     recordRequest: (...args: Parameters<Client['recordRequest']>) => void invoke('recordRequest', ...args),
   });
+  const unhandled = (error: unknown) => void invoke(captureUnhandled, error);
+  function listen(report: (error: unknown) => void) {
+    window.addEventListener('error', event => report(event.error ?? event.message));
+    window.addEventListener('unhandledrejection', event => report(event.reason));
+  }
   // With context isolation, uncaught page errors don't reach the preload world.
   if (contextBridge.executeInMainWorld) {
-    contextBridge.executeInMainWorld({
-      func: () => {
-        const duckpanel = Reflect.get(window, 'duckpanel');
-        window.addEventListener('error', event => duckpanel.captureError(event.error ?? event.message));
-        window.addEventListener('unhandledrejection', event => duckpanel.captureError(event.reason));
-      },
-    });
-    return;
+    contextBridge.executeInMainWorld({ func: listen, args: [unhandled] });
+  } else {
+    listen(unhandled);
   }
-  window.addEventListener('error', event => invoke('captureError', event.error ?? event.message));
-  window.addEventListener('unhandledrejection', event => invoke('captureError', event.reason));
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Electron: renderer page errors (uncaught errors and unhandled rejections) now report as unhandled (`$handled: false`); they were reported as handled before.
+
 - The CLI now uploads native symbol files with `duckpanel symbols upload`.
 
 - Device stack frames and failed `file:` request crumbs now send only the file name with a leading slash where 0.1.0 sent the full local path.

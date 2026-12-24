@@ -203,7 +203,7 @@ it.each(['error', 'unhandledrejection'])('reports renderer %s with its original 
   const events = batches().flatMap(batch => batch.events);
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ event: '$error', props: {
-    $error_type: 'TypeError', $error_message: 'broken',
+    $error_type: 'TypeError', $error_message: 'broken', $handled: false, $fatal: false,
     $frames: [{ function: 'render', line: 12, column: 2 }, { function: 'open', line: 4 }],
   } });
 });
@@ -220,7 +220,7 @@ it('records renderer timings and screen names on errors', async () => {
     event: '$timing', props: expect.objectContaining({ $name: 'load' }),
   }));
   expect(events).toContainEqual(expect.objectContaining({
-    event: '$error', props: expect.objectContaining({ $screen_name: 'Cart' }),
+    event: '$error', props: expect.objectContaining({ $screen_name: 'Cart', $handled: true }),
   }));
 });
 

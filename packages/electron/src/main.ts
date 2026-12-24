@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { app, ipcMain, screen } from 'electron';
 import { Client, type InitOptions as WebOptions, type TrackOptions } from '../../web/src/client';
 import { startCapture } from '../../web/src/errors/capture';
-import { channel, methods, vitalsChannel } from './bridge';
+import { captureUnhandled, channel, methods, vitalsChannel } from './bridge';
 import { measureMainNetwork } from './network';
 import { fileStorage } from './storage';
 
@@ -128,7 +128,7 @@ export function init(options: InitOptions): Client {
       if (created != null) instance.recordAppStart(wall - created, 'cold');
       return;
     }
-    const method = methods.find(name => name === payload?.method);
+    const method = payload?.method === captureUnhandled ? captureUnhandled : methods.find(name => name === payload?.method);
     if (!method) {
       if (!warned) console.warn('duckpanel: unknown renderer method');
       warned = true;
@@ -136,11 +136,12 @@ export function init(options: InitOptions): Client {
     }
     const { args } = payload;
     if (!Array.isArray(args)) return;
-    if (method === 'captureError') {
+    if (method === 'captureError' || method === captureUnhandled) {
       const { name, message, stack } = args[0] ?? {};
       const error = new Error(message);
       error.name = name ?? 'Error';
       error.stack = stack;
+      if (method === captureUnhandled) return report(error, { $handled: false, $fatal: false });
       return instance.captureError(error, args[1]);
     }
     return Reflect.apply(instance[method], instance, args);
