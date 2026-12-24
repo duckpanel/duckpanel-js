@@ -15,6 +15,8 @@ export const ipcMain = Object.assign(new EventEmitter(), {
   removeHandler() { delete this.handler; },
 });
 
+export const webContents = { getAllWebContents: () => [] };
+
 export const screen = {
   getPrimaryDisplay: () => ({ size: { width: 1280, height: 720 } }),
 };

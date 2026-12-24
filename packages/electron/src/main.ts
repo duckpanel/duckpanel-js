@@ -5,6 +5,8 @@ import { release } from 'node:os';
 import { join } from 'node:path';
 import { app, ipcMain, screen } from 'electron';
 import { Client, type InitOptions as WebOptions, type TrackOptions } from '../../web/src/client';
+import { wrapConsole } from '../../web/src/console-log';
+import { captureWindowLogs } from './logs';
 import { startCapture } from '../../web/src/errors/capture';
 import { captureUnhandled, channel, methods, vitalsChannel } from './bridge';
 import { measureMainNetwork } from './network';
@@ -97,6 +99,9 @@ export function init(options: InitOptions): Client {
     sdkName: 'electron',
   });
   if (instance.isDestroyed) return instance;
+  const record = (line: string) => instance.recordLog(line);
+  const restoreConsole = options.attachLogs === true ? wrapConsole(record) : undefined;
+  const stopWindows = options.attachLogs === true ? captureWindowLogs(record) : undefined;
   let warned = false;
   const onVitals = (_: Electron.IpcMainEvent, payload: { page: string; values: Parameters<Client['recordVitals']>[0] }) => {
     try {
@@ -273,6 +278,8 @@ export function init(options: InitOptions): Client {
   const stopNetwork = instance.measures('network') ? measureMainNetwork(instance) : undefined;
   const destroy = instance.destroy.bind(instance);
   instance.destroy = () => {
+    restoreConsole?.();
+    stopWindows?.();
     stopNetwork?.();
     clearInterval(heartbeat);
     void worker?.terminate();

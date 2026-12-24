@@ -5,7 +5,7 @@ import { app, contextBridge, ipcMain } from './electron.mjs';
 register('./loader.mjs', import.meta.url);
 const sdk = await import('../dist/main.js');
 
-const send = message => console.log(JSON.stringify(message));
+const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 send({
   hello: {
     sdk: 'electron',
@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'network',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'network', 'logs',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -28,6 +28,14 @@ function camelOptions(options = {}) {
     key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
     key === 'performance' && value ? camelOptions(value) : value,
   ]));
+}
+
+function testAttachment({ kind, screenName, errorType, handled, fatal, lines }) {
+  if (kind === 'screenshot') return false;
+  lines.splice(0, lines.length, JSON.stringify({
+    kind, screen_name: screenName, error_type: errorType, handled, fatal, count: lines.length,
+  }));
+  return true;
 }
 
 let page = '/';
@@ -50,9 +58,13 @@ async function execute(command) {
             return url.includes('/rename/') ? 'renamed' : name;
           },
         }),
+        ...(options?.before_attachment === 'test' && { beforeAttachment: testAttachment }),
         key: command.key,
         storageDir: process.env.DUCKPANEL_CONFORMANCE_STATE_DIR,
       });
+      return;
+    case 'attachment_source':
+      for (const line of command.log ?? []) client.recordLog(line);
       return;
     case 'clock':
       now += command.advance_ms;

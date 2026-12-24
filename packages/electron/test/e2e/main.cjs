@@ -17,7 +17,7 @@ function blockMain() {
 
 app.whenReady().then(async () => {
   const { init } = require('../../dist/main.cjs');
-  const client = init({ key: 'pk_test', endpoint: origin + '/collect' });
+  const client = init({ attachLogs: true, key: 'pk_test', endpoint: origin + '/collect' });
   client.identify('u1');
   const window = new BrowserWindow({
     ...hidden,
@@ -26,8 +26,9 @@ app.whenReady().then(async () => {
   });
   await window.loadURL(origin + '/page.html');
   await window.webContents.executeJavaScript('window.runMeasurements()');
-  // Wait for earlier bridge calls without flushing the queue before quit.
+  // Give the requested log time to upload before quit.
   await window.webContents.executeJavaScript('window.duckpanel.hasOptedOut()');
+  await client.flush();
   await window.loadURL('about:blank');
 
   const second = new BrowserWindow(hidden);

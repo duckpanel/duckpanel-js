@@ -13,6 +13,7 @@ const executable: string = createRequire(import.meta.url)('electron');
 it('sends main and renderer events as one user and quits unaided', async () => {
   const fixture = realpathSync('test/e2e/main.cjs');
   const events: { event: string; distinct_id: string; props: Record<string, unknown> }[] = [];
+  let log = '';
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
       if (req.url === '/page.html') {
@@ -24,9 +25,14 @@ it('sends main and renderer events as one user and quits unaided', async () => {
       return res.writeHead(204).end();
     }
     const body = await buffer(req);
+    if (req.method === 'PUT') {
+      log = gunzipSync(body).toString();
+      return res.writeHead(204).end();
+    }
     const batch = JSON.parse((body[0] === 0x1f ? gunzipSync(body) : body).toString());
     for (const event of batch.events) events.push({ ...event, sdk: batch.sdk.name });
-    res.writeHead(204).end();
+    const id = batch.events.find((event: { event: string }) => event.event === '$error')?.props.$attachments?.[0]?.id;
+    res.end(JSON.stringify({ attachments: id ? [{ id, token: 'test' }] : [] }));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -44,6 +50,7 @@ it('sends main and renderer events as one user and quits unaided', async () => {
         expect.objectContaining({ distinct_id: 'u1', sdk: 'electron' }),
       ]);
     }
+    expect(log).toContain('from page');
     const props = (name: string) => events.filter(e => e.event === name).map(e => e.props);
     expect(props('$screen_load')).toContainEqual(expect.objectContaining({ $screen_name: 'Home' }));
     const hangs = props('$hang').filter(p => typeof p.$duration_ms === 'number' && p.$duration_ms >= 500);
