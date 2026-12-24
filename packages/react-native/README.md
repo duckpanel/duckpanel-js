@@ -53,8 +53,8 @@ Pass `performance` to `init`. Set any of `appStart`, `screenLoad`, `hangs` or `n
 
 - **Custom timings** use a monotonic clock. Call `time(name)` and then `timeEnd(name)` to send the elapsed time as `$timing`.
 - **Screen names** come from `useDuckpanelScreens()` with Expo Router. For other navigators such as React Navigation, call `screen(routeName(path))`.
-- **Screen load** measures from `screen(name)` to the next frame (not yet run on a device)
-- **Warm app start** measures from the app's return from the background to the next frame (not yet run on a device)
+- **Screen load** measures from `screen(name)` to the next frame.
+- **Warm app start** measures from the moment React Native reports that the app is active again after returning from the background to the next frame. It excludes the system’s earlier work to resume the app, so warm starts read lower than in native apps.
 - **Hangs** occur when the JS thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration.
 - **Network summaries** count each call to global `fetch` (including Expo's `expo/fetch`) or `XMLHttpRequest` once.
 
