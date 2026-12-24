@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { app, ipcMain, screen } from 'electron';
 import { Client, type InitOptions as WebOptions, type TrackOptions } from '../../web/src/client';
 import { startCapture } from '../../web/src/errors/capture';
-import { channel, methods } from './bridge';
+import { channel, methods, vitalsChannel } from './bridge';
 import { fileStorage } from './storage';
 
 export { routeName } from '../../internal/route';
@@ -30,6 +30,22 @@ function displayProps() {
 }
 
 class ElectronClient extends Client {
+  recordPageVitals(page: string, values: Parameters<Client['recordVitals']>[0]) {
+    if (this.isDestroyed || this.hasOptedOut() || !this.measures('webVitals')) return;
+    const fields: Record<string, number> = {};
+    for (const key of ['lcp', 'inp', 'cls', 'fcp', 'ttfb'] as const) {
+      const value = values[key];
+      if (value === undefined) continue;
+      const rounded = Math.round(key === 'cls' ? value * 1000 : value);
+      if (!Number.isFinite(value) || value < 0 || !Number.isFinite(rounded)) {
+        console.warn('duckpanel: invalid web vital', key);
+        continue;
+      }
+      fields[key === 'cls' ? '$cls_milli' : `$${key}_ms`] = rounded;
+    }
+    if (Object.keys(fields).length) this.queuePerformance('$web_vitals', { $page: page, ...fields });
+  }
+
   finishSummary() {
     this.endSummary();
   }
@@ -69,6 +85,10 @@ export function init(options: InitOptions): Client {
   });
   if (instance.isDestroyed) return instance;
   let warned = false;
+  const onVitals = (_: Electron.IpcMainEvent, payload: { page: string; values: Parameters<Client['recordVitals']>[0] }) => {
+    if (typeof payload?.page === 'string' && payload.values) instance.recordPageVitals(payload.page, payload.values);
+  };
+  ipcMain.on(vitalsChannel, onVitals);
   ipcMain.handle(channel, (_, payload) => {
     if (payload?.method === 'measuring') {
       return {
@@ -80,6 +100,8 @@ export function init(options: InitOptions): Client {
         network: instance.measures('network'),
       };
     }
+    if (payload?.method === 'recordHang') return instance.recordHang(payload.args?.[0]);
+    if (payload?.method === 'recordScreenLoad') return instance.recordScreenLoad(payload.args?.[0]);
     if (payload?.method === 'appStarted') {
       const wall = payload.args?.[0];
       if (started || !instance.measures('appStart') || typeof wall !== 'number') return;
@@ -148,6 +170,7 @@ export function init(options: InitOptions): Client {
     app.off('before-quit', beforeQuit);
     process.off('uncaughtExceptionMonitor', monitor);
     if (client === instance) {
+      ipcMain.off(vitalsChannel, onVitals);
       ipcMain.removeHandler(channel);
       client = undefined;
     }

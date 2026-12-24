@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { routeName } from '../../internal/route';
-import { channel, methods } from './bridge';
+import { startMeasuring } from '../../web/src/perf';
+import type { Client } from '../../web/src/client';
+import { channel, methods, vitalsChannel } from './bridge';
 
 export function exposeDuckpanel() {
   let warned = false;
@@ -21,10 +23,45 @@ export function exposeDuckpanel() {
     }
   }
 
+  let proxy: Pick<Client, 'measures' | 'recordHang' | 'recordScreenLoad' | 'recordVitals' | 'onScreen'>;
   async function observeStart() {
     try {
       const kinds = await ipcRenderer.invoke(channel, { method: 'measuring', args: [] });
-      if (!kinds?.appStart || typeof PerformanceObserver === 'undefined') return;
+      if (!kinds) return;
+      if (kinds.webVitals || kinds.hangs || kinds.screenLoad) {
+        let page: string | undefined;
+        const values = {};
+        proxy = {
+          measures: kind => kind !== 'network' && kinds[kind],
+          recordHang: ms => void invoke('recordHang', ms),
+          recordScreenLoad: ms => void invoke('recordScreenLoad', ms),
+          recordVitals(update) {
+            page ??= [...routeName(location.pathname)].slice(0, 200).join('');
+            Object.assign(values, update);
+          },
+        };
+        const stop = startMeasuring(proxy as Client);
+        let sent = false;
+        function sendVitals() {
+          if (sent) return;
+          sent = true;
+          try {
+            document.removeEventListener('visibilitychange', visibility);
+            if (page) ipcRenderer.send(vitalsChannel, { page, values });
+          } catch { /* The renderer may already be closing. */ }
+        }
+        function visibility() {
+          if (document.visibilityState === 'hidden') sendVitals();
+        }
+        window.addEventListener('pagehide', () => {
+          if (kinds.webVitals) sendVitals();
+          try { stop(); } catch { /* Measurement is optional. */ }
+        }, { once: true });
+        if (kinds.webVitals && typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', visibility);
+        }
+      }
+      if (!kinds.appStart || typeof PerformanceObserver === 'undefined') return;
       let sent = false;
       const observer = new PerformanceObserver(list => {
         const entry = list.getEntries()[0];
@@ -41,6 +78,9 @@ export function exposeDuckpanel() {
   void observeStart();
 
   const api = Object.fromEntries(methods.map(method => [method, (...args: unknown[]) => {
+    if (method === 'screen') {
+      try { proxy?.onScreen?.(); } catch { /* Still forward the screen. */ }
+    }
     const result = invoke(method, ...args);
     if (method === 'hasOptedOut' || method === 'flush') return result;
   }]));

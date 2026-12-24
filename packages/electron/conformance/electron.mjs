@@ -10,10 +10,10 @@ export const app = Object.assign(new EventEmitter(), {
   quit: () => app.emit('quit'),
 });
 
-export const ipcMain = {
+export const ipcMain = Object.assign(new EventEmitter(), {
   handle(_channel, handler) { this.handler = handler; },
   removeHandler() { delete this.handler; },
-};
+});
 
 export const screen = {
   getPrimaryDisplay: () => ({ size: { width: 1280, height: 720 } }),

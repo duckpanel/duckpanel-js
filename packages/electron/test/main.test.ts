@@ -10,7 +10,8 @@ vi.mock('electron', () => ({
   get app() { return app; },
   get ipcMain() { return ipcMain; },
   contextBridge: { exposeInMainWorld: (key: string, value: typeof api) => { expect(key).toBe('duckpanel'); api = value; } },
-  ipcRenderer: { invoke: async (channel: string, payload: unknown) => handlers.get(channel)!({}, structuredClone(payload)) },
+  ipcRenderer: { send: (channel: string, payload: unknown) => ipcMain.emit(channel, {}, structuredClone(payload)),
+    invoke: async (channel: string, payload: unknown) => handlers.get(channel)!({}, structuredClone(payload)) },
   screen: { getPrimaryDisplay: () => ({ size: { width: 800, height: 600 } }) },
 }));
 vi.mock('../../web/src/transport', () => ({ send: vi.fn(async () => 'ok') }));
@@ -82,7 +83,7 @@ it.each([false, true])('flushes once and resumes quit (hung = %s)', async hung =
 it.each(['kill', 'crash'])('recovers once after %s', async mode => {
   const child = spawnSync(process.execPath, ['-e', `
     const id = require.resolve('electron');
-    require.cache[id] = { exports: { ipcMain: { handle() {} }, app: {
+    require.cache[id] = { exports: { ipcMain: { handle() {}, on() {} }, app: {
       getPath: () => ${JSON.stringify(dir)}, getVersion: () => '1', isReady: () => false, once() {}
     } } };
     const client = require('./dist/main.cjs').init(${JSON.stringify(options)});
@@ -122,13 +123,13 @@ it('keeps the manual call site and explicit version', async () => {
 });
 
 const handlers = new Map<string, Function>();
-const ipcMain = {
+const ipcMain = Object.assign(new EventEmitter(), {
   handle(channel: string, handler: Function) {
     expect(handlers.has(channel)).toBe(false);
     handlers.set(channel, handler);
   },
   removeHandler: (channel: string) => handlers.delete(channel),
-};
+});
 let api: Record<string, (...args: unknown[]) => unknown>;
 
 function bridge() {
@@ -320,4 +321,108 @@ it('records only one cold start across destroy and reinitialization', async () =
   handlers.get('duckpanel:call')!({}, { method: 'appStarted', args: [2000] });
   await client.flush();
   expect(send).toHaveBeenCalledOnce();
+});
+
+async function renderer(enabled = true) {
+  vi.useFakeTimers();
+  const emit: Record<string, (entry: object) => void> = {};
+  const disconnect = vi.fn();
+  const constructed = vi.fn();
+  vi.stubGlobal('PerformanceObserver', class {
+    static supportedEntryTypes = ['longtask', 'paint', 'largest-contentful-paint', 'layout-shift'];
+    constructor(private callback: PerformanceObserverCallback) { constructed(); }
+    observe({ type }: PerformanceObserverInit) {
+      emit[type!] = entry => Reflect.apply(this.callback, this, [{ getEntries: () => [entry] }]);
+    }
+    disconnect = disconnect;
+  });
+  const frame = vi.fn();
+  vi.stubGlobal('requestAnimationFrame', frame);
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  vi.stubGlobal('location', { pathname: '/item/42' });
+  client = init({ ...options, performance: {
+    appStart: false, hangs: enabled, webVitals: enabled, screenLoad: enabled,
+  } });
+  exposeDuckpanel();
+  await Promise.resolve();
+  return { emit, frame, disconnect, constructed };
+}
+
+it('records renderer long tasks and the first screen frame', async () => {
+  const { emit, frame } = await renderer();
+  emit.longtask!({ duration: 800 });
+  api.screen!('Home');
+  frame.mock.calls[0]![0]();
+  await vi.advanceTimersByTimeAsync(1);
+  await client.flush();
+  expect(batches()[0].events).toMatchObject([
+    { event: '$hang', props: { $duration_ms: 800 } },
+    { event: '$screen_load', props: { $screen_name: 'Home' } },
+  ]);
+});
+
+it('sends latest vitals once for the first route and disconnects on pagehide', async () => {
+  const { emit, disconnect } = await renderer();
+  emit.paint!({ name: 'first-contentful-paint', startTime: 12.6 });
+  location.pathname = '/next';
+  emit['largest-contentful-paint']!({ startTime: 20 });
+  emit['largest-contentful-paint']!({ startTime: 32.3 });
+  emit['layout-shift']!({ startTime: 40, value: 0.1236 });
+  Object.assign(document, { visibilityState: 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await client.flush();
+  const events = batches()[0].events;
+  expect(events).toMatchObject([{ event: '$web_vitals', props: {
+    $page: '/item/*', $fcp_ms: 13, $lcp_ms: 32, $cls_milli: 124,
+  } }]);
+  expect(events[0].props).not.toHaveProperty('$inp_ms');
+  expect(events[0].props).not.toHaveProperty('$ttfb_ms');
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('pagehide'));
+  await client.flush();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(disconnect).toHaveBeenCalledTimes(4);
+  client.destroy();
+  expect(ipcMain.eventNames()).toEqual([]);
+});
+
+it('sends on pagehide, truncating the page and dropping only invalid values', async () => {
+  const { emit } = await renderer();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  location.pathname = '/'.repeat(201);
+  emit.paint!({ name: 'first-contentful-paint', startTime: -1 });
+  emit['largest-contentful-paint']!({ startTime: 20 });
+  window.dispatchEvent(new Event('pagehide'));
+  await client.flush();
+  expect(warn).toHaveBeenCalledWith('duckpanel: invalid web vital', 'fcp');
+  const props = batches()[0].events[0].props;
+  expect(props).toMatchObject({ $page: '/'.repeat(200), $lcp_ms: 20 });
+  expect(props).not.toHaveProperty('$fcp_ms');
+});
+
+it('installs no disabled renderer measurements', async () => {
+  const { frame, constructed } = await renderer(false);
+  api.screen!('Home');
+  expect(frame).not.toHaveBeenCalled();
+  expect(constructed).not.toHaveBeenCalled();
+});
+
+it('keeps forwarding screens when measurement throws', async () => {
+  const { frame, emit } = await renderer();
+  frame.mockImplementation(() => { throw Error(); });
+  api.screen!('Home');
+  expect(client.currentScreen()).toBe('Home');
+  vi.spyOn(client, 'recordHang').mockImplementation(() => { throw Error(); });
+  emit.longtask!({ duration: 800 });
+});
+
+it('ignores renderer measurements while opted out', async () => {
+  const { emit } = await renderer();
+  client.optOut();
+  emit.longtask!({ duration: 800 });
+  emit['largest-contentful-paint']!({ startTime: 20 });
+  window.dispatchEvent(new Event('pagehide'));
+  await client.flush();
+  expect(send).not.toHaveBeenCalled();
 });

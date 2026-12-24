@@ -1,6 +1,6 @@
 import { register } from 'node:module';
 import { createInterface } from 'node:readline';
-import { app, contextBridge } from './electron.mjs';
+import { app, contextBridge, ipcMain } from './electron.mjs';
 
 register('./loader.mjs', import.meta.url);
 const sdk = await import('../dist/main.js');
@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -30,6 +30,7 @@ function camelOptions(options = {}) {
   ]));
 }
 
+let page = '/';
 let now = 0;
 const { exposeDuckpanel } = await import('../dist/preload.js');
 exposeDuckpanel();
@@ -52,12 +53,24 @@ async function execute(command) {
       client.checkDue();
       return;
     case 'perf_start': return client.recordAppStart(command.duration_ms, command.kind);
+    case 'perf_screen': return ipcMain.handler({}, { method: 'recordScreenLoad', args: [command.duration_ms] });
+    case 'perf_hang': return client.recordHang(command.duration_ms);
+    case 'perf_vitals': {
+      const values = {};
+      for (const key of ['lcp_ms', 'inp_ms', 'cls', 'fcp_ms', 'ttfb_ms']) {
+        if (key in command) values[key.replace('_ms', '')] = command[key];
+      }
+      ipcMain.emit('duckpanel:vitals', {}, { page: [...page].slice(0, 200).join(''), values });
+      return;
+    }
     case 'screen': return client.screen(command.name);
     case 'time':
       client.time(command.name);
       return;
     case 'time_end': return client.timeEnd(command.name, props);
-    case 'route': return client.screen(sdk.routeName(command.path));
+    case 'route':
+      page = sdk.routeName(command.path);
+      return client.screen(page);
     case 'track': return client.track(command.event, props, camelOptions(options));
     case 'identify': return client.identify(command.user_id);
     case 'set': return client.setUserProperties(props);

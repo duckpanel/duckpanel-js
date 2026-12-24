@@ -1,3 +1,4 @@
+export const vitalsChannel = 'duckpanel:vitals';
 export const channel = 'duckpanel:call';
 export const methods = [
   'screen', 'time', 'timeEnd', 'track', 'identify', 'register', 'setUserProperties', 'setUserPropertiesOnce',
