@@ -25,6 +25,15 @@ async function run() {
     if (black) assert.deepEqual([...colors], [0xff000000], label);
     else assert(colors.size > 1, label);
   }
+  // Under load a capture may give up at its time limit and return null (fail closed). Only a null is
+  // retried: any picture that does come back must be fully masked.
+  async function available(mask) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const image = await maskedBitmap(wc, mask);
+      if (image) return image;
+    }
+    return null;
+  }
   for (const [zoom, scroll] of [[1, 0], [1.5, 0], [1, 100]]) {
     wc.setZoomFactor(zoom);
     if (scroll) {
@@ -32,10 +41,10 @@ async function run() {
       assert.equal(await js('scrollY'), scroll);
     }
     const boxes = await js('boxes()');
-    const image = await maskedBitmap(wc, true);
+    const image = await available(true);
     assert.equal(boxes.length, 6);
     boxes.forEach((box, i) => check(image, box, i !== 4, `zoom ${zoom}, scroll ${scroll}, box ${i}`));
-    check(await maskedBitmap(wc, false), boxes[0], false, 'mask off');
+    check(await available(false), boxes[0], false, 'mask off');
   }
   wc.setZoomFactor(1);
   const old = await js('boxes()[0]');
