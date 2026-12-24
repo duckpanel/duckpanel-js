@@ -37,10 +37,13 @@ Environment:
 Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
 `;
 
-const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--strict]
+const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict]
 
   Files or folders containing dSYM, ELF, PDB or Portable PDB symbols.
   --url U    Override DUCKPANEL_URL (default https://ingest.duckpanel.io)
+  --wait     Check conversion immediately and every 5 seconds. Exit 1 on timeout
+             or if a file sent by this run ends as failed or too large.
+  --timeout S  Limit --wait to S seconds (non-negative integer, default 600).
   --strict   Exit 1 for files already held as failed or too large (otherwise warn and exit 0)
 
 Set DUCKPANEL_UPLOAD_TOKEN to upload. Without it the command sends nothing and exits 0.

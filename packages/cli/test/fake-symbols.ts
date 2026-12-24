@@ -17,6 +17,7 @@ export async function fakeSymbols(options: {
   limit?: boolean;
   full?: boolean;
   throttlePut?: boolean;
+  throttlePoll?: boolean;
 } = {}) {
   const uploads = new Map<string, State>();
   const requests: { method?: string; url?: string; headers: IncomingHttpHeaders; bytes: number }[] = [];
@@ -30,6 +31,10 @@ export async function fakeSymbols(options: {
       res.end(JSON.stringify(body));
     };
     const held = uploads.get(fingerprint);
+    if (held && options.throttlePoll) {
+      res.setHeader('Retry-After', '60');
+      return reply(429, { error: 'too many symbol uploads' });
+    }
     const record = { id: 1, fingerprint, debug_ids: [], reason: null };
     if (req.headers.authorization !== 'Bearer ' + options.token)
       return reply(401, { error: 'upload token required' });

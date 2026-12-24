@@ -13,9 +13,12 @@ import { findSymbolFiles, type SymbolFile } from './find';
 interface Sent {
   file: SymbolFile;
   fingerprint: string;
-  state?: string;
+}
+
+interface RecordState {
+  state: string;
   reason?: string;
-  debugIds?: string[];
+  debug_ids: { debug_id: string }[];
 }
 
 interface Answer {
@@ -34,8 +37,8 @@ async function fingerprint(file: SymbolFile) {
   return hash.digest('hex');
 }
 
-async function check(url: string, authorization: string): Promise<Answer> {
-  const response = await fetch(url, { headers: { authorization }, redirect: 'error' });
+async function check(url: string, authorization: string, signal?: AbortSignal): Promise<Answer> {
+  const response = await fetch(url, { signal, headers: { authorization }, redirect: 'error' });
   return { status: response.status, retryAfter: response.headers.get('retry-after'), detail: await response.text() };
 }
 
@@ -71,31 +74,44 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   const say = (line: string) => console.log(clean(line));
   const warn = (line: string) => console.error(clean(line));
 
+  let deadline = Infinity;
+  const remaining = () => Math.max(0, deadline - Date.now());
+  const expired = new Error();
+
   async function retry(call: () => Promise<Answer>) {
     for (let tries = 0; ; tries++) {
       const answer = await call();
       if (answer.status !== 429 || tries === 5) return answer;
       const seconds = retrySeconds(answer.retryAfter) ?? 20;
-      const wait = Math.min(seconds, 60);
-      warn(`rate limited by the server, waiting ${wait} s`);
+      const wait = Math.min(seconds, 60, remaining() / 1000);
+      warn(`rate limited by the server, waiting ${Math.ceil(wait)} s`);
       await sleep(wait * 1000);
+      if (!remaining()) throw expired;
     }
   }
 
   const paths: string[] = [];
   let flag: string | undefined;
+  let wait = false;
+  let timeout: number | undefined;
   let strict = false;
   let found;
   try {
     for (let i = 0; i < argv.length; i++) {
       const arg = argv[i]!;
       if (arg === '--strict') strict = true;
-      else if (arg === '--url') {
+      else if (arg === '--wait') wait = true;
+      else if (arg === '--timeout') {
+        const value = argv[++i];
+        if (!value || !/^\d+$/.test(value)) throw new Refused('--timeout needs a non-negative integer');
+        timeout = Number(value);
+      } else if (arg === '--url') {
         flag = argv[++i];
         if (!flag || flag.startsWith('-')) throw new Refused('--url needs a value');
       } else if (arg.startsWith('-')) throw new Refused('unknown option ' + arg);
       else paths.push(arg);
     }
+    if (timeout !== undefined && !wait) throw new Refused('--timeout requires --wait');
     if (!paths.length) throw new Refused('expected a file or folder');
     if (!token) {
       say(`${name}: ${TOKEN_ENV} is not set, so no symbol files were uploaded`);
@@ -117,6 +133,34 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   const base = symbolsUrl(flag, env) + '/v1/symbols';
   const auth = 'Bearer ' + token;
   let failed = 0;
+  const pending = new Set<Sent>();
+  class Fatal extends Error {}
+  function readState(answer: Answer, upload = false): RecordState {
+    const { status, detail, retryAfter } = answer;
+    if (status !== 200 && !(upload && status === 202)) {
+      const seconds = retrySeconds(retryAfter);
+      const reason = status === 503 && seconds !== undefined
+        ? `the server is busy (symbol spool is full); try again in about ${Math.ceil(seconds / 60)} minutes`
+        : reasonOf(status, detail);
+      if ([401, 409, 503].includes(status)) {
+        throw new Fatal(`${status} ${reason}`);
+      }
+      throw new Refused(`${status} ${reason}`);
+    }
+    return JSON.parse(detail);
+  }
+
+  function report(path: string, record: RecordState) {
+    if (record.state === 'waiting' || record.state === 'converting') return false;
+    if (record.state === 'done') {
+      say(`done ${path} (${record.debug_ids.map(id => id.debug_id).join(', ')})`);
+    } else {
+      warn(`${record.state.replace('_', ' ')} ${path}: ${record.reason}`);
+      failed++;
+    }
+    return true;
+  }
+
   for (const file of found.files) {
     const { path, bytes } = file;
     try {
@@ -129,34 +173,50 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
         const url = base + '?name=' + encodeURIComponent(basename(path)) + '&' + query;
         answer = await retry(() => put(url, auth, path));
       }
-      const { status, detail, retryAfter } = answer;
-      if (status !== 200 && !(missing && status === 202)) {
-        const seconds = retrySeconds(retryAfter);
-        const reason = status === 503 && seconds !== undefined
-          ? `the server is busy (symbol spool is full); try again in about ${Math.ceil(seconds / 60)} minutes`
-          : reasonOf(status, detail);
-        if ([401, 409, 503].includes(status)) {
-          warn(`${name}: ${status} ${reason}`);
-          return 1;
-        }
-        throw new Refused(`${status} ${reason}`);
-      }
-      const record = JSON.parse(detail);
-      sent.state = record.state;
-      sent.reason = record.reason;
-      if (status === 202) say(`uploaded ${path} (${bytes} bytes)`);
+      const record = readState(answer, missing);
+      if (answer.status === 202) say(`uploaded ${path} (${bytes} bytes)`);
       else {
-        say(`already there ${path} (${sent.state})`);
-        if (sent.state === 'failed' || sent.state === 'too_large') {
-          warn(`warning: the server holds ${path} as ${sent.state.replace('_', ' ')}: ${sent.reason}. Not sent again.`);
+        say(`already there ${path} (${record.state})`);
+        if (record.state === 'failed' || record.state === 'too_large') {
+          warn(`warning: the server holds ${path} as ${record.state.replace('_', ' ')}: ${record.reason}. Not sent again.`);
           if (strict) failed++;
+          continue;
         }
       }
+      if (wait && !report(path, record)) pending.add(sent);
     } catch (error) {
+      if (error instanceof Fatal) {
+        warn(`${name}: ${error.message}`);
+        return 1;
+      }
       warn(`failed ${path}: ${networkReason(error)}`);
       failed++;
     }
   }
+  deadline = Date.now() + (timeout ?? 600) * 1000;
+  while (pending.size && remaining()) {
+    for (const sent of pending) {
+      if (!remaining()) break;
+      const { path } = sent.file;
+      const url = base + '/check?fingerprint=' + sent.fingerprint;
+      try {
+        const answer = await retry(() => check(url, auth, AbortSignal.timeout(Math.min(remaining(), 2147483647))));
+        if (report(path, readState(answer))) pending.delete(sent);
+      } catch (error) {
+        if (error === expired || !remaining()) break;
+        if (error instanceof Fatal) {
+          warn(`${name}: ${error.message}`);
+          return 1;
+        }
+        warn(`failed ${path}: ${networkReason(error)}`);
+        failed++;
+        pending.delete(sent);
+      }
+    }
+    if (pending.size && remaining()) await sleep(Math.min(5000, remaining()));
+  }
+  for (const { file } of pending) warn(`still waiting ${file.path}`);
+  failed += pending.size;
   if (failed) warn(`${name}: ${failed} of ${found.files.length} files failed`);
   return failed ? 1 : 0;
 }

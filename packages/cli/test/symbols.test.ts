@@ -189,3 +189,46 @@ test('symbols help and top-level help', async () => {
   expect(stdout).toContain('symbols upload');
   expect(stdout).toContain('sourcemaps upload');
 });
+
+test('--wait reports done with the debug ids', async () => {
+  options.states = { App: { state: 'done', debug_ids: ['one', 'two'].map(debug_id => ({ debug_id, state: 'done' })) } };
+  expect(await upload(app, '--wait')).toMatchObject({ code: 0, stdout: expect.stringContaining(`done ${app} (one, two)\n`) });
+});
+
+test('--wait reports failed and too large with the reason, exit 1', async () => {
+  second();
+  options.states = { App: { state: 'failed', reason: 'invalid' }, Other: { state: 'too_large', reason: 'size' } };
+  const result = await upload(dir, '--wait');
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain(`failed ${app}: invalid\ntoo large ${join(dir, 'Other')}: size\n`);
+});
+
+test('--wait --timeout 0 reports still waiting and exits 1', async () => {
+  expect(await upload(app, '--wait', '--timeout', '0')).toMatchObject({
+    code: 1, stderr: expect.stringContaining('still waiting ' + app),
+  });
+});
+
+test.each(['waiting', 'converting'])('--wait also covers files already there in %s', async state => {
+  fake.uploads.set(hash, { state });
+  const result = await upload(app, '--wait', '--timeout', '1');
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain('still waiting ' + app);
+  expect(fake.requests.map(r => r.method)).toEqual(['GET', 'GET']);
+});
+
+test.each([['--timeout', '1'], ['--wait', '--timeout', '-1'], ['--wait', '--timeout', 'x']])(
+  'invalid timeout %s %s %s', async (...args) => {
+    expect((await upload(app, ...args)).code).toBe(2);
+  },
+);
+
+test('429 during --wait does not outlast --timeout', async () => {
+  options.throttlePoll = true;
+  const start = Date.now();
+  const result = await upload(app, '--wait', '--timeout', '1');
+  expect(Date.now() - start).toBeLessThan(5000);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain('rate limited by the server');
+  expect(result.stderr).toContain('still waiting ' + app);
+});

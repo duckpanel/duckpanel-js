@@ -82,7 +82,7 @@ See the [web SDK](https://www.npmjs.com/package/@duckpanel/web) for Vite setup a
 ## Upload a build's symbol files
 
 ```bash
-npx duckpanel symbols upload <path…> [--url U] [--strict]
+npx duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict]
 ```
 
 Pass one or more files or folders. The command walks folders recursively, skips symbolic
@@ -104,8 +104,15 @@ The server address comes from `--url`, then `DUCKPANEL_URL`, then
 | Exit code | Meaning |
 |---|---|
 | 0 | Uploads were accepted or already present, or there was no token or no symbol file. Conversion may still be running. |
-| 1 | An upload failed, or `--strict` found an existing failed or too large file. |
+| 1 | An upload failed, conversion failed or timed out under `--wait`, or `--strict` found an existing failed or too large file. |
 | 2 | The command needs a path, a path does not exist, or an option is invalid. |
 
 If the server already holds a file as failed or too large, the command warns and skips it.
 By default that warning leaves the exit code at 0. Use `--strict` to make it exit 1.
+
+With `--wait`, the command checks pending files, including those already on the server,
+immediately after uploads and every 5 seconds. It prints debug IDs for completed files.
+If a file sent by this run ends as failed or too large, the command exits 1.
+It also exits 1 if any file is still pending at the deadline. Use `--timeout S` only
+with `--wait` to set a non-negative whole number of seconds (default 600).
+Rate-limit delays during polling count toward this limit.
