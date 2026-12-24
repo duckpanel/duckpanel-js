@@ -31,11 +31,13 @@ function displayProps() {
 
 class ElectronClient extends Client {
   override track(event: string, props?: Record<string, unknown>, options?: TrackOptions) {
-    super.track(event, { ...displayProps(), ...props }, options);
+    Object.assign(this.auto, displayProps());
+    super.track(event, props, options);
   }
 
   override sendError(props: Record<string, unknown>) {
-    super.sendError({ ...displayProps(), ...props });
+    Object.assign(this.auto, displayProps());
+    super.sendError(props);
   }
 }
 

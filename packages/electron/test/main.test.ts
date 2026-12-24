@@ -221,3 +221,16 @@ it('normalizes routes synchronously in the renderer and main process', () => {
   expect(api.routeName!(path)).toBe('/orders/*');
   expect(routeName(path)).toBe('/orders/*');
 });
+
+it('keeps display props on events and out of event crumbs', async () => {
+  client = init(options);
+  ready = true;
+  client.track('x', { index: 2 });
+  client.captureError(new Error('oops'));
+  await client.flush();
+  const [event, error] = batches().flatMap(batch => batch.events);
+  expect(event.event).toBe('x');
+  expect(event.props).toMatchObject({ $locale: 'en-GB', $screen: '800x600' });
+  const crumb = error.props.$trail.find((entry: { kind: string }) => entry.kind === 'event');
+  expect(crumb.data).toEqual({ index: 2 });
+});

@@ -160,7 +160,7 @@ export class Client implements DuckpanelClient {
   private readonly storage: KeyValueStorage;
   private readonly sdkName: string;
   private readonly prefix: string;
-  private readonly auto: Record<string, unknown>;
+  protected readonly auto: Record<string, unknown>;
   private readonly newId: () => string;
   /** The init-level lifetime every event gets; `undefined` when none was set. */
   private readonly ttl: Ttl | undefined;
