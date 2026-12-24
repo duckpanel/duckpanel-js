@@ -123,7 +123,6 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     destroy: () => {
       if (current.client !== active) return;
       delete current.client;
-      warned.clear();
       capture.stop();
       client.destroy();
     },

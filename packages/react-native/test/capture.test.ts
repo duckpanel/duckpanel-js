@@ -476,8 +476,12 @@ it('module calls warn once per method without a client and forward while active'
     }
 
     warn.mockClear();
+    const sent = calls.length;
     duckpanel.track('late');
-    expect(warn).toHaveBeenCalledExactlyOnceWith('duckpanel: track before init is ignored');
+    duckpanel.screen('late');
+    await duckpanel.flush();
+    expect(warn).toHaveBeenCalledExactlyOnceWith('duckpanel: screen before init is ignored');
+    expect(calls).toHaveLength(sent);
   } finally {
     warn.mockRestore();
   }
