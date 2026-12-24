@@ -1,11 +1,11 @@
 import { hasSubscribers } from 'node:diagnostics_channel';
-import { createServer, get } from 'node:http';
+import { createServer, get, request } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { send } from '../../web/src/transport';
 import { vitalsChannel } from '../src/bridge';
 import { exposeDuckpanel } from '../src/preload';
@@ -633,12 +633,16 @@ it('summarizes main network calls and isolates recording failures', async () => 
 });
 
 it('subscribes to network diagnostics only while measuring', () => {
-  const subscribed = () => hasSubscribers('http.client.response.finish');
+  const channels = [
+    'undici:request:create', 'undici:request:headers', 'undici:request:error',
+    'http.client.request.created', 'http.client.request.start', 'http.client.response.finish', 'http.client.request.error',
+  ];
+  const subscribed = () => channels.filter(name => hasSubscribers(name));
   for (const config of [{ performance: { network: false } }, { performanceSampleRate: 0 }, {}]) {
     client = init({ ...options, ...config });
-    expect(subscribed()).toBe(!Object.keys(config).length);
+    expect(subscribed()).toEqual(Object.keys(config).length ? [] : channels);
     client.destroy();
-    expect(subscribed()).toBe(false);
+    expect(subscribed()).toEqual([]);
   }
 });
 
@@ -654,13 +658,78 @@ it('forwards renderer network calls and preserves fetch results', async () => {
   vi.stubGlobal('fetch', original);
   (await measureNetwork())();
   expect(fetch).toBe(original);
-  const stop = await measureNetwork();
+  vi.resetModules();
+  const renderer = await import('../src/renderer');
+  const [stop] = await Promise.all([renderer.measureNetwork(), renderer.measureNetwork()]);
   const init = { method: 'POST' };
   expect(await fetch('/items', init)).toBe(response);
   expect(original).toHaveBeenCalledWith('/items', init);
+  expect(recordRequest).toHaveBeenCalledTimes(1);
   expect(recordRequest).toHaveBeenCalledWith(location.origin + '/items', 'POST', expect.any(Number), 200);
   recordRequest.mockImplementation(() => { throw Error(); });
   await expect(fetch('/offline')).rejects.toBe(error);
   stop();
   expect(fetch).toBe(original);
+});
+
+async function networkServer() {
+  const server = createServer((req, res) => {
+    if (req.url === '/stream') res.write('chunk');
+    else res.end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  onTestFinished(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  client = init(options);
+  return {
+    base: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
+    record: vi.spyOn(client, 'recordRequest'),
+  };
+}
+
+it('counts a network response only once when aborted mid-body', async () => {
+  const { base, record } = await networkServer();
+  const req = get(base + '/stream');
+  await once(req, 'response');
+  req.destroy(Error('abort'));
+  await once(req, 'error');
+  expect(record).toHaveBeenCalledTimes(1);
+  expect(record).toHaveBeenCalledWith(base + '/stream', 'GET', expect.any(Number), 200);
+});
+
+it('times network calls from creation even when POST end is delayed', async () => {
+  const { base, record } = await networkServer();
+  const req = request(base, { method: 'POST' });
+  await new Promise(resolve => setTimeout(resolve, 310));
+  req.end();
+  const [response] = await once(req, 'response');
+  response.resume();
+  expect(record.mock.calls[0]![2]).toBeGreaterThanOrEqual(300);
+});
+
+it('times network failures before end and keeps the target port', async () => {
+  const { base, record } = await networkServer();
+  const [response] = await once(get(base), 'response');
+  response.resume();
+  const req = request(base);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  req.destroy(Error('timeout'));
+  await once(req, 'error');
+  expect.soft(record.mock.calls[1]![2]).toBeGreaterThan(0);
+  app.emit('before-quit', { preventDefault });
+  await vi.waitFor(() => expect(batches()).toHaveLength(1));
+  expect(batches()[0].events).toMatchObject([
+    { event: '$network_stats', props: { $endpoint: new URL(base).host + '/', $failed: 1 } },
+  ]);
+});
+
+it('uses the absolute network target through a forward proxy', async () => {
+  const { base, record } = await networkServer();
+  const path = 'https://example.org/items';
+  const [response] = await once(get(base, { path }), 'response');
+  response.resume();
+  expect(record).toHaveBeenCalledWith(path, 'GET', expect.any(Number), 200);
 });

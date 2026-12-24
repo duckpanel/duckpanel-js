@@ -1,7 +1,13 @@
 import type { Client } from '../../web/src/client';
 import { startCapture } from '../../web/src/errors/capture';
 
-export async function measureNetwork(): Promise<() => void> {
+let capture: Promise<() => void> | undefined;
+
+export function measureNetwork(): Promise<() => void> {
+  return capture ??= startNetwork();
+}
+
+async function startNetwork(): Promise<() => void> {
   try {
     const bridge = Reflect.get(window, 'duckpanel');
     if ((await bridge.measuring())?.network) {
