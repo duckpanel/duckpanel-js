@@ -89,7 +89,7 @@ it.each(['kill', 'crash'])('recovers once after %s', async mode => {
   const child = spawnSync(process.execPath, ['-e', `
     const id = require.resolve('electron');
     require.cache[id] = { exports: { ipcMain: { handle() {}, on() {} }, app: {
-      getPath: () => ${JSON.stringify(dir)}, getVersion: () => '1', isReady: () => false, once() {}
+      getPath: () => ${JSON.stringify(dir)}, getVersion: () => '1', isReady: () => false, once() {}, on() {}
     } } };
     const client = require('./dist/main.cjs').init(${JSON.stringify(options)});
     function crashSite() { throw new Error('unexpected failure'); }
@@ -732,4 +732,63 @@ it('uses the absolute network target through a forward proxy', async () => {
   const [response] = await once(get(base, { path }), 'response');
   response.resume();
   expect(record).toHaveBeenCalledWith(path, 'GET', expect.any(Number), 200);
+});
+
+const rendererGone = (reason = 'crashed') => app.emit('render-process-gone', {}, {}, { reason });
+const childGone = (reason = 'oom') => app.emit('child-process-gone', {}, { type: 'GPU', reason });
+
+it('reports abnormal process exits without stacks even with automatic errors and measuring off', async () => {
+  client = init({ ...options, captureErrors: false, performanceSampleRate: 0,
+    performance: { appStart: false, hangs: false, webVitals: false, screenLoad: false, network: false } });
+  rendererGone('clean-exit');
+  childGone('clean-exit');
+  rendererGone();
+  await client.flush();
+  childGone();
+  await client.flush();
+  expect(events()).toMatchObject([
+    { event: '$error', props: { $error_type: 'crashed', $mechanism: 'exit', $handled: false,
+      $fatal: true, $frames: [], $error_message: 'renderer process gone: crashed' } },
+    { event: '$error', props: { $error_type: 'OutOfMemory', $mechanism: 'oom', $handled: false,
+      $fatal: true, $frames: [], $error_message: 'GPU process gone: oom' } },
+  ]);
+});
+
+it('limits identical process exits to five per minute', async () => {
+  client = init(options);
+  for (let i = 0; i < 6; i++) {
+    rendererGone();
+    await client.flush();
+  }
+  expect(events()).toHaveLength(5);
+});
+
+it('respects beforeSend and opt-out for process exits', async () => {
+  const beforeSend = vi.fn().mockReturnValueOnce(null).mockImplementation(() => { throw Error('hook'); });
+  client = init({ ...options, beforeSend });
+  rendererGone();
+  expect(() => childGone()).not.toThrow();
+  client.optOut();
+  rendererGone();
+  await client.flush();
+  expect(beforeSend).toHaveBeenCalledTimes(2);
+  expect(events()).toEqual([]);
+});
+
+it.each([true, false])('suppresses process exits only after a saved main crash (saved = %s)', async saved => {
+  client = init({ ...options, beforeSend: report => !saved && report.$error_message === 'main' ? null : report });
+  process.listeners('uncaughtExceptionMonitor').at(-1)!(new Error('main'), 'uncaughtException');
+  await client.flush();
+  rendererGone();
+  await client.flush();
+  expect(events()).toMatchObject([{ props: { $error_message: saved ? 'main' : 'renderer process gone: crashed' } }]);
+});
+
+it('removes both process exit listeners on destroy', () => {
+  client = init(options);
+  expect(app.listenerCount('render-process-gone')).toBe(1);
+  expect(app.listenerCount('child-process-gone')).toBe(1);
+  client.destroy();
+  expect(app.listenerCount('render-process-gone')).toBe(0);
+  expect(app.listenerCount('child-process-gone')).toBe(0);
 });

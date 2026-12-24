@@ -35,6 +35,8 @@ function displayProps() {
 }
 
 class ElectronClient extends Client {
+  queuedErrors = 0;
+
   saveHang: (frames: Frame[]) => void = () => {};
   hangEnded: (ms: number) => void = () => {};
 
@@ -65,7 +67,9 @@ class ElectronClient extends Client {
 
   override sendError(props: Record<string, unknown>) {
     Object.assign(this.auto, displayProps());
+    if (this.hasOptedOut()) return;
     super.sendError(props);
+    this.queuedErrors++;
   }
 }
 
@@ -163,9 +167,30 @@ export function init(options: InitOptions): Client {
       overrides = undefined;
     }
   }
+  let mainCrashSaved = false;
   function monitor(error: unknown) {
+    const before = instance.queuedErrors;
     report(error, { $handled: false, $fatal: true });
+    if (instance.queuedErrors > before) mainCrashSaved = true;
   }
+  function processGone(details: { reason: string; type?: string }, type?: string) {
+    try {
+      if (mainCrashSaved || details.reason === 'clean-exit') return;
+      const { reason } = details;
+      const oom = reason === 'oom';
+      report(new Error(`${type ?? details.type} process gone: ${reason}`), {
+        $handled: false, $fatal: true, $frames: [],
+        $mechanism: oom ? 'oom' : 'exit', $error_type: oom ? 'OutOfMemory' : reason,
+      });
+    } catch {
+      // Never interrupt the app's exit handling.
+    }
+  }
+  const rendererGone = (_event: unknown, _contents: unknown, details: Electron.RenderProcessGoneDetails) =>
+    processGone(details, 'renderer');
+  const childGone = (_event: unknown, details: Electron.Details) => processGone(details);
+  app.on('render-process-gone', rendererGone);
+  app.on('child-process-gone', childGone);
   if (options.captureErrors !== false) process.on('uncaughtExceptionMonitor', monitor);
 
   let heartbeat: NodeJS.Timeout | undefined;
@@ -248,6 +273,8 @@ export function init(options: InitOptions): Client {
     void worker?.terminate();
     worker = undefined;
     app.off('before-quit', beforeQuit);
+    app.off('render-process-gone', rendererGone);
+    app.off('child-process-gone', childGone);
     process.off('uncaughtExceptionMonitor', monitor);
     if (client === instance) {
       ipcMain.off(vitalsChannel, onVitals);
