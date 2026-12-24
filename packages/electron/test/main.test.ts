@@ -231,6 +231,7 @@ it('keeps display props on events and out of event crumbs', async () => {
   const [event, error] = batches().flatMap(batch => batch.events);
   expect(event.event).toBe('x');
   expect(event.props).toMatchObject({ $locale: 'en-GB', $screen: '800x600' });
+  expect(error.props).toMatchObject({ $locale: 'en-GB', $screen: '800x600' });
   const crumb = error.props.$trail.find((entry: { kind: string }) => entry.kind === 'event');
   expect(crumb.data).toEqual({ index: 2 });
 });

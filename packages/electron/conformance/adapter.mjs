@@ -31,7 +31,9 @@ function camelOptions(options = {}) {
 }
 
 let now = 0;
-const { exposeDuckpanel } = await import('../dist/preload.js');exposeDuckpanel();let client = contextBridge.duckpanel;
+const { exposeDuckpanel } = await import('../dist/preload.js');
+exposeDuckpanel();
+let client = contextBridge.duckpanel;
 
 async function execute(command) {
   const { cmd, props, options } = command;
