@@ -22,7 +22,12 @@ setInterval(() => {
 function snapshot(tick: number) {
   const session = new Session();
   session.connectToMainThread();
-  const timeout = setTimeout(() => session.disconnect(), 1000);
+  const scripts = new Map<string, string>();
+  session.on('Debugger.scriptParsed', ({ params }) => scripts.set(params.scriptId, params.url));
+  const timeout = setTimeout(() => {
+    session.removeAllListeners('Debugger.paused');
+    session.disconnect();
+  }, 1000);
   session.post('Debugger.enable');
   session.once('Debugger.paused', ({ params }) => {
     clearTimeout(timeout);
@@ -30,10 +35,13 @@ function snapshot(tick: number) {
       if (Atomics.load(counter, 0) !== tick) return;
       const frames = params.callFrames.slice(0, MAX_FRAMES).map(({ functionName, url, location }) => {
         // Feed the core parser one-based positions for its field limits and in_app rule.
-        const line = location.lineNumber + 1;
-        const column = location.columnNumber ?? 0;
-        const [frame] = parseStack(`${functionName}@${url || '<anonymous>'}:${line}:${column + 1}`);
-        return url ? frame : { ...frame, file: '' };
+        const file = scripts.get(location.scriptId) || url;
+        const { lineNumber, columnNumber } = location;
+        const column = columnNumber === undefined ? '' : `:${columnNumber + 1}`;
+        const source = `${file || '<anonymous>'}:${lineNumber + 1}${column}`;
+        const [frame] = parseStack(functionName ? `at ${functionName} (${source})` : `at ${source}`);
+        if (!file && frame) delete frame.file;
+        return frame;
       });
       writeFileSync(file, JSON.stringify(frames));
     } catch {

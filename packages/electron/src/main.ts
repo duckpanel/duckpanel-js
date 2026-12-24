@@ -203,7 +203,8 @@ export function init(options: InitOptions): Client {
       const now = performance.now();
       const late = now - previous - 100;
       previous = now;
-      if (late < threshold) return;
+      // The watchdog can save during the full gap, including the scheduled 100 ms.
+      if (late < threshold - 100) return;
       try { instance.recordHang(late); } catch { /* Keep the heartbeat alive. */ }
       instance.hangEnded(late);
     }, 100);

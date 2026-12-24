@@ -570,13 +570,29 @@ it('captures a busy main thread and stops monitoring on destroy', async () => {
   client = init({ ...options, hangErrorMs: 1000, hangThresholdMs: 250 });
   await new Promise(resolve => setTimeout(resolve, 500));
   // Keep the busy function on a known first line, independent of test transforms.
-  runInThisContext('function busyMainThread(end) { while (Date.now() < end) {} } busyMainThread(Date.now() + 1500)');
+  const busy = runInThisContext('(function busyMainThread(end) { while (Date.now() < end) {} })',
+    { filename: 'app.js' });
+  busy(Date.now() + 1500);
   await vi.waitFor(() => {
     expect(events().find(e => e.event === '$hang')?.props.$duration_ms).toBeGreaterThanOrEqual(1000);
     expect(events().find(e => e.props.$error_type === 'Hang')?.props.$frames).toContainEqual(
-      expect.objectContaining({ function: 'busyMainThread', line: 1, column: expect.any(Number) }));
+      expect.objectContaining({
+        function: 'busyMainThread', file: expect.stringMatching(/app\.js$/), in_app: true,
+        line: 1, column: expect.any(Number),
+      }));
   });
   client.destroy();
   expect(terminate).toHaveBeenCalledOnce();
   expect(clear).toHaveBeenCalledWith(interval.mock.results[interval.mock.calls.findIndex(([, ms]) => ms === 100)]!.value);
+});
+
+it('clears a watchdog stack when the gap reaches threshold but lateness does not', () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  client = init({ ...options, hangThresholdMs: 250, hangErrorMs: 250 });
+  hangs().saveHang(frames);
+  clock.mockReturnValue(320);
+  vi.advanceTimersByTime(100);
+  expect(existsSync(dir + '/duckpanel/hang.json')).toBe(false);
+  expect(events()).toEqual([]);
 });
