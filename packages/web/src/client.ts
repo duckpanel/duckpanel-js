@@ -347,7 +347,7 @@ export class Client implements DuckpanelClient {
         console.warn('duckpanel: invalid web vital', key);
         continue;
       }
-      this.vitals ??= { $page: routeName(globalThis.location?.pathname ?? '/') };
+      this.vitals ??= { $page: [...routeName(globalThis.location?.pathname ?? '/')].slice(0, 200).join('') };
       this.vitals[key === 'cls' ? '$cls_milli' : `$${key}_ms`] = rounded;
     }
   }

@@ -192,3 +192,11 @@ test.each([true, false])('no long task observer when disabled or unsupported (su
   start({ performance: { hangs: !supported } });
   expect(emit.longtask).toBeUndefined();
 });
+
+test('a long page path is cut to 200 characters', () => {
+  start();
+  history.pushState({}, '', '/' + 'a'.repeat(249));
+  client.recordVitals({ inp: 10 });
+  const [{ props }] = hide();
+  expect(props.$page).toBe('/' + 'a'.repeat(199));
+});
