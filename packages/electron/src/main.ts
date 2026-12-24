@@ -1,3 +1,6 @@
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+import type { Frame } from '../../internal/errors/stack';
 import { release } from 'node:os';
 import { join } from 'node:path';
 import { app, ipcMain, screen } from 'electron';
@@ -10,6 +13,7 @@ export { routeName } from '../../internal/route';
 
 export interface InitOptions extends Omit<WebOptions, 'storage' | 'sdkName'> {
   storageDir?: string;
+  hangErrorMs?: number;
 }
 
 // Web snapshots autoProps at construction. Read locale and screen size at event time
@@ -30,6 +34,9 @@ function displayProps() {
 }
 
 class ElectronClient extends Client {
+  saveHang: (frames: Frame[]) => void = () => {};
+  hangEnded: (ms: number) => void = () => {};
+
   recordPageVitals(page: string, values: Parameters<Client['recordVitals']>[0]) {
     if (this.isDestroyed || this.hasOptedOut() || !this.measures('webVitals')) return;
     const fields: Record<string, number> = {};
@@ -70,9 +77,10 @@ export function init(options: InitOptions): Client {
     return client;
   }
   const platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux';
+  const dir = options.storageDir ?? join(app.getPath('userData'), 'duckpanel');
   const instance = new ElectronClient({
     ...options,
-    storage: fileStorage(options.storageDir ?? join(app.getPath('userData'), 'duckpanel')),
+    storage: fileStorage(dir),
     appVersion: options.appVersion ?? app.getVersion(),
     autoProps: {
       ...options.autoProps,
@@ -131,26 +139,85 @@ export function init(options: InitOptions): Client {
   });
   client = instance;
 
-  let fatal = false;
+  let overrides: Record<string, unknown> | undefined;
   const capture = startCapture({
     ...options,
     client: instance,
     captureErrors: false,
     environment: options.environment ?? (app.isPackaged === false ? 'development' : 'production'),
     beforeSend(report) {
-      if (fatal) Object.assign(report, { $handled: false, $fatal: true });
+      if (overrides) Object.assign(report, overrides);
       return options.beforeSend ? options.beforeSend(report) : report;
     },
   });
-  function monitor(error: unknown) {
-    fatal = true;
+  function report(error: unknown, fields: Record<string, unknown>) {
+    overrides = fields;
     try {
       capture.captureError(error);
     } finally {
-      fatal = false;
+      overrides = undefined;
     }
   }
+  function monitor(error: unknown) {
+    report(error, { $handled: false, $fatal: true });
+  }
   if (options.captureErrors !== false) process.on('uncaughtExceptionMonitor', monitor);
+
+  let heartbeat: NodeJS.Timeout | undefined;
+  let worker: Worker | undefined;
+  if (instance.measures('hangs')) {
+    const threshold = instance['hangThresholdMs'];
+    let { hangErrorMs = 2000 } = options;
+    if (!Number.isFinite(hangErrorMs)) {
+      console.warn('duckpanel: hangErrorMs must be finite, using 2000');
+      hangErrorMs = 2000;
+    }
+    if (hangErrorMs < threshold) {
+      console.warn('duckpanel: raising hangErrorMs to hangThresholdMs');
+      hangErrorMs = threshold;
+    }
+    const file = join(dir, 'hang.json');
+    instance.saveHang = frames => {
+      try { writeFileSync(file, JSON.stringify(frames)); } catch { /* Storage unavailable. */ }
+    };
+    function consume(fatal: boolean, ms: number) {
+      try {
+        const raw = readFileSync(file, 'utf8');
+        unlinkSync(file);
+        if (ms < hangErrorMs) return;
+        const frames = JSON.parse(raw);
+        if (Array.isArray(frames) && frames.length) {
+          report(new Error('Main thread did not respond'), {
+            $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: fatal, $frames: frames,
+          });
+        }
+      } catch { /* Missing or incomplete stack. */ }
+    }
+    instance.hangEnded = ms => consume(false, ms);
+    consume(true, Infinity);
+
+    const counter = new Int32Array(new SharedArrayBuffer(4));
+    let previous = performance.now();
+    heartbeat = setInterval(() => {
+      Atomics.add(counter, 0, 1);
+      const now = performance.now();
+      const late = now - previous - 100;
+      previous = now;
+      if (late < threshold) return;
+      try { instance.recordHang(late); } catch { /* Keep the heartbeat alive. */ }
+      instance.hangEnded(late);
+    }, 100);
+    heartbeat.unref();
+    try {
+      worker = new Worker(new URL('../dist/watchdog.cjs', import.meta.url), {
+        workerData: { counter, file, hangErrorMs },
+      });
+      worker.on('error', () => console.warn('duckpanel: hang watchdog unavailable'));
+      worker.unref();
+    } catch {
+      console.warn('duckpanel: hang watchdog unavailable');
+    }
+  }
 
   async function beforeQuit(event: Electron.Event) {
     event.preventDefault();
@@ -169,6 +236,9 @@ export function init(options: InitOptions): Client {
   app.once('before-quit', beforeQuit);
   const destroy = instance.destroy.bind(instance);
   instance.destroy = () => {
+    clearInterval(heartbeat);
+    void worker?.terminate();
+    worker = undefined;
     app.off('before-quit', beforeQuit);
     process.off('uncaughtExceptionMonitor', monitor);
     if (client === instance) {

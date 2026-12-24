@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -54,7 +54,13 @@ async function execute(command) {
       return;
     case 'perf_start': return client.recordAppStart(command.duration_ms, command.kind);
     case 'perf_screen': return ipcMain.handler({}, { method: 'recordScreenLoad', args: [command.duration_ms] });
-    case 'perf_hang': return client.recordHang(command.duration_ms);
+    case 'perf_hang':
+      client.saveHang([{ function: 'busy', file: 'app.js', line: 1, column: 0, in_app: true }]);
+      if (command.recovers !== false) {
+        client.recordHang(command.duration_ms);
+        client.hangEnded(command.duration_ms);
+      }
+      return;
     case 'perf_vitals': {
       const values = {};
       for (const key of ['lcp_ms', 'inp_ms', 'cls', 'fcp_ms', 'ttfb_ms']) {

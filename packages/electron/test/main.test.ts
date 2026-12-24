@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { runInThisContext } from 'node:vm';
+import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { send } from '../../web/src/transport';
 import { vitalsChannel } from '../src/bridge';
@@ -497,4 +499,84 @@ it('warns and drops non-finite vitals, skipping empty events even at sample rate
   const events = batches()[0].events;
   expect(events).toMatchObject([{ event: '$web_vitals', props: { $inp_ms: 20 } }]);
   expect(events[0].props).not.toHaveProperty('$lcp_ms');
+});
+
+const frames = [{ function: 'busy', file: 'app.js', line: 1, column: 0, in_app: true }];
+function hangs() {
+  return client as typeof client & { saveHang(value: typeof frames): void; hangEnded(ms: number): void };
+}
+const events = () => batches().flatMap(batch => batch.events);
+
+it.each([[NaN, 500, 2000], [100, 100, 250], [500, 800, 800]])(
+  'warns and corrects hangErrorMs %s with threshold %s', (hangErrorMs, hangThresholdMs, effective) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const beforeSend = vi.fn(() => null);
+    client = init({ ...options, hangErrorMs, hangThresholdMs, beforeSend });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('hangErrorMs'));
+    for (const ms of [effective - 1, effective]) {
+      hangs().saveHang(frames);
+      hangs().hangEnded(ms);
+      expect(beforeSend).toHaveBeenCalledTimes(Number(ms === effective));
+    }
+    expect(events()).toEqual([]);
+  });
+
+it('consumes each saved stack once and limits Hang reports even at zero sampling', async () => {
+  client = init({ ...options, performanceSampleRate: 0 });
+  hangs().saveHang(frames);
+  hangs().hangEnded(1999);
+  expect(existsSync(dir + '/duckpanel/hang.json')).toBe(false);
+  hangs().hangEnded(2500);
+  expect(events()).toEqual([]);
+  for (let i = 1; i <= 6; i++) {
+    hangs().saveHang(frames);
+    hangs().hangEnded(2500);
+    await client.flush();
+    expect(events()).toHaveLength(Math.min(i, 5));
+  }
+  expect(events()[0]).toMatchObject({ event: '$error', props: {
+    $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: false,
+    $frames: frames, $error_message: 'Main thread did not respond',
+  } });
+});
+
+it('reports a saved hang as fatal only on the next launch', async () => {
+  client = init(options);
+  hangs().saveHang(frames);
+  for (let i = 0; i < 2; i++) {
+    client.destroy();
+    client = init(options);
+    await client.flush();
+  }
+  expect(events()).toMatchObject([{ props: { $fatal: true, $error_type: 'Hang', $frames: frames } }]);
+});
+
+it('installs no watchdog or heartbeat when hangs are disabled', () => {
+  const interval = vi.spyOn(globalThis, 'setInterval');
+  const unref = vi.spyOn(Worker.prototype, 'unref');
+  client = init({ ...options, performance: { hangs: false } });
+  hangs().saveHang(frames);
+  expect(existsSync(dir + '/duckpanel/hang.json')).toBe(false);
+  hangs().hangEnded(2500);
+  expect(events()).toEqual([]);
+  expect(interval.mock.calls.some(([, ms]) => ms === 100)).toBe(false);
+  expect(unref).not.toHaveBeenCalled();
+});
+
+it('captures a busy main thread and stops monitoring on destroy', async () => {
+  const terminate = vi.spyOn(Worker.prototype, 'terminate');
+  const interval = vi.spyOn(globalThis, 'setInterval');
+  const clear = vi.spyOn(globalThis, 'clearInterval');
+  client = init({ ...options, hangErrorMs: 1000, hangThresholdMs: 250 });
+  await new Promise(resolve => setTimeout(resolve, 500));
+  // Keep the busy function on a known first line, independent of test transforms.
+  runInThisContext('function busyMainThread(end) { while (Date.now() < end) {} } busyMainThread(Date.now() + 1500)');
+  await vi.waitFor(() => {
+    expect(events().find(e => e.event === '$hang')?.props.$duration_ms).toBeGreaterThanOrEqual(1000);
+    expect(events().find(e => e.props.$error_type === 'Hang')?.props.$frames).toContainEqual(
+      expect.objectContaining({ function: 'busyMainThread', line: 1, column: expect.any(Number) }));
+  });
+  client.destroy();
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(clear).toHaveBeenCalledWith(interval.mock.results[interval.mock.calls.findIndex(([, ms]) => ms === 100)]!.value);
 });
