@@ -285,7 +285,7 @@ export class Client implements DuckpanelClient {
   }
 
   screen(name: string): void {
-    if (this.optedOut || this.destroyed) return;
+    if (this.destroyed) return;
     if (typeof name !== 'string' || !name) {
       console.warn('duckpanel: screen name must be a non-empty string');
       return;
@@ -296,6 +296,8 @@ export class Client implements DuckpanelClient {
       name = chars.slice(0, 200).join('');
     }
     this.screenName = name;
+    // Opted out keeps the screen for later reports but measures and records nothing.
+    if (this.optedOut) return;
     try { this.onScreen?.(); } catch { /* Browser timing is optional. */ }
     // Keep browser screens in order with network and log crumbs even in the same millisecond.
     const trail = captureFor(this)?.trail ?? this.trail;
@@ -631,7 +633,6 @@ export class Client implements DuckpanelClient {
     this.clearSummary();
     this.clearPending();
     this.write('opt', 'out');
-    this.screenName = undefined;
     this.clearTrail();
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;

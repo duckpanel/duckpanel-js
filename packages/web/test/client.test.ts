@@ -1357,11 +1357,16 @@ test('screen limits count code points and invalid names leave the trail alone', 
   expect(warn).toHaveBeenCalledTimes(3);
   expect(app.currentScreen()).toBe(name);
   expect(app.trailSnapshot()).toMatchObject([{ kind: 'screen', message: name }]);
+  app.onScreen = vi.fn();
   app.optOut();
+  expect(app.currentScreen()).toBe(name);
   app.screen('private');
-  app.optIn();
-  expect(app.currentScreen()).toBeUndefined();
+  expect(app.currentScreen()).toBe('private');
   expect(app.trailSnapshot()).toEqual([]);
+  app.optIn();
+  expect(app.currentScreen()).toBe('private');
+  expect(app.trailSnapshot()).toEqual([]);
+  expect(app.onScreen).not.toHaveBeenCalled();
 });
 
 const kinds = ['appStart', 'screenLoad', 'webVitals', 'hangs', 'frames', 'network'] as const;
@@ -1523,7 +1528,7 @@ test('an early summary timer re-arms only for the remaining time', async () => {
   expect(await bodies(fetch)).toMatchObject([{ events: [{ event: '$frame_stats' }] }]);
 });
 
-test('reset keeps the screen for error reports and opt-out clears it', async () => {
+test('reset and opt-out keep the screen for error reports', async () => {
   const fetch = stubFetch();
   const client = makeClient({ captureErrors: true });
   client.screen('home');
@@ -1533,7 +1538,15 @@ test('reset keeps the screen for error reports and opt-out clears it', async () 
   await client.flush();
   expect(await bodies(fetch)).toMatchObject([{ events: [{ props: { $screen_name: 'home' } }] }]);
   client.optOut();
-  expect(client.currentScreen()).toBeUndefined();
+  expect(client.currentScreen()).toBe('home');
+  client.screen('settings');
+  client.optIn();
+  client.captureError(new Error('after opt-in'));
+  await client.flush();
+  expect(await bodies(fetch)).toMatchObject([
+    { events: [{ props: { $screen_name: 'home' } }] },
+    { events: [{ props: { $screen_name: 'settings' } }] },
+  ]);
 });
 
 function requests(options = {}) {
