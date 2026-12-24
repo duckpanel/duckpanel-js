@@ -6,7 +6,7 @@ import { expect, test } from 'vitest';
 
 for (const runtime of ['node', 'bun', 'deno', 'workerd']) {
   const modes = runtime === 'workerd' ? ['worker'] : ['normal', 'SIGTERM', 'SIGINT', 'app'];
-  if (runtime === 'node' || runtime === 'bun') modes.push('crash', 'reject', 'cleanup');
+  if (runtime === 'node' || runtime === 'bun') modes.push('crash', 'caught', 'reject', 'cleanup');
   test.each(modes)(runtime + ' %s', async mode => {
     const events: any[] = [];
     const server = createServer(async (req, res) => {
@@ -35,6 +35,11 @@ for (const runtime of ['node', 'bun', 'deno', 'workerd']) {
       if (['crash', 'reject'].includes(mode)) {
         expect(stderr).toContain('test crash');
         expect(events[1]).toMatchObject({ event: '$error', distinct_id: '$server' });
+        expect(events[1].props).toMatchObject({ $handled: false, $fatal: true });
+      }
+      if (mode === 'caught') {
+        expect(events[1]).toMatchObject({ event: '$error', distinct_id: '$server' });
+        expect(events[1].props).toMatchObject({ $handled: false, $fatal: false });
       }
     } finally {
       server.close();

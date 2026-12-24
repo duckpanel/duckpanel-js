@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Server crash reports from `captureErrors` now send `$fatal: false` when another `uncaughtException` or `unhandledRejection` listener keeps the process alive, and always on Deno, where another listener may cancel the event.
 - Added `time(name, distinctId)` to the server SDK for custom timings. Call `timer.end(props?)` to send the result.
 - The web SDK now reports `$screen_load`, `$web_vitals`, `$network_stats` and `$hang` (Chromium only). Use `networkName` to group or omit requests and `hangThresholdMs` to set the hang threshold.
 - `reset()` and `optOut()` now keep the current screen, and `screen(name)` while opted out sets it without a breadcrumb or screen load. Web history changes that resolve to the current screen name no longer add duplicate breadcrumbs or screen loads.

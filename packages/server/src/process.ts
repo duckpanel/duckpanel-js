@@ -18,8 +18,10 @@ function terminate(signal: typeof signals[number]) {
 }
 
 function crash(event: typeof errors[number], error: unknown) {
-  for (const client of reporters) client.reportCrash(error);
-  if (process.listenerCount(event) > 1) {
+  // Another listener may keep the process alive, so the report is fatal only when this one is alone.
+  const alone = process.listenerCount(event) <= 1;
+  for (const client of reporters) client.reportCrash(error, alone);
+  if (!alone) {
     for (const client of reporters) void client.flush();
     return;
   }
@@ -34,7 +36,7 @@ const handlers = {
 };
 
 export class ProcessClient extends ServerClient {
-  reportCrash(error: unknown) { this.captureFatal(error); }
+  reportCrash(error: unknown, fatal: boolean) { this.captureFatal(error, fatal); }
 
   protected override attach(capture: boolean) {
     if (!clients.size) {

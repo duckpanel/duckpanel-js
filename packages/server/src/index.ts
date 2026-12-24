@@ -127,8 +127,9 @@ export class ServerClient {
     this.report(error, options, {});
   }
 
-  protected captureFatal(error: unknown) {
-    this.report(error, {}, {}, true);
+  /** An automatic report: `fatal` is true only when the runtime ends the process because of it. */
+  protected captureFatal(error: unknown, fatal: boolean) {
+    this.report(error, {}, {}, { fatal });
   }
 
   context(distinctId: string, props: Props = {}) {
@@ -187,13 +188,13 @@ export class ServerClient {
     this.delivery!.add({ distinct_id, event, time, props, ttl_days });
   }
 
-  private report(error: unknown, options: ErrorOptions, scope: Props, fatal = false) {
+  private report(error: unknown, options: ErrorOptions, scope: Props, crash?: { fatal: boolean }) {
     const id = 'distinctId' in options ? options.distinctId : '$server';
     if (!this.valid(id)) return;
     try {
       const { environment = 'production', release, debugId, updateId, beforeSend } = this.options;
       const original = buildReport(error, {
-        handled: !fatal, fatal, trail: [], context: options.context, environment, release, debugId, updateId,
+        handled: !crash, fatal: crash?.fatal ?? false, trail: [], context: options.context, environment, release, debugId, updateId,
       });
       const edited = beforeSend ? beforeSend(original) : original;
       if (!edited) return;

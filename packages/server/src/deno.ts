@@ -45,7 +45,8 @@ export class ServerClient extends Core {
     }
     clients.add(this);
     const fatal = (event: ErrorEvent | PromiseRejectionEvent) => {
-      this.captureFatal('reason' in event ? event.reason : event.error);
+      // Another listener may cancel the event, so the report cannot be known to be fatal.
+      this.captureFatal('reason' in event ? event.reason : event.error, false);
       void this.flush();
     };
     if (capture) {
