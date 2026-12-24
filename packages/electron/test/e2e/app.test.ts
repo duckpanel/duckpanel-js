@@ -46,7 +46,8 @@ it('sends main and renderer events as one user and quits unaided', async () => {
     }
     const props = (name: string) => events.filter(e => e.event === name).map(e => e.props);
     expect(props('$screen_load')).toContainEqual(expect.objectContaining({ $screen_name: 'Home' }));
-    expect(props('$hang').find(p => p.$screen_name === 'Home')?.$duration_ms).toBeGreaterThanOrEqual(500);
+    const hangs = props('$hang').filter(p => typeof p.$duration_ms === 'number' && p.$duration_ms >= 500);
+    expect(hangs).toContainEqual(expect.objectContaining({ $screen_name: 'Home', $duration_ms: expect.any(Number) }));
     expect(props('$web_vitals')).toMatchObject([{ $page: '/page.html', $fcp_ms: expect.any(Number) }]);
     const starts = props('$app_start');
     expect(starts).toMatchObject([{ $start_kind: 'cold' }]);

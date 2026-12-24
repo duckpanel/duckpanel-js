@@ -3,12 +3,16 @@ app.dock?.hide();
 app.disableHardwareAcceleration();
 
 const { once } = require('node:events');
+const { existsSync } = require('node:fs');
+const { join } = require('node:path');
 const origin = process.env.ENDPOINT;
 const hidden = { show: false, width: 400, height: 300 };
 
 function blockMain() {
-  const end = performance.now() + 2500;
-  while (performance.now() < end) {}
+  const file = join(app.getPath('userData'), 'duckpanel', 'hang.json');
+  const start = performance.now();
+  while (performance.now() - start < 2500) {}
+  while (performance.now() - start < 8000 && !existsSync(file)) {}
 }
 
 app.whenReady().then(async () => {
