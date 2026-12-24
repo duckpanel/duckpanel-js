@@ -192,9 +192,11 @@ export function init(options: InitOptions): Client {
   const rendererGone = (_event: unknown, _contents: unknown, details: Electron.RenderProcessGoneDetails) =>
     processGone(details, 'renderer');
   const childGone = (_event: unknown, details: Electron.Details) => processGone(details);
-  app.on('render-process-gone', rendererGone);
-  app.on('child-process-gone', childGone);
-  if (options.captureErrors !== false) process.on('uncaughtExceptionMonitor', monitor);
+  if (options.captureErrors !== false) {
+    app.on('render-process-gone', rendererGone);
+    app.on('child-process-gone', childGone);
+    process.on('uncaughtExceptionMonitor', monitor);
+  }
 
   let heartbeat: NodeJS.Timeout | undefined;
   let worker: Worker | undefined;

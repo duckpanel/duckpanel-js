@@ -776,8 +776,8 @@ it('uses the absolute network target through a forward proxy', async () => {
 const rendererGone = (reason = 'crashed') => app.emit('render-process-gone', {}, {}, { reason });
 const childGone = (reason = 'oom') => app.emit('child-process-gone', {}, { type: 'GPU', reason });
 
-it('reports abnormal process exits without stacks even with automatic errors and measuring off', async () => {
-  client = init({ ...options, captureErrors: false, performanceSampleRate: 0,
+it('reports abnormal process exits without stacks with all measuring off', async () => {
+  client = init({ ...options, performanceSampleRate: 0,
     performance: { appStart: false, hangs: false, webVitals: false, screenLoad: false, network: false } });
   rendererGone('clean-exit');
   childGone('clean-exit');
@@ -791,6 +791,16 @@ it('reports abnormal process exits without stacks even with automatic errors and
     { event: '$error', props: { $error_type: 'OutOfMemory', $mechanism: 'oom', $handled: false,
       $fatal: true, $frames: [], $error_message: 'GPU process gone: oom' } },
   ]);
+});
+
+it('ignores abnormal process exits with error capture off', async () => {
+  client = init({ ...options, captureErrors: false });
+  rendererGone();
+  childGone();
+  await client.flush();
+  expect(events()).toEqual([]);
+  expect(app.listenerCount('render-process-gone')).toBe(0);
+  expect(app.listenerCount('child-process-gone')).toBe(0);
 });
 
 it('limits identical process exits to five per minute', async () => {

@@ -138,7 +138,7 @@ Network summaries group requests by endpoint and HTTP method. To customise group
 
 ## Process gone
 
-When a renderer or child process ends abnormally, the SDK reports a fatal error with Electron's reason and no stack. An `oom` reason becomes `OutOfMemory`. The SDK skips clean exits and stops sending these reports once it has saved the main process's own crash report in the same run.
+The SDK reports abnormal renderer and child process exits as fatal errors with Electron's reason and no stack unless you set `captureErrors: false`. An `oom` reason becomes `OutOfMemory`. The SDK skips clean exits and stops sending these reports once it has saved the main process's own crash report in the same run.
 
 ## Errors, storage and quit
 

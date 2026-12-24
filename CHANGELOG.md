@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With `captureErrors: false`, the Electron SDK no longer reports renderer or child processes that exit abnormally.
 - Pages opened from disk (`file:`) are now named by file name (`/index.html`), where 0.1.0 sent the full path.
 
 - React Native now exports `screen`, `time`, `timeEnd`, `track`, `captureError`, `register`, `identify`, `setUserProperties`, `setUserPropertiesOnce`, `incrementUserProperty`, `reset`, `flush`, `optOut`, `optIn` and `hasOptedOut` as module-level functions. It also exports the `TrackOptions` type.
