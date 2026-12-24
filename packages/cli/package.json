@@ -2,7 +2,7 @@
   "name": "duckpanel",
   "version": "0.1.0",
   "license": "MIT",
-  "description": "The duckpanel command line: upload a build's source maps.",
+  "description": "The duckpanel command line: upload a build's source maps and symbol files.",
   "type": "module",
   "bin": {
     "duckpanel": "dist/duckpanel.js"

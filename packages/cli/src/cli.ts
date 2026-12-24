@@ -1,8 +1,4 @@
-/**
- * The command layer: a hand-written dispatcher, because the command list is one noun and one verb
- * (no CLI library, so nothing extra for `npm audit` to flag). The upload itself is not here — it
- * stays in `packages/web/src/upload`, and the build bundles that in, so both commands run one copy of it.
- */
+import { runSymbolsUpload } from './symbols/upload';
 import { CLI_VERSION } from './version';
 import { runUpload } from '../../web/src/upload/index';
 
@@ -11,6 +7,7 @@ const HELP = `duckpanel ${CLI_VERSION}, the duckpanel command line
 Usage: duckpanel <command> <subcommand> [options]
 
 Commands:
+  symbols upload      Upload a build's native symbol files
   sourcemaps upload   Upload a build's source maps, so errors read as your own files
 
 Options:
@@ -32,6 +29,16 @@ Environment:
   DUCKPANEL_UPLOAD_TOKEN  The project's upload token (Settings, Upload tokens)
   DUCKPANEL_URL           The project's address
 
+Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
+`;
+
+const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--strict]
+
+  Files or folders containing dSYM, ELF, PDB or Portable PDB symbols.
+  --url U    Override DUCKPANEL_URL (default https://ingest.duckpanel.io)
+  --strict   Exit 1 for files already held as failed or too large (otherwise warn and exit 0)
+
+Set DUCKPANEL_UPLOAD_TOKEN to upload. Without it the command sends nothing and exits 0.
 Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
 `;
 
@@ -58,31 +65,33 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
     process.stdout.write(`${CLI_VERSION}\n`);
     return 0;
   }
-  if (command !== 'sourcemaps') {
+  if (command !== 'sourcemaps' && command !== 'symbols') {
     process.stderr.write(`duckpanel: unknown command "${command}". Commands: sourcemaps. Run duckpanel --help\n`);
     return 2;
   }
 
+  const help = command === 'symbols' ? SYMBOLS_HELP : SOURCEMAPS_HELP;
   const [subcommand, ...args] = rest;
   if (subcommand === '--help' || subcommand === '-h') {
-    process.stdout.write(SOURCEMAPS_HELP);
+    process.stdout.write(help);
     return 0;
   }
   if (subcommand === undefined) {
-    process.stderr.write(SOURCEMAPS_HELP);
+    process.stderr.write(help);
     return 2;
   }
   if (subcommand !== 'upload') {
-    process.stderr.write(`duckpanel sourcemaps: unknown subcommand "${subcommand}". Subcommands: upload\n`);
+    process.stderr.write(`duckpanel ${command}: unknown subcommand "${subcommand}". Subcommands: upload\n`);
     return 2;
   }
   // Before the upload parser sees it: `runUpload` would answer "unknown option --help" and exit 2.
   if (isHelp(args)) {
-    process.stdout.write(SOURCEMAPS_HELP);
+    process.stdout.write(help);
     return 0;
   }
 
   // `env` is the environment the upload reads its token and address from; passed on, never merged.
   // `args` is everything after the verb: the upload's own flags and its directory.
+  if (command === 'symbols') return runSymbolsUpload(args, env);
   return await runUpload(args, env, 'duckpanel sourcemaps upload');
 }

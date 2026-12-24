@@ -1,0 +1,190 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { fakeSymbols } from './fake-symbols';
+
+const token = 'dp_up_private_test';
+const hash = createHash('sha256').update('BSJB').digest('hex');
+let dir: string;
+let app: string;
+let fake: Awaited<ReturnType<typeof fakeSymbols>>;
+let options: NonNullable<Parameters<typeof fakeSymbols>[0]>;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'symbols-'));
+  app = join(dir, 'App');
+  writeFileSync(app, 'BSJB');
+  options = { token };
+  fake = await fakeSymbols(options);
+});
+afterEach(() => {
+  fake.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function run(args: string[], secret = token, rss = false) {
+  const preload = rss ? ['--require', './test/max-rss.cjs'] : [];
+  const result = await new Promise<{ code: unknown; stdout: string; stderr: string }>(resolve => {
+    execFile(process.execPath, [...preload, 'dist/duckpanel.js', ...args], {
+      env: { DUCKPANEL_URL: fake.url, DUCKPANEL_UPLOAD_TOKEN: secret },
+      encoding: 'utf8', timeout: 175000,
+    }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+  });
+  expect(result.stdout + result.stderr).not.toContain(token);
+  return result;
+}
+const upload = (...args: string[]) => run(['symbols', 'upload', ...args]);
+const second = () => writeFileSync(join(dir, 'Other'), 'BSJB2');
+
+test('uploads each new file once, gzip, with name and fingerprint', async () => {
+  second();
+  expect(await upload(dir, app)).toMatchObject({ code: 0, stdout: expect.stringContaining('uploaded ' + app + ' (4 bytes)') });
+  expect(fake.requests.map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+  expect(fake.requests[1]).toMatchObject({
+    url: '/v1/symbols?name=App&fingerprint=' + hash, headers: { 'content-encoding': 'gzip' }, bytes: 4,
+  });
+});
+
+test('a file the server has is not sent', async () => {
+  fake.uploads.set(hash, { state: 'done' });
+  expect(await upload(app)).toMatchObject({ code: 0, stdout: 'already there ' + app + ' (done)\n' });
+  expect(fake.requests).toHaveLength(1);
+});
+
+test.each(['failed', 'too_large'])('already held as %s warns unless strict makes it fail', async state => {
+  fake.uploads.set(hash, { state, reason: 'conversion stopped' });
+  const warning = 'warning: the server holds ' + app + ' as ' + state.replace('_', ' ') + ': conversion stopped. Not sent again.\n';
+  expect(await upload(app)).toMatchObject({ code: 0, stderr: warning });
+  expect(await upload(app, '--strict')).toMatchObject({ code: 1, stderr: expect.stringContaining(warning) });
+  expect(fake.requests.map(r => r.method)).toEqual(['GET', 'GET']);
+});
+
+test('no token skips even a missing path', async () => {
+  expect(await run(['symbols', 'upload', app + 'missing'], '')).toEqual({
+    code: 0, stdout: 'duckpanel symbols upload: DUCKPANEL_UPLOAD_TOKEN is not set, so no symbol files were uploaded\n', stderr: '',
+  });
+  expect(fake.requests).toHaveLength(0);
+});
+
+test('no symbol files', async () => {
+  writeFileSync(app, '');
+  expect(await upload(dir)).toEqual({ code: 0, stdout: 'no symbol files under ' + dir + ', nothing uploaded\n', stderr: '' });
+});
+
+test.each(['missing', '--unknown', '--url', ''])('usage error %s', async arg => {
+  expect((await upload(...(arg ? [arg] : []))).code).toBe(2);
+});
+
+test('--url beats DUCKPANEL_URL', async () => {
+  const other = await fakeSymbols({ token });
+  try {
+    expect((await upload(app, '--url', other.url)).code).toBe(0);
+    expect(other.requests).toHaveLength(2);
+    expect(fake.requests).toHaveLength(0);
+  } finally { other.close(); }
+});
+
+test('symbolsUrl: flag, then env, then default', async () => {
+  const { symbolsUrl } = await import('../src/symbols/upload');
+  const env = { DUCKPANEL_URL: fake.url + '/' };
+  expect(symbolsUrl('flag/', env)).toBe('flag');
+  expect(symbolsUrl(undefined, env)).toBe(fake.url);
+  expect(symbolsUrl(undefined, {})).toBe('https://ingest.duckpanel.io');
+});
+
+test('wrong token stops the run and the token is never printed', async () => {
+  second();
+  options.token = 'different';
+  const result = await upload(dir);
+  expect(result.code).toBe(1);
+  expect(result.stderr.trim().split('\n')).toHaveLength(1);
+  expect(result.stderr).toContain('upload token required');
+  expect(fake.requests).toHaveLength(1);
+});
+
+test.each([
+  ['noWorker', 'symbol conversion is not set up on this server'],
+  ['limit', 'storage limit reached'],
+  ['full', 'the server is busy (symbol spool is full); try again in about 10 minutes'],
+] as const)('%s stops the run even for a 503 before the body is read', async (key, reason) => {
+  second();
+  options[key] = true;
+  truncateSync(app, 50_000_000);
+  expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining(reason) });
+  expect(fake.requests).toHaveLength(2);
+});
+
+test('429 is waited out', async () => {
+  second();
+  options.tooMany = 3;
+  expect(await upload(dir)).toMatchObject({ code: 0, stderr: 'rate limited by the server, waiting 0 s\n'.repeat(3) });
+  expect(fake.uploads.size).toBe(2);
+});
+
+test('429 reopens a PUT', async () => {
+  options.throttlePut = true;
+  expect((await upload(dir)).code).toBe(0);
+  expect(fake.requests.map(r => r.bytes)).toEqual([0, 0, 4]);
+});
+
+test('429 stops after five repeats', async () => {
+  options.tooMany = 7;
+  expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining('too many symbol uploads') });
+  expect(fake.requests).toHaveLength(6);
+});
+
+test('a network error names the reason without printing the token', async () => {
+  fake.close();
+  expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining('ECONNREFUSED') });
+});
+
+function sparseElf(size: number) {
+  const data = Buffer.alloc(152);
+  data.set([127, 69, 76, 70, 1, 1]);
+  data.writeUInt32LE(64, 32);
+  data.writeUInt16LE(40, 46);
+  data.writeUInt16LE(2, 48);
+  data.writeUInt16LE(1, 50);
+  data.writeUInt32LE(144, 120);
+  data.writeUInt32LE(8, 124);
+  data.write('.symtab', 144);
+  writeFileSync(app, data);
+  truncateSync(app, size);
+  return statSync(app).blocks * 512 < size;
+}
+
+test('over 2 GiB fails after check and other files still upload', async ctx => {
+  if (!sparseElf(2 ** 31 + 1)) ctx.skip();
+  second();
+  expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining("over 2 GiB, the server's limit") });
+  expect(fake.requests.map(r => r.method)).toEqual(['GET', 'GET', 'PUT']);
+}, 120000);
+
+test('a 1.1 GB file streams', async ctx => {
+  const size = 1_100_000_000;
+  try {
+    try {
+      if (!sparseElf(size)) return ctx.skip();
+    } catch (error) {
+      if (['ENOSPC', 'EFBIG', 'ENOTSUP'].includes((error as NodeJS.ErrnoException).code ?? '')) return ctx.skip();
+      throw error;
+    }
+    const result = await run(['symbols', 'upload', app], token, true);
+    expect(result.code).toBe(0);
+    expect(fake.requests[1]?.bytes).toBe(size);
+    const rss = Number(/maxRSS (\d+)/.exec(result.stderr)?.[1]);
+    console.log('maxRSS', rss, 'KiB');
+    expect(rss * 1024).toBeLessThan(200_000_000);
+  } finally { rmSync(app, { force: true }); }
+}, 180000);
+
+test('symbols help and top-level help', async () => {
+  for (const args of [['symbols', '--help'], ['symbols', 'upload', '--help']])
+    expect(await run(args)).toMatchObject({ code: 0, stdout: expect.stringContaining('Usage: duckpanel symbols upload') });
+  const { stdout } = await run(['--help']);
+  expect(stdout).toContain('symbols upload');
+  expect(stdout).toContain('sourcemaps upload');
+});

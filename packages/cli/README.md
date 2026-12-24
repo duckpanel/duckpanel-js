@@ -1,7 +1,6 @@
 # duckpanel
 
-The duckpanel command line: upload a build's source maps, so a project's errors read as your own
-`.ts` file and line instead of a minified chunk.
+Upload a build's source maps and native symbol files so errors point to your own code.
 
 The command line is new; its options and its output can still change before 1.0.
 
@@ -55,7 +54,7 @@ way, because its bundle has no map worth having.
 
 `npx duckpanel sourcemaps upload --help` lists the options.
 
-## Environment
+### Source map environment
 
 | Variable | What it is |
 |---|---|
@@ -63,7 +62,7 @@ way, because its bundle has no map worth having.
 | `DUCKPANEL_URL` | The project's address. `--url` beats it, and it beats the `@duckpanel/react-native` entry in `app.json`. |
 | `EAS_BUILD_PROFILE`, `EAS_BUILD_PLATFORM` | Read only by `--eas`: which profile is building, and which platform's map to send. |
 
-## Exit codes
+### Source map exit codes
 
 | Code | Meaning |
 |---|---|
@@ -79,3 +78,33 @@ install. `npx duckpanel-upload-sourcemaps dist` and `npx duckpanel sourcemaps up
 same thing; only the name each line starts with differs.
 
 See the [web SDK](https://www.npmjs.com/package/@duckpanel/web) for Vite setup and the [React Native SDK](https://www.npmjs.com/package/@duckpanel/react-native) for Metro and Expo setup.
+
+## Upload a build's symbol files
+
+```bash
+npx duckpanel symbols upload <path…> [--url U] [--strict]
+```
+
+Pass one or more files or folders. The command walks folders recursively, skips symbolic
+links and identifies files by their contents. It checks each file's SHA-256 fingerprint
+with the server and streams new files with gzip compression.
+
+| Kind | What the command looks for |
+|---|---|
+| dSYM | Mach-O files under `*.dSYM/Contents/Resources/DWARF/` |
+| ELF | A `.debug_info`, `.zdebug_info` or `.symtab` section |
+| PDB | The Microsoft MSF 7.00 signature |
+| Portable PDB | The `BSJB` signature |
+
+Set `DUCKPANEL_UPLOAD_TOKEN` to the project's upload token in your build secrets.
+The server address comes from `--url`, then `DUCKPANEL_URL`, then
+`https://ingest.duckpanel.io`. This command ignores `app.json`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Uploads were accepted or already present, or there was no token or no symbol file. Conversion may still be running. |
+| 1 | An upload failed, or `--strict` found an existing failed or too large file. |
+| 2 | The command needs a path, a path does not exist, or an option is invalid. |
+
+If the server already holds a file as failed or too large, the command warns and skips it.
+By default that warning leaves the exit code at 0. Use `--strict` to make it exit 1.

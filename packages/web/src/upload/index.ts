@@ -44,8 +44,9 @@ import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { flatten, Refused, type SourceMapShape } from './flatten';
 
-const TOKEN_ENV = 'DUCKPANEL_UPLOAD_TOKEN';
-const URL_ENV = 'DUCKPANEL_URL';
+export { Refused };
+export const TOKEN_ENV = 'DUCKPANEL_UPLOAD_TOKEN';
+export const URL_ENV = 'DUCKPANEL_URL';
 const EAS_PROFILE_ENV = 'EAS_BUILD_PROFILE';
 const EAS_PLATFORM_ENV = 'EAS_BUILD_PLATFORM';
 const PLUGIN_NAME = '@duckpanel/react-native';
@@ -358,7 +359,7 @@ async function upload(
  * at "fetch failed" or "terminated", so a refused connection reads
  * "fetch failed: connect ECONNREFUSED 127.0.0.1:8080" and a cut body "terminated: other side closed".
  */
-function networkReason(error: unknown): string {
+export function networkReason(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const cause = (error as { cause?: unknown }).cause;
   const reason = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
@@ -366,7 +367,7 @@ function networkReason(error: unknown): string {
 }
 
 /** The server's own words when it gave any: "invalid or expired upload token", and so on. */
-function reasonOf(status: number, detail: string): string {
+export function reasonOf(status: number, detail: string): string {
   try {
     const parsed = JSON.parse(detail);
     if (typeof parsed?.error === 'string') return parsed.error;
