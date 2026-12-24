@@ -427,3 +427,24 @@ it('uses an explicit release on error reports', async () => {
   client.destroy();
   expect(reports(calls)[0]!.$release).toBe('1.2.3+4');
 });
+
+it('keeps an explicit app version on events and timings across reset and opt-in', async () => {
+  const calls = installFetch(() => ({ ok: true, status: 200 }));
+  const client = init({ key: KEY, endpoint: ENDPOINT, appVersion: '1.2.3' });
+  for (const stage of ['initial', 'reset', 'opt-in']) {
+    if (stage === 'reset') client.reset();
+    if (stage === 'opt-in') {
+      client.optOut();
+      client.optIn();
+    }
+    client.track(stage);
+    client.time(stage);
+    client.timeEnd(stage);
+    await client.flush();
+  }
+  client.destroy();
+
+  const events = sentEvents(calls);
+  expect(events.map(e => e.event)).toEqual(['initial', '$timing', 'reset', '$timing', 'opt-in', '$timing']);
+  for (const event of events) expect(event.props).toMatchObject({ $app_version: '1.2.3' });
+});

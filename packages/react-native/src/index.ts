@@ -41,7 +41,13 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   }
   installWebGlobals();
 
-  const device = deviceProps();
+  const { appVersion } = opts;
+  function appProps() {
+    const props = deviceProps();
+    if (appVersion) props.$app_version = appVersion;
+    return props;
+  }
+  const device = appProps();
   const client = new Client({
     ...opts,
     // Every id on a phone comes from the SDK's own source, so no path ever reaches for the
@@ -97,7 +103,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     // describe the device, not the user, so they go straight back.
     reset: () => {
       client.reset();
-      client.register(deviceProps());
+      client.register(appProps());
       capture.reset();
     },
     // The phone capture keeps its own crumbs, so clear them on both transitions.
@@ -108,7 +114,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     optIn: () => {
       client.optIn();
       // An opted-out start dropped the device properties registered at init.
-      client.register(deviceProps());
+      client.register(appProps());
       capture.reset();
     },
     hasOptedOut: () => client.hasOptedOut(),
