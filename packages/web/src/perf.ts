@@ -72,7 +72,7 @@ export function startMeasuring(client: Client): () => void {
   };
 }
 
-function measureXHR(client: Client) {
+export function measureXHR(client: Client, skip?: (xhr: XMLHttpRequest) => boolean) {
 
   const proto = XMLHttpRequest.prototype;
   const { open, send } = proto;
@@ -82,7 +82,8 @@ function measureXHR(client: Client) {
     const result = Reflect.apply(open, this, arguments);
     requests.delete(this);
     try {
-      requests.set(this, { method, url: new URL(url, location.href).href, start: 0 });
+      if (skip?.(this)) return result;
+      requests.set(this, { method, url: new URL(url, globalThis.location?.href).href, start: 0 });
     } catch {
       // An unnameable request still goes through.
     }

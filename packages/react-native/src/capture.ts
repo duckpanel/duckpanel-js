@@ -1,4 +1,6 @@
-import type { DuckpanelClient } from '../../web/src/client';
+import { AppState } from 'react-native';
+import type { Client } from '../../web/src/client';
+import { measureXHR } from '../../web/src/perf';
 import { Limiter, limitKey } from '../../web/src/errors/limiter';
 import { networkCrumb } from '../../web/src/errors/network';
 import { type BeforeSend, buildReport, print } from '../../web/src/errors/report';
@@ -10,7 +12,7 @@ export type { BeforeSend };
 
 export interface CaptureOptions {
   /** The web SDK's client: the queue, the outbox and the trail are its own. */
-  client: DuckpanelClient;
+  client: Client;
   release?: string;
   environment: 'production' | 'development';
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
@@ -158,17 +160,45 @@ export function startCapture(opts: CaptureOptions): Capture {
     // Neither tracker is available: rejections are not captured on this runtime.
   }
 
-  // 3. Failed requests as crumbs: method, URL without its query string, status. Never a
-  //    header and never a body (§7.4).
+  // RN fetch opens its XHR synchronously. Expo fetch may never use XHR.
+  const network = client.measures('network');
+  let depth = 0;
+  const stopXHR = network && typeof XMLHttpRequest !== 'undefined'
+    ? measureXHR(client, () => depth > 0 || AppState.currentState === 'background') : undefined;
   const realFetch = globalThis.fetch;
   const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    let start: number | undefined;
+    if (network && AppState.currentState !== 'background') {
+      try { start = performance.now(); } catch { /* No clock available. */ }
+    }
+    function record(status?: number) {
+      if (start === undefined) return;
+      try {
+        const request = typeof input === 'object' && 'url' in input ? input : undefined;
+        const url = request?.url ?? String(input);
+        if (/^https?:\/\//i.test(url)) {
+          client.recordRequest(url, init?.method ?? request?.method ?? 'GET', performance.now() - start, status);
+        }
+      } catch {
+        // Recording must never change the app's result.
+      }
+    }
     let response: Response;
     try {
-      response = await realFetch(input, init);
+      let pending: Promise<Response>;
+      depth++;
+      try {
+        pending = realFetch(input, init);
+      } finally {
+        depth--;
+      }
+      response = await pending;
     } catch (error) {
+      record();
       networkCrumb(trail, input, init, 0);
       throw error;
     }
+    record(response.status);
     if (!response.ok) networkCrumb(trail, input, init, response.status);
     return response;
   };
@@ -203,6 +233,7 @@ export function startCapture(opts: CaptureOptions): Capture {
     reset: () => trail.clear(),
     stop() {
       stopped = true;
+      stopXHR?.();
       if (crumbs.current === trail) crumbs.current = null;
       try {
         // Only what is still ours: a newer capture may already have chained onto us, and

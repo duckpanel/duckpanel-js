@@ -11,7 +11,28 @@ globalThis.ErrorUtils = {
 globalThis.__DEV__ = true;
 
 let frameTime = 0;
-// Drive only the heartbeat manually. The client still owns its real flush timer.
+// Drive the summary timeout with the same clock as the client.
+const { setTimeout, clearTimeout, fetch: transport } = globalThis;
+let summary;
+globalThis.setTimeout = (callback, delay, ...args) => {
+  if (delay !== 60000) return setTimeout(callback, delay, ...args);
+  summary = { callback, due: now + delay };
+  return summary;
+};
+globalThis.clearTimeout = id => {
+  if (id === summary) summary = undefined;
+  else clearTimeout(id);
+};
+
+let call;
+globalThis.fetch = async (input, init) => {
+  if (!call) return transport(input, init);
+  frameTime += call.duration_ms;
+  if (call.status == null) throw Error('offline');
+  return { status: call.status, ok: call.status >= 200 && call.status < 300 };
+};
+
+// Drive the heartbeat manually. The client still owns its real flush timer.
 const { setInterval, clearInterval } = globalThis;
 let heartbeat;
 globalThis.setInterval = (callback, delay, ...args) => {
@@ -45,7 +66,7 @@ send({
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
-      'hangs', 'screen_load', 'lifecycle'
+      'hangs', 'screen_load', 'lifecycle', 'network'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -74,11 +95,24 @@ async function execute(command) {
       client = sdk.init({
         clock: () => now,
         ...camelOptions(options),
+        ...(options?.network_name === 'test' && {
+          networkName(url, method, name) {
+            if (url.includes('/drop/')) return null;
+            return url.includes('/rename/') ? 'renamed' : name;
+          },
+        }),
         key: command.key,
       });
       return;
     case 'clock':
       now += command.advance_ms;
+      if (summary && now >= summary.due) summary.callback();
+      return;
+    case 'perf_calls':
+      for (call of command.calls) {
+        await fetch(call.url, { method: call.method }).catch(() => {});
+      }
+      call = undefined;
       return;
     case 'background':
       AppState.emit('change', 'background');

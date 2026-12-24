@@ -4,6 +4,10 @@ import { Client } from '../../web/src/client';
 declare const __DEV__: boolean | undefined;
 
 export class NativeClient extends Client {
+  override recordRequest(...args: Parameters<Client['recordRequest']>) {
+    if (AppState.currentState !== 'background') super.recordRequest(...args);
+  }
+
   background() {
     this.endSummary();
     void this.flush().catch(() => {});

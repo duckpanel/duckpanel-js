@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as perf from '../../web/src/perf';
 import { Client } from '../../web/src/client';
 import { init, type InitOptions } from '../src';
 import { AppState, listeners } from './mocks/react-native';
@@ -207,4 +208,115 @@ it('isolates hang recording failures and clears timers on destroy', () => {
   expect(record).toHaveBeenCalledOnce();
   client.destroy();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+class FakeXHR extends EventTarget {
+  status = 200;
+  open(_method: string, _url: string) {}
+  send() { this.dispatchEvent(new Event('loadend')); }
+}
+
+function request(url: string) {
+  const xhr = new FakeXHR();
+  xhr.open('GET', url);
+  xhr.send();
+}
+
+const api = 'https://api.test/items/1';
+const once = [1, ...Array(15).fill(0)];
+
+function network(overXHR: boolean) {
+  vi.stubGlobal('XMLHttpRequest', FakeXHR);
+  const transport = fetch;
+  const response = new Response(null, { status: 503 });
+  const error = Error('offline');
+  const underlying = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.body) return transport(input, init);
+    const url = input instanceof Request ? input.url : String(input);
+    if (overXHR) request(url);
+    if (url.endsWith('/fail')) throw error;
+    return response;
+  });
+  vi.stubGlobal('fetch', underlying);
+  return { response, error, underlying };
+}
+
+async function summaries() {
+  AppState.emit('background');
+  await client.flush();
+  return events;
+}
+
+it.each([true, false])('counts fetch and direct XHR once each (fetch over XHR: %s)', async overXHR => {
+  const { response, error, underlying } = network(overXHR);
+  const { open, send } = FakeXHR.prototype;
+  start();
+  const input = new Request(api, { method: 'PUT' });
+  expect(await fetch(input)).toBe(response);
+  expect(underlying).toHaveBeenCalledWith(input, undefined);
+  await expect(fetch(new URL('https://api.test/fail'), { method: 'post' })).rejects.toBe(error);
+  request('https://api.test/direct');
+  await fetch('https://dp.test/v1/batch');
+  await fetch('/relative');
+  request('/relative');
+  expect(await summaries()).toMatchObject([
+    { event: '$network_stats', props: { $endpoint: 'api.test/items/*', $method: 'PUT', $failed: 1, $buckets: once } },
+    { event: '$network_stats', props: { $method: 'POST', $failed: 1, $buckets: once } },
+    { event: '$network_stats', props: { $endpoint: 'api.test/direct', $failed: 0, $buckets: once } },
+  ]);
+  client.destroy();
+  expect(fetch).toBe(underlying);
+  expect(FakeXHR.prototype.open).toBe(open);
+  expect(FakeXHR.prototype.send).toBe(send);
+});
+
+it.each([true, false])('counts once with fetch installed first (fetch over XHR: %s)', async overXHR => {
+  network(overXHR);
+  const install = perf.measureXHR;
+  let finish!: () => void;
+  vi.spyOn(perf, 'measureXHR').mockImplementation((core, skip) => {
+    let stop: () => void;
+    finish = () => { stop = install(core, skip); };
+    return () => stop();
+  });
+  start();
+  const pending = fetch(api);
+  finish();
+  await pending;
+  const next = fetch(api);
+  request(api);
+  await next;
+  expect(await summaries()).toMatchObject([{ props: { $buckets: [3, ...once.slice(1)] } }]);
+});
+
+it.each([{ performance: { network: false } }, { performanceSampleRate: 0 }])('skips network timing %j', async options => {
+  network(true);
+  const { open, send } = FakeXHR.prototype;
+  const record = vi.spyOn(start(options), 'recordRequest');
+  expect(FakeXHR.prototype.open).toBe(open);
+  expect(FakeXHR.prototype.send).toBe(send);
+  await fetch(api);
+  expect(record).not.toHaveBeenCalled();
+  expect(await summaries()).toEqual([]);
+});
+
+it('isolates recording errors from fetch results', async () => {
+  const { response, error } = network(false);
+  const record = vi.spyOn(start(), 'recordRequest').mockImplementation(() => { throw Error('record'); });
+  expect(await fetch(api)).toBe(response);
+  await expect(fetch(api + '/fail')).rejects.toBe(error);
+  expect(record).toHaveBeenCalledTimes(2);
+});
+
+it('ignores network calls in the background', async () => {
+  network(false);
+  start();
+  const pending = fetch(api);
+  AppState.emit('background');
+  await pending;
+  const next = fetch(api);
+  request(api);
+  await next;
+  AppState.emit('active');
+  expect(await summaries()).toEqual([]);
 });
