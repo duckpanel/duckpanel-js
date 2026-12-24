@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { routeName } from '../../internal/route';
 import { channel, methods } from './bridge';
 
 export function exposeDuckpanel() {
@@ -24,7 +25,7 @@ export function exposeDuckpanel() {
     const result = invoke(method, ...args);
     if (method === 'hasOptedOut' || method === 'flush') return result;
   }]));
-  contextBridge.exposeInMainWorld('duckpanel', api);
+  contextBridge.exposeInMainWorld('duckpanel', { ...api, routeName });
   // With context isolation, uncaught page errors don't reach the preload world.
   if (contextBridge.executeInMainWorld) {
     contextBridge.executeInMainWorld({

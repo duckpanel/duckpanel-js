@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { send } from '../../web/src/transport';
 import { exposeDuckpanel } from '../src/preload';
-import { init } from '../src/main';
+import { init, routeName } from '../src/main';
 
 vi.mock('electron', () => ({
   get app() { return app; },
@@ -143,11 +143,12 @@ it('forwards the public methods and returns main process answers', async () => {
   bridge();
   const props = { color: 'blue' };
   const calls = {
+    screen: ['Cart'], time: ['load'], timeEnd: ['load'],
     track: ['open', props], identify: ['42'], register: [props], setUserProperties: [props],
     setUserPropertiesOnce: [props], incrementUserProperty: ['opens', 2], reset: [],
     optIn: [], optOut: [], captureError: [new TypeError('oops'), props],
   };
-  expect(Object.keys(api).sort()).toEqual([...Object.keys(calls), 'flush', 'hasOptedOut'].sort());
+  expect(Object.keys(api).sort()).toEqual([...Object.keys(calls), 'flush', 'hasOptedOut', 'routeName'].sort());
   for (const [key, args] of Object.entries(calls)) {
     const spy = vi.spyOn(client, key as keyof typeof calls).mockImplementation(() => {});
     await api[key]!(...args);
@@ -196,4 +197,27 @@ it.each(['error', 'unhandledrejection'])('reports renderer %s with its original 
     $error_type: 'TypeError', $error_message: 'broken',
     $frames: [{ function: 'render', line: 12, column: 2 }, { function: 'open', line: 4 }],
   } });
+});
+
+it('records renderer timings and screen names on errors', async () => {
+  bridge();
+  api.screen!('Cart');
+  api.time!('load');
+  api.timeEnd!('load');
+  api.captureError!(new Error('failed'));
+  await api.flush!();
+  const events = batches().flatMap(batch => batch.events);
+  expect(events).toContainEqual(expect.objectContaining({
+    event: '$timing', props: expect.objectContaining({ $name: 'load' }),
+  }));
+  expect(events).toContainEqual(expect.objectContaining({
+    event: '$error', props: expect.objectContaining({ $screen_name: 'Cart' }),
+  }));
+});
+
+it('normalizes routes synchronously in the renderer and main process', () => {
+  bridge();
+  const path = '/orders/77?x=1';
+  expect(api.routeName!(path)).toBe('/orders/*');
+  expect(routeName(path)).toBe('/orders/*');
 });

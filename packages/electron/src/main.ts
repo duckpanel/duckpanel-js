@@ -6,6 +6,8 @@ import { startCapture } from '../../web/src/errors/capture';
 import { channel, methods } from './bridge';
 import { fileStorage } from './storage';
 
+export { routeName } from '../../internal/route';
+
 export interface InitOptions extends Omit<WebOptions, 'storage' | 'sdkName'> {
   storageDir?: string;
 }
