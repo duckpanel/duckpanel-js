@@ -1,7 +1,10 @@
 const idSegment = /^\d+$|^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$|^(?=.*\d)(?:[\da-f]{12,}|[a-z0-9_-]{16,})$/i;
 
+/** A path that is empty once its query and fragment are dropped is named `/`. */
 export function routeName(path: string): string {
-  return path.split(/[?#]/, 1)[0]!.split('/')
+  const route = path.split(/[?#]/, 1)[0]!;
+  if (!route) return '/';
+  return route.split('/')
     .map(segment => idSegment.test(segment) ? '*' : segment)
     .join('/');
 }

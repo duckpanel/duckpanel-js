@@ -10,6 +10,9 @@ test.each([
   ['/blog/2024/12/my-post', '/blog/*/*/my-post'],
   ['/level_1', '/level_1'],
   ['/', '/'],
+  ['', '/'],
+  ['?a=1', '/'],
+  ['#x', '/'],
   ['/deadbeefcafe/abcdef012345/abcDEF123456ghiJKL', '/deadbeefcafe/*/*'],
 ])('route name for %s', (path, expected) => {
   expect(routeName(path)).toBe(expected);
