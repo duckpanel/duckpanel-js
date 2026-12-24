@@ -178,7 +178,7 @@ test('bare duckpanel prints help on stderr and exits 2', async () => {
 test('an unknown command names the valid ones and exits 2', async () => {
   const r = await run(['releases']);
   expect(r.status).toBe(2);
-  expect(r.stderr).toBe('duckpanel: unknown command "releases". Commands: sourcemaps. Run duckpanel --help\n');
+  expect(r.stderr).toBe('duckpanel: unknown command "releases". Commands: sourcemaps, symbols. Run duckpanel --help\n');
 });
 
 test('an unknown subcommand names upload and exits 2', async () => {

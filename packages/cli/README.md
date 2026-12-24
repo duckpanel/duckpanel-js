@@ -88,6 +88,7 @@ npx duckpanel symbols upload <path…> [--url U] [--strict]
 Pass one or more files or folders. The command walks folders recursively, skips symbolic
 links and identifies files by their contents. It checks each file's SHA-256 fingerprint
 with the server and streams new files with gzip compression.
+HTTP 401, 409 and 503 end the run immediately, while a 429 makes the command print how long it will wait before retrying.
 
 | Kind | What the command looks for |
 |---|---|

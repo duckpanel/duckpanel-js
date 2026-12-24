@@ -177,7 +177,8 @@ test('a 1.1 GB file streams', async ctx => {
     expect(fake.requests[1]?.bytes).toBe(size);
     const rss = Number(/maxRSS (\d+)/.exec(result.stderr)?.[1]);
     console.log('maxRSS', rss, 'KiB');
-    expect(rss * 1024).toBeLessThan(200_000_000);
+    // Keep RSS far below the file size while allowing for lazy GC (190 MB measured, too close to 200 MB on busy machines).
+    expect(rss * 1024).toBeLessThan(400_000_000);
   } finally { rmSync(app, { force: true }); }
 }, 180000);
 

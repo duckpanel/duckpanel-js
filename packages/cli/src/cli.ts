@@ -1,3 +1,8 @@
+/**
+ * A hand-written dispatcher keeps the two commands free of CLI dependencies.
+ * The build bundles packages/web/src/upload so the CLI and SDKs share one
+ * source-map uploader. The symbol uploader lives in src/symbols.
+ */
 import { runSymbolsUpload } from './symbols/upload';
 import { CLI_VERSION } from './version';
 import { runUpload } from '../../web/src/upload/index';
@@ -66,7 +71,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
     return 0;
   }
   if (command !== 'sourcemaps' && command !== 'symbols') {
-    process.stderr.write(`duckpanel: unknown command "${command}". Commands: sourcemaps. Run duckpanel --help\n`);
+    process.stderr.write(`duckpanel: unknown command "${command}". Commands: sourcemaps, symbols. Run duckpanel --help\n`);
     return 2;
   }
 
