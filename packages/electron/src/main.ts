@@ -111,7 +111,6 @@ export function init(options: InitOptions): Client {
         screenLoad: instance.measures('screenLoad'),
         webVitals: instance.measures('webVitals'),
         hangs: instance.measures('hangs'),
-        frames: instance.measures('frames'),
         network: instance.measures('network'),
       };
     }
@@ -167,11 +166,15 @@ export function init(options: InitOptions): Client {
       overrides = undefined;
     }
   }
+  const hangFile = join(dir, 'hang.json');
   let mainCrashSaved = false;
   function monitor(error: unknown) {
     const before = instance.queuedErrors;
     report(error, { $handled: false, $fatal: true });
-    if (instance.queuedErrors > before) mainCrashSaved = true;
+    if (instance.queuedErrors > before) {
+      mainCrashSaved = true;
+      try { unlinkSync(hangFile); } catch { /* No saved hang or storage unavailable. */ }
+    }
   }
   function processGone(details: { reason: string; type?: string }, type?: string) {
     try {
@@ -206,14 +209,13 @@ export function init(options: InitOptions): Client {
       console.warn('duckpanel: raising hangErrorMs to hangThresholdMs');
       hangErrorMs = threshold;
     }
-    const file = join(dir, 'hang.json');
     instance.saveHang = frames => {
-      try { writeFileSync(file, JSON.stringify(frames)); } catch { /* Storage unavailable. */ }
+      try { writeFileSync(hangFile, JSON.stringify(frames)); } catch { /* Storage unavailable. */ }
     };
     function consume(fatal: boolean, ms: number) {
       try {
-        const raw = readFileSync(file, 'utf8');
-        unlinkSync(file);
+        const raw = readFileSync(hangFile, 'utf8');
+        unlinkSync(hangFile);
         if (ms < hangErrorMs) return;
         const frames = JSON.parse(raw);
         if (Array.isArray(frames) && frames.length) {
@@ -241,7 +243,7 @@ export function init(options: InitOptions): Client {
     heartbeat.unref();
     try {
       worker = new Worker(new URL('../dist/watchdog.cjs', import.meta.url), {
-        workerData: { counter, file, hangErrorMs },
+        workerData: { counter, file: hangFile, hangErrorMs },
       });
       worker.on('error', () => console.warn('duckpanel: hang watchdog unavailable'));
       worker.unref();

@@ -53,10 +53,11 @@ export function exposeDuckpanel() {
         function visibility() {
           if (document.visibilityState === 'hidden') sendVitals();
         }
-        window.addEventListener('pagehide', () => {
+        window.addEventListener('pagehide', event => {
           if (kinds.webVitals) sendVitals();
+          if (event.persisted) return;
           try { stop(); } catch { /* Measurement is optional. */ }
-        }, { once: true });
+        });
         if (kinds.webVitals && typeof document !== 'undefined') {
           document.addEventListener('visibilitychange', visibility);
         }

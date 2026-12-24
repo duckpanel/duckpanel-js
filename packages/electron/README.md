@@ -81,7 +81,7 @@ declare global {
 
 ## Screens
 
-Electron has no automatic route source. Call `screen(name)` when the screen changes. The SDK sends the name as given. For paths, use `routeName(path)` to remove queries and fragments and replace ID-like segments with `*`.
+Electron has no automatic route source. Call `screen(name)` when the screen changes. All windows share the current screen, so the last `screen()` call from any window or the main process sets the screen name for `$screen_load`, `$hang` and errors. The SDK sends the name as given. For paths, use `routeName(path)` to remove queries and fragments and replace ID-like segments with `*`.
 
 ```js
 const { screen, routeName } = window.duckpanel

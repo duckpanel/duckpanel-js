@@ -35,12 +35,12 @@ function snapshot(tick: number) {
       if (Atomics.load(counter, 0) !== tick) return;
       const frames = params.callFrames.slice(0, MAX_FRAMES).map(({ functionName, url, location }) => {
         // Feed the core parser one-based positions for its field limits and in_app rule.
-        const file = scripts.get(location.scriptId) || url;
+        const scriptUrl = scripts.get(location.scriptId) || url;
         const { lineNumber, columnNumber } = location;
         const column = columnNumber === undefined ? '' : `:${columnNumber + 1}`;
-        const source = `${file || '<anonymous>'}:${lineNumber + 1}${column}`;
+        const source = `${scriptUrl || '<anonymous>'}:${lineNumber + 1}${column}`;
         const [frame] = parseStack(functionName ? `at ${functionName} (${source})` : `at ${source}`);
-        if (!file && frame) delete frame.file;
+        if (!scriptUrl && frame) delete frame.file;
         return frame;
       });
       writeFileSync(file, JSON.stringify(frames));

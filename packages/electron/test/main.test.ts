@@ -156,6 +156,7 @@ it('forwards the public methods and returns main process answers', async () => {
     optIn: [], optOut: [], captureError: [new TypeError('oops'), props],
   };
   expect(Object.keys(api).sort()).toEqual([...Object.keys(calls), 'flush', 'hasOptedOut', 'measuring', 'routeName'].sort());
+  await expect(api.measuring!()).resolves.not.toHaveProperty('frames');
   await expect(api.measuring!()).resolves.toMatchObject({ network: true });
   for (const [key, args] of Object.entries(calls)) {
     const spy = vi.spyOn(client, key as keyof typeof calls).mockImplementation(() => {});
@@ -377,6 +378,19 @@ it('records renderer long tasks and the first screen frame', async () => {
   ]);
 });
 
+it('keeps measuring through a cached pagehide and sends vitals only once', async () => {
+  const { emit, disconnect } = await renderer();
+  emit.paint!({ name: 'first-contentful-paint', startTime: 12 });
+  window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+  await client.flush();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(disconnect).not.toHaveBeenCalled();
+  window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }));
+  await client.flush();
+  expect(disconnect).toHaveBeenCalledTimes(4);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it('sends latest vitals once for the first route and disconnects on pagehide', async () => {
   const { emit, disconnect } = await renderer();
   emit.paint!({ name: 'first-contentful-paint', startTime: 12.6 });
@@ -542,6 +556,16 @@ it('consumes each saved stack once and limits Hang reports even at zero sampling
     $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: false,
     $frames: frames, $error_message: 'Main thread did not respond',
   } });
+});
+
+it('reports only the main crash when a hang ends in an uncaught exception', async () => {
+  client = init(options);
+  hangs().saveHang(frames);
+  process.listeners('uncaughtExceptionMonitor').at(-1)!(new Error('main'), 'uncaughtException');
+  client.destroy();
+  client = init(options);
+  await client.flush();
+  expect(events()).toMatchObject([{ props: { $fatal: true, $error_message: 'main' } }]);
 });
 
 it('reports a saved hang as fatal only on the next launch', async () => {
