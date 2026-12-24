@@ -1,0 +1,34 @@
+// The fixture app's layout as the device runner builds it: it starts the SDK at load, against
+// the runner's capture server, and plays the scenario named in the launch argument.
+import { Stack } from 'expo-router';
+import { Linking, Platform, Settings } from 'react-native';
+import * as duckpanel from '@duckpanel/react-native';
+
+declare const process: { env: Record<string, string | undefined> };
+
+/** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
+const scenarios: Record<string, () => void> = {
+  // The app starts with the package installed and no native feature enabled.
+  start: () => {
+    duckpanel.identify('device-user');
+  },
+};
+
+/** iOS: `-scenario <name>` lands in the user defaults. Android: the launch URL's `?scenario=<name>`. */
+async function scenarioName(): Promise<string | undefined> {
+  if (Platform.OS === 'ios') return Settings.get('scenario') ?? undefined;
+  const url = await Linking.getInitialURL();
+  return url ? /[?&]scenario=([^&#]+)/.exec(url)?.[1] : undefined;
+}
+
+duckpanel.init({ key: 'device-test', endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT });
+void scenarioName().then((name) => {
+  if (!name) return;
+  scenarios[name]?.();
+  duckpanel.track('device scenario', { scenario: name, known: name in scenarios });
+  return duckpanel.flush();
+});
+
+export default function Layout() {
+  return <Stack />;
+}

@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+/**
+ * The device runner: builds the fixture app with this package installed, as Release, for the iOS
+ * simulator and the Android emulator, launches it once per scenario and checks the batches it
+ * sends to a local capture server. Not part of `check.sh`: it needs Xcode, CocoaPods, the Android
+ * SDK and its NDK, and a build takes minutes.
+ *
+ *   node test/device/run.mjs [--platform ios|android] [--keep] [scenario …]
+ *
+ * Everything is built in one fresh directory under the system temp dir, deleted at the end
+ * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
+ * deleted at the end) and its own headless emulator (`-read-only -no-snapshot`), and stops only
+ * those.
+ *
+ * Environment: `DEVELOPER_DIR` (default /Applications/Xcode.app/Contents/Developer),
+ * `ANDROID_HOME` (default ~/Library/Android/sdk), `JAVA_HOME` (default Android Studio's JDK),
+ * `DUCKPANEL_AVD` (default Medium_Phone_API_37.0).
+ */
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+/** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
+const SCENARIOS = {
+  // The app starts with the package installed and no native feature: it identifies and tracks.
+  start: (events, name) => [
+    ['$identify sent', events.some(e => e.event === '$identify' && e.distinct_id === 'device-user')],
+    ['scenario track sent', events.some(e => e.event === 'device scenario' && e.props?.scenario === name)],
+  ],
+};
+
+const BUNDLE_ID = 'dev.duckpanel.fixture';
+const SIM_NAME = 'dp-rn-native';
+const EMULATOR_PORT = 5584;
+const SERIAL = `emulator-${EMULATOR_PORT}`;
+const WAIT_MS = 60_000;
+
+const pkg = new URL('../..', import.meta.url).pathname;
+const args = process.argv.slice(2);
+const keep = args.includes('--keep');
+const platformAt = args.indexOf('--platform');
+const platforms = platformAt >= 0 ? [args[platformAt + 1]] : ['ios', 'android'];
+const picked = args.filter((a, i) => !a.startsWith('--') && (platformAt < 0 || i !== platformAt + 1));
+const names = picked.length ? picked : Object.keys(SCENARIOS);
+for (const name of names) if (!SCENARIOS[name]) throw new Error(`unknown scenario ${name}`);
+
+const env = {
+  ...process.env,
+  DEVELOPER_DIR: process.env.DEVELOPER_DIR ?? '/Applications/Xcode.app/Contents/Developer',
+  ANDROID_HOME: process.env.ANDROID_HOME ?? join(homedir(), 'Library/Android/sdk'),
+  JAVA_HOME: process.env.JAVA_HOME ?? '/Applications/Android Studio.app/Contents/jbr/Contents/Home',
+  LANG: 'en_US.UTF-8',
+};
+const adbPath = join(env.ANDROID_HOME, 'platform-tools/adb');
+
+function run(cmd, argv, cwd) {
+  console.log(`$ ${cmd} ${argv.join(' ')}`);
+  execFileSync(cmd, argv, { cwd, env, stdio: 'inherit' });
+}
+const out = (cmd, argv) => execFileSync(cmd, argv, { env, encoding: 'utf8' }).trim();
+const adb = (...argv) => out(adbPath, ['-s', SERIAL, ...argv]);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The capture server: every event of every batch, in arrival order.
+const events = [];
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on('data', c => chunks.push(c));
+  req.on('end', () => {
+    let body = Buffer.concat(chunks);
+    if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
+    try {
+      const batch = JSON.parse(body.toString('utf8'));
+      events.push(...(batch.events ?? []));
+      console.log(`  batch: ${(batch.events ?? []).map(e => e.event).join(', ')}`);
+    } catch {
+      console.log(`  unreadable request to ${req.url}`);
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+  });
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+
+async function waitFor(name) {
+  const deadline = Date.now() + WAIT_MS;
+  let checks;
+  do {
+    await sleep(1000);
+    checks = SCENARIOS[name](events, name);
+  } while (checks.some(([, ok]) => !ok) && Date.now() < deadline);
+  for (const [what, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: ${what}`);
+  return checks.every(([, ok]) => ok);
+}
+
+const work = mkdtempSync(join(tmpdir(), 'duckpanel-rn-device-'));
+const app = join(work, 'app');
+const cleanups = [];
+let failed = 0;
+try {
+  // The fixture app, with the device layout over its own, and this package packed and installed.
+  cpSync(join(pkg, 'test/fixture-app'), app, {
+    recursive: true,
+    filter: src => !/\/(node_modules|dist|\.duckpanel|\.expo|ios|android)$/.test(src),
+  });
+  cpSync(join(pkg, 'test/device/app/_layout.tsx'), join(app, 'app/_layout.tsx'));
+  writeFileSync(join(app, '.env'), `EXPO_PUBLIC_DUCKPANEL_ENDPOINT=http://127.0.0.1:${port}\n`);
+  run('npm', ['pack', '--pack-destination', work], pkg);
+  const tarball = join(work, readdirSync(work).find(f => f.endsWith('.tgz')));
+  // The package's peers, at the versions this Expo SDK pins.
+  run('npm', ['install', '--prefer-offline', '--no-audit', '--no-fund', tarball,
+    'expo-sqlite@~58.0.18', 'expo-device@~58.0.5', 'expo-application@~58.1.2'], app);
+  console.log(`capture server on ${port}`);
+
+  for (const platform of platforms) {
+    run('npx', ['expo', 'prebuild', '--no-install', '--platform', platform], app);
+    if (platform === 'ios') {
+      run('pod', ['install'], join(app, 'ios'));
+      const workspace = readdirSync(join(app, 'ios')).find(f => f.endsWith('.xcworkspace'));
+      const scheme = workspace.replace('.xcworkspace', '');
+      run('xcodebuild', ['-workspace', workspace, '-scheme', scheme, '-configuration', 'Release',
+        '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator',
+        '-derivedDataPath', join(work, 'DerivedData'), '-quiet', 'build'], join(app, 'ios'));
+      const appPath = join(work, 'DerivedData/Build/Products/Release-iphonesimulator', `${scheme}.app`);
+
+      const existing = JSON.parse(out('xcrun', ['simctl', 'list', 'devices', '-j'])).devices;
+      let udid = Object.values(existing).flat().find(d => d.name === SIM_NAME)?.udid;
+      if (!udid) {
+        const runtime = JSON.parse(out('xcrun', ['simctl', 'list', 'runtimes', '-j'])).runtimes
+          .filter(r => r.platform === 'iOS' && r.isAvailable).at(-1);
+        const type = runtime.supportedDeviceTypes.filter(t => t.productFamily === 'iPhone').at(-1);
+        udid = out('xcrun', ['simctl', 'create', SIM_NAME, type.identifier, runtime.identifier]);
+      }
+      cleanups.push(() => {
+        execFileSync('xcrun', ['simctl', 'shutdown', udid], { env, stdio: 'ignore' });
+        execFileSync('xcrun', ['simctl', 'delete', udid], { env, stdio: 'ignore' });
+      });
+      run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
+      run('xcrun', ['simctl', 'install', udid, appPath]);
+      for (const name of names) {
+        console.log(`ios ${name}`);
+        events.length = 0;
+        run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
+        if (!(await waitFor(name))) failed++;
+      }
+    } else {
+      // A release build refuses cleartext HTTP; the capture server is plain HTTP on localhost.
+      const manifest = join(app, 'android/app/src/main/AndroidManifest.xml');
+      writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application ', '<application android:usesCleartextTraffic="true" '));
+      run('./gradlew', ['assembleRelease', '--no-daemon', '-PreactNativeArchitectures=arm64-v8a'], join(app, 'android'));
+      const apk = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
+
+      const emulator = spawn(join(env.ANDROID_HOME, 'emulator/emulator'), ['-avd', env.DUCKPANEL_AVD ?? 'Medium_Phone_API_37.0',
+        '-port', String(EMULATOR_PORT), '-read-only', '-no-snapshot', '-no-window', '-no-audio', '-no-boot-anim'], { env, stdio: 'ignore' });
+      cleanups.push(() => {
+        try { adb('emu', 'kill'); } catch { emulator.kill(); }
+      });
+      run(adbPath, ['-s', SERIAL, 'wait-for-device']);
+      while (adb('shell', 'getprop', 'sys.boot_completed') !== '1') await sleep(2000);
+      adb('reverse', `tcp:${port}`, `tcp:${port}`);
+      run(adbPath, ['-s', SERIAL, 'install', '-r', apk]);
+      for (const name of names) {
+        console.log(`android ${name}`);
+        events.length = 0;
+        run(adbPath, ['-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
+          '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
+        if (!(await waitFor(name))) failed++;
+      }
+    }
+  }
+} catch (err) {
+  console.error(err.message);
+  failed++;
+} finally {
+  for (const cleanup of cleanups.reverse()) {
+    try { cleanup(); } catch (err) { console.error(`cleanup: ${err.message}`); }
+  }
+  server.close();
+  if (keep) console.log(`kept ${work}`);
+  else {
+    rmSync(work, { recursive: true, force: true });
+    // Xcode leaves a package-resolution lock beside the build dir, named after its path.
+    const id = basename(work);
+    for (const f of readdirSync(tmpdir())) if (f.includes(id)) rmSync(join(tmpdir(), f), { force: true });
+  }
+}
+console.log(failed ? `${failed} failed` : 'all passed');
+process.exit(failed ? 1 : 0);
