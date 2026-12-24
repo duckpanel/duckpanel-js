@@ -32,6 +32,7 @@ export type BeforeSend = (report: Record<string, unknown>) => Record<string, unk
 export const CLIENT_PROPS_RESERVE_BYTES = 1 << 10;
 
 export interface ReportOptions {
+  keepFullPaths?: boolean;
   /** The app caught it, rather than the platform's crash handler. */
   handled: boolean;
   fatal: boolean;
@@ -67,7 +68,7 @@ export function buildReport(err: unknown, opts: ReportOptions): Record<string, u
     $error_type: field(isError ? err.name : 'NonError'),
     // A thrown string has no stack: `String(value)` is the whole of what is known about it.
     $error_message: isError ? messageOf(err) : truncateBytes(wellFormed(print(err)), MAX_MESSAGE_BYTES),
-    $frames: isError ? parseStack(err.stack ?? '') : [],
+    $frames: isError ? parseStack(err.stack ?? '', opts.keepFullPaths) : [],
     $trail: opts.trail.slice(-MAX_CRUMBS).map(fit),
     $mechanism: 'exception',
     $handled: opts.handled,

@@ -272,3 +272,12 @@ test('invalid timing properties consume the timer and drop the event', async () 
   expect(console.warn).toHaveBeenCalledTimes(3);
   expect(post).not.toHaveBeenCalled();
 });
+
+test('keeps full paths in server frames', async () => {
+  const client = new ServerClient('k', options);
+  const error = new Error('caught');
+  error.stack = 'at /app/dist/main.js:1:2';
+  client.captureError(error);
+  await client.flush();
+  expect(batch().events[0].props.$frames[0].file).toBe('/app/dist/main.js');
+});

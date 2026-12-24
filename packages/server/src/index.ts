@@ -194,6 +194,7 @@ export class ServerClient {
     try {
       const { environment = 'production', release, debugId, updateId, beforeSend } = this.options;
       const original = buildReport(error, {
+        keepFullPaths: true,
         handled: !crash, fatal: crash?.fatal ?? false, trail: [], context: options.context, environment, release, debugId, updateId,
       });
       const edited = beforeSend ? beforeSend(original) : original;

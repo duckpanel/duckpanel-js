@@ -841,3 +841,12 @@ it('removes both process exit listeners on destroy', () => {
   expect(app.listenerCount('render-process-gone')).toBe(0);
   expect(app.listenerCount('child-process-gone')).toBe(0);
 });
+
+it('keeps the uploaded map filename for a Windows main process frame', async () => {
+  client = init(options);
+  const error = new Error('caught');
+  error.stack = 'at C:\\Users\\x\\AppData\\Local\\Programs\\app\\resources\\app.asar\\dist\\main.js:1:2';
+  client.captureError(error);
+  await client.flush();
+  expect(batches()[0].events[0].props.$frames[0].file).toBe('/main.js');
+});

@@ -55,6 +55,8 @@ Meets duckpanel contract 1.3. See the [web report](docs/conformance/contract-1.3
 
 The [server SDK](packages/server/README.md) (`npm i @duckpanel/server`) supports Node, Deno, Bun and Cloudflare Workers. [The Node package](packages/node/README.md) (`npm i @duckpanel/node @duckpanel/server`) is an alias with the same exports.
 
+Web, Electron and React Native send local stack frame files as names like `/main.js`, while server SDKs keep full paths.
+
 The web SDK (`@duckpanel/web`) tracks browser events and errors and includes a Vite plugin for source maps. For sites without a bundler, use the [script tag or paste-in snippet](packages/web/README.md#script-tag).
 
 The [React package](packages/react/README.md) (`npm i @duckpanel/react @duckpanel/web`) includes `DuckpanelProvider`, the `useDuckpanel` hook and an error boundary.

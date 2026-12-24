@@ -143,3 +143,16 @@ test('a_hermes_release_stack_that_starts_at_the_caller_parses', () => {
 test('a_header_only_stack_has_no_frames', () => {
   expect(parseStack('Error: journal: open-store failed')).toEqual([]);
 });
+
+test('classifies device frames before shortening and omits a missing filename', () => {
+  const frames = parseStack('at /app/node_modules/lib/index.js:1:2\nat file:///app/dist/:2:3');
+  expect(frames[0]).toMatchObject({ file: '/index.js', in_app: false });
+  expect(frames[1]).not.toHaveProperty('file');
+});
+
+test('keeps Metro URLs and shortens absolute release bundle paths', () => {
+  const url = 'http://localhost:8081/index.bundle?platform=ios&dev=true';
+  expect(parseStack('at ' + url + ':1:2')[0]?.file).toBe(url);
+  expect(parseStack('at address at /data/app/dist/index.android.bundle:1:42')[0])
+    .toMatchObject({ file: '/index.android.bundle', column: 42 });
+});

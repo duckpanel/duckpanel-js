@@ -1,7 +1,14 @@
 const idSegment = /^\d+$|^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$|^(?=.*\d)(?:[\da-f]{12,}|[a-z0-9_-]{16,})$/i;
 
 export function locationPath({ protocol, pathname }: { protocol: string; pathname: string }): string {
-  return protocol === 'file:' ? '/' + pathname.slice(pathname.lastIndexOf('/') + 1) : pathname;
+  return protocol === 'file:' ? deviceFile('file:' + pathname) ?? '/' : pathname;
+}
+
+export function deviceFile(file: string): string | undefined {
+  if (!/^(?:file:|(?:[a-z]:)?[\\/])/i.test(file)) return file;
+  const path = file.replace(/^file:/i, '').split(/[?#]/, 1)[0]!;
+  const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+  return name ? '/' + name : undefined;
 }
 
 /** A path that is empty once its query and fragment are dropped is named `/`. */

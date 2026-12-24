@@ -1,3 +1,4 @@
+import { deviceFile } from '../route';
 import { truncateBytes } from './trail';
 
 /**
@@ -32,7 +33,7 @@ export const MAX_FRAMES = 100;
 export const MAX_FRAME_FIELD_BYTES = 1024;
 
 /** The frames of a trace, outermost first, at most `MAX_FRAMES` of them. */
-export function parseStack(stack: string): Frame[] {
+export function parseStack(stack: string, keepFullPaths = false): Frame[] {
   const frames: Frame[] = [];
   for (const raw of stack.split('\n')) {
     const line = raw.trim();
@@ -44,6 +45,9 @@ export function parseStack(stack: string): Frame[] {
         ? parseJsc(line)
         : null;
     if (!frame) continue; // the `TypeError: boom` header, and anything else that is not a frame
+    const file = keepFullPaths ? frame.file : deviceFile(frame.file!);
+    if (file) frame.file = cut(file);
+    else delete frame.file;
     frames.push(frame);
     if (frames.length === MAX_FRAMES) break;
   }
@@ -83,15 +87,12 @@ function frameOf(fn: string | undefined, location: string, oneBased: boolean): F
 
   const withColumn = /^(.+):(\d+):(\d+)$/.exec(location);
   const withLine = withColumn ? null : /^(.+):(\d+)$/.exec(location);
+  frame.file = withColumn?.[1] ?? withLine?.[1] ?? location;
   if (withColumn) {
-    frame.file = cut(withColumn[1]!);
     frame.line = Number(withColumn[2]);
     frame.column = oneBased ? Math.max(0, Number(withColumn[3]) - 1) : Number(withColumn[3]);
   } else if (withLine) {
-    frame.file = cut(withLine[1]!);
     frame.line = Number(withLine[2]);
-  } else {
-    frame.file = cut(location);
   }
   frame.in_app = isAppCode(frame.file);
   return frame;
