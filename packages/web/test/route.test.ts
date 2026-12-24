@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { routeName } from '../../internal/route';
+import { locationPath, routeName } from '../../internal/route';
 
 test.each([
   ['/orders/8841', '/orders/*'],
@@ -16,4 +16,18 @@ test.each([
   ['/deadbeefcafe/abcdef012345/abcDEF123456ghiJKL', '/deadbeefcafe/*/*'],
 ])('route name for %s', (path, expected) => {
   expect(routeName(path)).toBe(expected);
+});
+
+test.each([
+  ['file:///Users/x/app/index.html', '/index.html'],
+  ['file:///Users/x/app/', '/'],
+  ['file:///C:/Users/x/app/index.html', '/index.html'],
+  ['file:///Users/x/app/my%20page.html', '/my%20page.html'],
+  ['file:///Users/x/app/index.html#/users/42', '/index.html'],
+])('location path for %s', (url, expected) => {
+  expect(locationPath(new URL(url))).toBe(expected);
+});
+
+test.each(['http:', 'https:'])('keeps the full %s pathname', protocol => {
+  expect(locationPath({ protocol, pathname: '/a/b' })).toBe('/a/b');
 });

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { routeName } from '../../internal/route';
+import { locationPath, routeName } from '../../internal/route';
 import { startMeasuring } from '../../web/src/perf';
 import type { Client } from '../../web/src/client';
 import { channel, methods, vitalsChannel } from './bridge';
@@ -36,7 +36,7 @@ export function exposeDuckpanel() {
           recordHang: ms => void invoke('recordHang', ms),
           recordScreenLoad: ms => void invoke('recordScreenLoad', ms),
           recordVitals(update) {
-            page ??= [...routeName(location.pathname)].slice(0, 200).join('');
+            page ??= [...routeName(locationPath(location))].slice(0, 200).join('');
             Object.assign(values, update);
           },
         };

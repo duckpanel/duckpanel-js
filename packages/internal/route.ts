@@ -1,5 +1,9 @@
 const idSegment = /^\d+$|^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$|^(?=.*\d)(?:[\da-f]{12,}|[a-z0-9_-]{16,})$/i;
 
+export function locationPath({ protocol, pathname }: { protocol: string; pathname: string }): string {
+  return protocol === 'file:' ? '/' + pathname.slice(pathname.lastIndexOf('/') + 1) : pathname;
+}
+
 /** A path that is empty once its query and fragment are dropped is named `/`. */
 export function routeName(path: string): string {
   const route = path.split(/[?#]/, 1)[0]!;

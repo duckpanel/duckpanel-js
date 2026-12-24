@@ -106,7 +106,7 @@ Pass `performance` to `init` in the main process. Set any of `appStart`, `screen
 
 - **Cold app start** measures from main process startup to the first renderer's first paint. Call `init` before opening any windows.
 - **Screen load** measures from a renderer's `screen()` call to just after the next paint on a visible page.
-- **Web vitals** come from the preload. It sends available metrics once per page load when the page first becomes hidden or the user leaves it. On `file:` pages, the normalised path in `$page` can include a local username.
+- **Web vitals** come from the preload. It sends available metrics once per page load when the page first becomes hidden or the user leaves it. Pages opened from disk (`file:`) are now named by file name (`/index.html`), where 0.1.0 sent the full path.
 
 ### Hangs
 

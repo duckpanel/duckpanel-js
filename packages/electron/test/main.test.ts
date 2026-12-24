@@ -416,6 +416,21 @@ it('sends latest vitals once for the first route and disconnects on pagehide', a
   expect(ipcMain.eventNames()).toEqual([]);
 });
 
+it.each([
+  ['file:///Users/x/app/index.html', '/index.html'],
+  ['file:///Users/x/app/', '/'],
+  ['file:///C:/Users/x/app/index.html', '/index.html'],
+  ['file:///Users/x/app/my%20page.html', '/my%20page.html'],
+  ['file:///Users/x/app/index.html#/users/42', '/index.html'],
+])('sends only the file name for vitals from %s', async (url, expected) => {
+  const { emit } = await renderer();
+  vi.stubGlobal('location', new URL(url));
+  emit.paint!({ name: 'first-contentful-paint', startTime: 20 });
+  window.dispatchEvent(new Event('pagehide'));
+  await client.flush();
+  expect(batches()[0].events[0].props.$page).toBe(expected);
+});
+
 it('sends on pagehide, truncating the page and dropping only invalid values', async () => {
   const { emit } = await renderer();
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

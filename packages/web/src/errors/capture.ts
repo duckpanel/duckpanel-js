@@ -1,4 +1,4 @@
-import { routeName } from '../../../internal/route';
+import { locationPath, routeName } from '../../../internal/route';
 import { startMeasuring } from '../perf';
 import type { Client, DuckpanelClient } from '../client';
 import { Limiter, limitKey } from './limiter';
@@ -127,7 +127,7 @@ export function startCapture(opts: CaptureOptions): Capture {
   /** The path only: a token or a session id in a query string never reaches a report (§7.4). */
   function screenCrumb(): void {
     if (!globalThis.location) return;
-    const name = routeName(location.pathname);
+    const name = routeName(locationPath(location));
     if (name !== client.currentScreen?.()) client.screen(name);
   }
 

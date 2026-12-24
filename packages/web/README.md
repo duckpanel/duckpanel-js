@@ -51,6 +51,7 @@ The SDK sends one `$web_vitals` event per page load when the page first becomes 
 or fires `pagehide`. It omits unavailable metrics and sends nothing if none are available.
 `$page` is the path when the first value arrives, usually the landing page. ID-like
 segments become `*`. If the location is unavailable, the path defaults to `/`.
+Pages opened from disk (`file:`) are now named by file name (`/index.html`), where 0.1.0 sent the full path.
 
 - **FCP** measures time to first contentful paint.
 - **LCP** measures time to largest contentful paint.

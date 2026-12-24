@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pages opened from disk (`file:`) are now named by file name (`/index.html`), where 0.1.0 sent the full path.
+
 - React Native now exports `screen`, `time`, `timeEnd`, `track`, `captureError`, `register`, `identify`, `setUserProperties`, `setUserPropertiesOnce`, `incrementUserProperty`, `reset`, `flush`, `optOut`, `optIn` and `hasOptedOut` as module-level functions. It also exports the `TrackOptions` type.
 - React Native now accepts `release` in `init` to override the device's release on error reports.
 - In React Native, an explicit `appVersion` now takes precedence over the device's version.

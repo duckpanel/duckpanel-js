@@ -1,4 +1,4 @@
-import { endpointName, routeName } from '../../internal/route';
+import { endpointName, locationPath, routeName } from '../../internal/route';
 import { resolveEndpoint } from '../../internal/endpoint';
 import { Summary } from '../../internal/summary';
 import { backoff, clamp, encodeBatch } from '../../internal/wire';
@@ -359,7 +359,7 @@ export class Client implements DuckpanelClient {
         console.warn('duckpanel: invalid web vital', key);
         continue;
       }
-      this.vitals ??= { $page: [...routeName(globalThis.location?.pathname ?? '/')].slice(0, 200).join('') };
+      this.vitals ??= { $page: [...routeName(globalThis.location ? locationPath(globalThis.location) : '/')].slice(0, 200).join('') };
       this.vitals[key === 'cls' ? '$cls_milli' : `$${key}_ms`] = rounded;
     }
   }
