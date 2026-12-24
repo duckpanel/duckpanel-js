@@ -152,6 +152,34 @@ The client stores data under `app.getPath('userData')/duckpanel`, with one file 
 
 On `before-quit`, the client waits up to three seconds for a flush, then calls `app.quit()` again.
 
+## Screenshots on error reports
+
+Both switches are off by default. Set `attachScreenshot: true` in the main process's `init` and enable **Accept screenshots** in the project. Screenshots and logs accompany unhandled or fatal exceptions by default. Set `attachOn: 'all'` to include handled exceptions too. Hangs and process exits get neither attachment.
+
+A renderer error captures the window that sent the report. A main-process error uses only the focused window. If no window has focus, there is no screenshot. The SDK never captures content-protected windows, DevTools, or crashed or destroyed pages.
+
+Masking is on by default. The SDK checks the top page's layout before and after capture. It blacks out boxes from both layouts with a one-pixel margin, including text in closed shadow roots, inputs, text areas, selects, editable elements, images, pictures, SVG, canvas, video and elements with background images. It covers frames (including cross-origin frames), webviews, embeds and objects in full.
+
+- Add `data-duckpanel-mask` to cover an entire element.
+- Use `data-duckpanel-unmask` only for safe content. Boxes wholly inside that element stay visible.
+- Add `data-duckpanel-no-capture` to a rendered element on the top page to skip the whole screenshot. The SDK checks before capturing, even with masking off.
+
+**Warning:** `mask: false` can expose passwords, personal data and everything else visible on the page. To exclude screens instead, pass `noScreenshotOn: ['Checkout', '/settings/*']`. Patterns match the whole shared screen name, case sensitively. A nonempty list also blocks unknown screens.
+
+Capture briefly uses the window's debugger. The SDK skips the screenshot if DevTools is open, another client holds the debugger, or the SDK cannot attach or run a command. It releases its debugger even if the layout checks and capture exceed their combined one-second limit.
+
+The report also goes ahead without a screenshot on timeout, an empty or unreadable layout, more than 20,000 layout nodes, an empty image, a change in window width or zoom during masking, or any capture or masking error. The SDK scales the longest side to at most 1,280 pixels and tries JPEG quality 70, then 40 if needed. It discards images still over 307,200 bytes.
+
+## Logs on error reports
+
+With logs enabled, your app's own console text leaves the device as written (the server makes a best-effort attempt to remove secrets) unless you edit it in `beforeAttachment`. Console messages can include personal data. Edit `info.lines` for `info.kind === 'log'` and return `true` synchronously to keep the edited log, or return `false` to drop it.
+
+Both switches are off by default. Set `attachLogs: true` in the main process's `init` and enable **Accept device logs** in the project.
+
+The SDK wraps the main process's `console.log`, `info`, `warn`, `error` and `debug`. It skips `table`, `dir`, `trace` and `group`. DevTools may show the SDK wrapper as the source line. The SDK also collects `console-message` events from all windows, browser views and webviews, excluding DevTools.
+
+The shared buffer holds the last 500 lines, up to 2,048 UTF-8 bytes each. The SDK drops the oldest lines until the log fits in 256 KiB before compression. Both `optOut()` and `reset()` empty the buffer. Opting back in starts fresh.
+
 ## Self-hosting
 
 Pass `endpoint` explicitly. The SDK never reads `DUCKPANEL_ENDPOINT` implicitly.

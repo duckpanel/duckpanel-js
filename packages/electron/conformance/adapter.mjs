@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'network', 'logs',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'network', 'logs', 'screenshot', 'masking',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -40,6 +40,8 @@ function testAttachment({ kind, screenName, errorType, handled, fatal, lines }) 
 
 let page = '/';
 let now = 0;
+let noCapture = false;
+let masking = 'ok';
 const { exposeDuckpanel } = await import('../dist/preload.js');
 exposeDuckpanel();
 let client = contextBridge.duckpanel;
@@ -63,7 +65,21 @@ async function execute(command) {
         storageDir: process.env.DUCKPANEL_CONFORMANCE_STATE_DIR,
       });
       return;
+    case 'mark_no_capture':
+      noCapture = command.on;
+      return;
     case 'attachment_source':
+      masking = command.masking ?? masking;
+      if ('screenshot' in command) {
+        const shot = command.screenshot;
+        client.setScreenshotSource(({ mask }) => {
+          if (!shot || noCapture || (mask && masking === 'unavailable')) return null;
+          return {
+            type: `image/${shot.format}`,
+            encode: step => new Uint8Array(step ? shot.reencoded_bytes ?? shot.bytes : shot.bytes),
+          };
+        });
+      }
       for (const line of command.log ?? []) client.recordLog(line);
       return;
     case 'clock':
