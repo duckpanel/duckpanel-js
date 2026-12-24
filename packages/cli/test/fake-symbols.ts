@@ -6,11 +6,13 @@ import { once } from 'node:events';
 interface State {
   state: string;
   reason?: string;
+  resend?: boolean;
   debug_ids?: { debug_id: string; state: string }[];
 }
 
 export async function fakeSymbols(options: {
   token?: string;
+  acceptResend?: boolean;
   noWorker?: boolean;
   tooMany?: number;
   states?: Record<string, State | State[]>;
@@ -65,9 +67,9 @@ export async function fakeSymbols(options: {
       return reply(400, { error: 'bad gzip' });
     }
     if (hash.digest('hex') !== fingerprint) return reply(400, { error: 'fingerprint mismatch' });
-    const state = held ?? { state: 'waiting' };
+    const state = (options.acceptResend ? undefined : held) ?? { state: 'waiting' };
     uploads.set(fingerprint, options.states?.[searchParams.get('name')!] ?? state);
-    reply(held ? 200 : 202, { ...record, ...state });
+    reply(held && !options.acceptResend ? 200 : 202, { ...record, ...state });
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

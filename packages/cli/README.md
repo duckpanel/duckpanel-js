@@ -104,10 +104,13 @@ The server address comes from `--url`, then `DUCKPANEL_URL`, then
 | Exit code | Meaning |
 |---|---|
 | 0 | Uploads were accepted or already present, or there was no token or no symbol file. Conversion may still be running. |
-| 1 | An upload failed, conversion failed or timed out under `--wait`, or `--strict` found an existing failed or too large file. |
+| 1 | An upload failed, conversion failed or timed out under `--wait`, or `--strict` flagged a skipped failed or too large file. |
 | 2 | The command needs a path, a path does not exist, or an option is invalid. |
 
-If the server already holds a file as failed or too large, the command warns and skips it.
+Large builds will hit the server's limit of 30 calls per minute per token (one check and one upload per new file), so the CLI prints how long it will wait and then waits.
+
+The CLI re-sends a file marked too large only if the server returns `resend: true` or omits `resend` and includes “upload it again” in the reason.
+It warns and skips all other files marked too large and all files marked failed.
 By default that warning leaves the exit code at 0. Use `--strict` to make it exit 1.
 
 With `--wait`, the command checks pending files, including those already on the server,

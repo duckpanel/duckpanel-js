@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createGzip } from 'node:zlib';
 import { DEFAULT_ENDPOINT } from '../../../internal/endpoint';
 import { Refused, TOKEN_ENV, URL_ENV, networkReason, reasonOf } from '../../../web/src/upload/index';
-import { findSymbolFiles, type SymbolFile } from './find';
+import { findSymbolFiles, type Found, type SymbolFile } from './find';
 
 interface Sent {
   file: SymbolFile;
@@ -18,7 +18,15 @@ interface Sent {
 interface RecordState {
   state: string;
   reason?: string;
+  resend?: boolean;
   debug_ids: { debug_id: string }[];
+}
+
+function shouldResend(record: RecordState) {
+  if (record.state !== 'too_large') return false;
+  if (record.resend !== undefined) return record.resend === true;
+  // Match the server's reason text until every server sends resend.
+  return record.reason?.includes('upload it again') ?? false;
 }
 
 interface Answer {
@@ -95,7 +103,7 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   let wait = false;
   let timeout: number | undefined;
   let strict = false;
-  let found;
+  let found: Found;
   try {
     for (let i = 0; i < argv.length; i++) {
       const arg = argv[i]!;
@@ -167,13 +175,14 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
       const sent: Sent = { file, fingerprint: await fingerprint(file) };
       const query = 'fingerprint=' + sent.fingerprint;
       let answer = await retry(() => check(base + '/check?' + query, auth));
-      const missing = answer.status === 404;
-      if (missing) {
+      let record = answer.status === 404 ? undefined : readState(answer);
+      if (!record || shouldResend(record)) {
+        if (record) say(`re-sending ${path}: the server deleted its copy`);
         if (bytes > 2 ** 31) throw new Refused("over 2 GiB, the server's limit");
         const url = base + '?name=' + encodeURIComponent(basename(path)) + '&' + query;
         answer = await retry(() => put(url, auth, path));
+        record = readState(answer, true);
       }
-      const record = readState(answer, missing);
       if (answer.status === 202) say(`uploaded ${path} (${bytes} bytes)`);
       else {
         say(`already there ${path} (${record.state})`);

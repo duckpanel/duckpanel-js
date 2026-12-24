@@ -62,6 +62,26 @@ test.each(['failed', 'too_large'])('already held as %s warns unless strict makes
   expect(fake.requests.map(r => r.method)).toEqual(['GET', 'GET']);
 });
 
+test.each([
+  { resend: true, reason: 'deleted' },
+  { reason: 'the original was deleted; upload it again to retry' },
+])('re-sends a deleted too_large file under --wait ($reason)', async held => {
+  fake.uploads.set(hash, { state: 'too_large', ...held });
+  options.acceptResend = true;
+  options.states = { App: { state: 'done' } };
+  const result = await upload(app, '--wait', '--timeout', '2');
+  expect(fake.requests.map(r => r.method)).toEqual(['GET', 'PUT', 'GET']);
+  expect(result.stdout).toContain('re-sending ' + app + ': the server deleted its copy');
+  expect(result.stdout).toContain('done ' + app);
+  expect(result.code).toBe(0);
+});
+
+test('never re-sends a failed file even when requested', async () => {
+  fake.uploads.set(hash, { state: 'failed', resend: true, reason: 'upload again' });
+  expect(await upload(app)).toMatchObject({ code: 0, stderr: expect.stringContaining('Not sent again') });
+  expect(fake.requests.map(r => r.method)).toEqual(['GET']);
+});
+
 test('no token skips even a missing path', async () => {
   expect(await run(['symbols', 'upload', app + 'missing'], '')).toEqual({
     code: 0, stdout: 'duckpanel symbols upload: DUCKPANEL_UPLOAD_TOKEN is not set, so no symbol files were uploaded\n', stderr: '',

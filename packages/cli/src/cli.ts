@@ -44,7 +44,8 @@ const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wai
   --wait     Check conversion immediately and every 5 seconds. Exit 1 on timeout
              or if a file sent by this run ends as failed or too large.
   --timeout S  Limit --wait to S seconds (non-negative integer, default 600).
-  --strict   Exit 1 for files already held as failed or too large (otherwise warn and exit 0)
+  --strict   Exit 1 for skipped failed or too large files (otherwise warn and exit 0)
+             Too large files are re-sent only when the server asks for another upload.
 
 Set DUCKPANEL_UPLOAD_TOKEN to upload. Without it the command sends nothing and exits 0.
 Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
