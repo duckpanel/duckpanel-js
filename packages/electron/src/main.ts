@@ -3,9 +3,10 @@ import { Worker } from 'node:worker_threads';
 import type { Frame } from '../../internal/errors/stack';
 import { release } from 'node:os';
 import { join } from 'node:path';
-import { app, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import { Client, type InitOptions as WebOptions, type TrackOptions } from '../../web/src/client';
 import { wrapConsole } from '../../web/src/console-log';
+import { electronScreenshot } from './screenshot';
 import { captureWindowLogs } from './logs';
 import { startCapture } from '../../web/src/errors/capture';
 import { captureUnhandled, channel, methods, vitalsChannel } from './bridge';
@@ -38,6 +39,9 @@ function displayProps() {
 
 class ElectronClient extends Client {
   queuedErrors = 0;
+  reportingContents?: Electron.WebContents;
+  protected override screenshotDefault = electronScreenshot(() =>
+    this.reportingContents ?? BrowserWindow.getFocusedWindow()?.webContents);
 
   saveHang: (frames: Frame[]) => void = () => {};
   hangEnded: (ms: number) => void = () => {};
@@ -109,7 +113,7 @@ export function init(options: InitOptions): Client {
     } catch { /* Recording must not interrupt the main process. */ }
   };
   ipcMain.on(vitalsChannel, onVitals);
-  ipcMain.handle(channel, (_, payload) => {
+  ipcMain.handle(channel, (event, payload) => {
     if (payload?.method === 'measuring') {
       return {
         appStart: instance.measures('appStart'),
@@ -146,8 +150,14 @@ export function init(options: InitOptions): Client {
       const error = new Error(message);
       error.name = name ?? 'Error';
       error.stack = stack;
-      if (method === captureUnhandled) return report(error, { $handled: false, $fatal: false });
-      return instance.captureError(error, args[1]);
+      // The source resolves the sender synchronously before capture starts.
+      instance.reportingContents = event.sender;
+      try {
+        if (method === captureUnhandled) return report(error, { $handled: false, $fatal: false });
+        return instance.captureError(error, args[1]);
+      } finally {
+        instance.reportingContents = undefined;
+      }
     }
     return Reflect.apply(instance[method], instance, args);
   });

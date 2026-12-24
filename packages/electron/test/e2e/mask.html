@@ -1,0 +1,21 @@
+<!doctype html>
+<style>
+body { font: 16px/20px monospace; margin: 8px }
+div { width: fit-content; margin-bottom: 5px }
+img, iframe { display:block; width:60px; height:20px; border:0; margin:5px 0 }
+</style>
+<div id="secret">private</div>
+<input value="private">
+<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='30' height='20' fill='red'/%3E%3C/svg%3E">
+<div id="host"></div>
+<div data-duckpanel-unmask>public</div>
+<iframe src="data:text/html,%3Cbody%20bgcolor=red%3Eprivate"></iframe>
+<script>
+host.attachShadow({mode:'closed'}).textContent = 'private'
+function boxes() {
+  return Array.from(document.querySelectorAll('div,input,img,iframe'), el => {
+    const {x,y,right,bottom} = el.getBoundingClientRect()
+    return [x,y,right,bottom]
+  })
+}
+</script>
