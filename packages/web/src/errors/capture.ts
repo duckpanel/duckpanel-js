@@ -97,10 +97,8 @@ export function startCapture(opts: CaptureOptions): Capture {
       const admit = limiter.admit(limitKey(edited));
       if (!admit.send) return;
 
-      // `sendError` writes the queue synchronously, and `flush` moves it into the outbox (also
-      // synchronously) before it starts the POST: after this line the report is on the disk even
-      // if the page dies during the send.
-      client.sendError({ ...edited, $repeats: admit.repeats });
+      // The queue is saved synchronously even when attachments are still being prepared.
+      client.sendError({ ...edited, $repeats: admit.repeats }, client.attachFor(edited));
       void client.flush();
     } catch {
       // The SDK's own failure: swallowed, and never fed back to the listeners below.

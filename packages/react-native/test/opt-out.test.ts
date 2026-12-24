@@ -258,3 +258,12 @@ it('keeps the first client on a second init', () => {
   expect(warn).toHaveBeenCalledWith('duckpanel: init was already called; the first settings stand');
   first.destroy();
 });
+
+it('forwards a log to the queued error', async () => {
+  const client = init(options);
+  client.sendError({}, [{ id: 'log', kind: 'log', type: 'text/plain', body: new Uint8Array(12),
+    capturedAt: Date.now(), attempts: 0, dueAt: 0 }]);
+  await client.flush();
+  client.destroy();
+  expect(reports(calls)[0]).toMatchObject({ $attachments: [{ id: 'log', kind: 'log', bytes: 12 }] });
+});

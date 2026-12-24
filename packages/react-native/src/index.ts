@@ -91,7 +91,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     screen: (name) => client.screen(name),
     timeEnd: (name, props) => client.timeEnd(name, props),
     track: (event, props, options) => client.track(event, props, options),
-    sendError: (props) => client.sendError(props),
+    sendError: (props, attachments) => client.sendError(props, attachments),
     captureError: (err, context) => capture.captureError(err, context),
     trailSnapshot: () => client.trailSnapshot(),
     register: (props) => client.register(props),

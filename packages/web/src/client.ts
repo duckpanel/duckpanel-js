@@ -1,3 +1,5 @@
+import { AttachmentCapture, type AttachmentOptions, type Attachments, type Held, type ScreenshotSource } from '../../internal/attachments/attachments';
+import { LogRing } from '../../internal/attachments/log';
 import { endpointName, locationPath, routeName } from '../../internal/route';
 import { resolveEndpoint } from '../../internal/endpoint';
 import { Summary } from '../../internal/summary';
@@ -12,7 +14,7 @@ import { type Ttl, eventTtlDays, validTtl } from './ttl';
 import { RESERVED_EVENTS, validateEvent } from './validate';
 import { SDK_NAME, SDK_VERSION } from './version';
 
-export interface InitOptions {
+export interface InitOptions extends AttachmentOptions {
   /** The project's ingest key. */
   key: string;
   /** The server's base URL: batches go to `${endpoint}/v1/batch`. A trailing `/` is ignored. */
@@ -100,10 +102,11 @@ export interface DuckpanelClient {
   timeEnd(name: string, props?: Record<string, unknown>): void;
   track(event: string, props?: Record<string, unknown>, options?: TrackOptions): void;
   /**
+   * @internal
    * Queues an `$error` report through the normal queue and outbox. Internal: the error
    * core builds the props (`errors/report.ts`); an app tracks events, never reports.
    */
-  sendError(props: Record<string, unknown>): void;
+  sendError(props: Record<string, unknown>, attachments?: Attachments): void;
   /**
    * Reports an error the app caught itself, as handled. `init` wires it to the page's capture
    * (Plan 10); reporting is never the app's job to build (§7.1).
@@ -180,6 +183,13 @@ export class Client implements DuckpanelClient {
   private screenLoads: number[] = [];
   /** @internal */
   onScreen?: () => void;
+  private readonly capture: AttachmentCapture;
+  private readonly logs = new LogRing();
+  private readonly held = new Map<string, Held>();
+  private readonly pending = new Map<QueuedEvent, { done: Promise<void>; slots: number; finish?: () => Held[] }>();
+  private screenshotSource?: ScreenshotSource;
+  /** @internal */
+  protected screenshotDefault?: ScreenshotSource;
   private queue: QueuedEvent[];
   private outbox: OutboxEntry[];
   private dropped: number;
@@ -204,6 +214,7 @@ export class Client implements DuckpanelClient {
       this.destroyed = true;
       opts = { key: opts.key, storage: memoryStorage(), newId: () => '', optOutByDefault: true };
     }
+    this.capture = new AttachmentCapture(opts);
     this.flushAt = clamp('flush_at', opts.flushAt ?? 50, 1, 500);
     this.maxQueuedEvents = clamp('max_queued_events', opts.maxQueuedEvents ?? 10_000, 100, 100_000);
     this.storage = opts.storage ?? defaultStorage();
@@ -506,17 +517,61 @@ export class Client implements DuckpanelClient {
     this.queueEvent(event, merged, now, this.ttlFor(event, now));
   }
 
-  sendError(props: Record<string, unknown>): void {
-    if (this.optedOut) return;
-    // The wire holds the *merged* props to 64 KiB, and refuses the whole batch over it: the
-    // report gives up trail and frames for the props the client puts around it. Super props
-    // too big to leave any room (an app's mistake) are left off this one event, so the report
-    // and the events queued beside it still arrive.
+  /** @internal */
+  sendError(props: Record<string, unknown>, attachments?: Attachments): void {
+    if (this.optedOut || this.destroyed) return;
     const report = { ...props };
     const around = { ...this.superProps, ...this.auto, $session_id: this.sessionId };
-    holdToBudget(report, MAX_REPORT_BYTES - sizeOf(around));
-    const fits = sizeOf({ ...around, ...report }) <= MAX_REPORT_BYTES;
-    this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()));
+    // Reserve the listing before trimming the trail, frames and context. If the
+    // merged props still exceed the budget, omit super properties for this event.
+    const budget = MAX_REPORT_BYTES - (this.capture.logs || this.capture.screenshots ? 1024 : 0);
+    holdToBudget(report, budget - sizeOf(around));
+    const fits = sizeOf({ ...around, ...report }) <= budget;
+    this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()), attachments);
+  }
+
+  /** @internal */
+  recordLog(line: string): void {
+    if (this.capture.logs && !this.optedOut && !this.destroyed) this.logs.add(line);
+  }
+
+  /** @internal */
+  setScreenshotSource(source: ScreenshotSource | undefined): void {
+    this.screenshotSource = source;
+  }
+
+  /** @internal */
+  attachFor(report: Record<string, unknown>): Attachments | undefined {
+    if (this.optedOut || this.destroyed || (!this.capture.logs && !this.capture.screenshots)) return;
+    let slots = 10 - this.held.size;
+    for (const entry of this.pending.values()) slots -= entry.slots;
+    if (slots <= 0) return;
+    // Ten capped items (at most 300 KiB each) always fit within 5 MiB.
+    return this.capture.prepare(report, this.screenshotSource ?? this.screenshotDefault,
+      this.logs.lines(), this.clock, this.newId, slots);
+  }
+
+  private listAttachments(event: QueuedEvent, items: Held[]): void {
+    if (!items.length) return;
+    event.props.$attachments = items.map(item => {
+      this.held.set(item.id, item);
+      return { id: item.id, kind: item.kind, bytes: item.body.length };
+    });
+    this.write('queue', this.queue);
+  }
+
+  private finishPending(keepReady: boolean): void {
+    for (const [event, entry] of this.pending) {
+      const ready = entry.finish?.();
+      if (keepReady && ready) this.listAttachments(event, ready);
+    }
+    this.pending.clear();
+  }
+
+  private clearAttachments(): void {
+    this.finishPending(false);
+    this.logs.clear();
+    this.held.clear();
   }
 
   trailSnapshot(): Crumb[] {
@@ -557,10 +612,11 @@ export class Client implements DuckpanelClient {
     props: Record<string, unknown>,
     withSuper = true,
     ttlDays?: number,
+    attachments?: Attachments,
   ): void {
     const now = Date.now();
     this.touchSession(now);
-    this.queueEvent(event, this.mergedProps(props, withSuper), now, ttlDays);
+    this.queueEvent(event, this.mergedProps(props, withSuper), now, ttlDays, attachments);
   }
 
   private touchSession(now: number): void {
@@ -568,21 +624,30 @@ export class Client implements DuckpanelClient {
     this.lastTrackAt = now;
   }
 
-  private queueEvent(event: string, props: Record<string, unknown>, now: number, ttlDays?: number): void {
-    this.queue.push({
+  private queueEvent(event: string, props: Record<string, unknown>, now: number, ttlDays?: number, attachments?: Attachments): void {
+    const queued = {
       event,
       time: now,
       distinct_id: this.distinct,
       props,
       ...(ttlDays === undefined ? {} : { ttl_days: ttlDays }),
-    });
+    };
+    this.queue.push(queued);
 
     const before = this.dropped;
     this.trim();
     if (this.dropped !== before) this.write('dropped', this.dropped);
     this.write('queue', this.queue);
 
-    if (this.queue.length >= this.flushAt) void this.enqueueSend(this.buildBatch());
+    if (Array.isArray(attachments)) this.listAttachments(queued, attachments);
+    else if (attachments) {
+      const capture = this.capture.preparing.get(attachments);
+      const done = attachments.then(items => {
+        if (this.pending.delete(queued)) this.listAttachments(queued, items);
+      }, () => { this.pending.delete(queued); });
+      this.pending.set(queued, { done, slots: capture?.slots ?? 1, finish: capture?.finish });
+    }
+    if (this.queue.length >= this.flushAt) void this.flush();
   }
 
   register(props: Record<string, unknown>): void {
@@ -628,6 +693,7 @@ export class Client implements DuckpanelClient {
    */
   reset(): void {
     this.anon = this.newId();
+    this.clearAttachments();
     this.distinct = this.anon;
     this.superProps = {};
     this.clearTrail();
@@ -640,6 +706,7 @@ export class Client implements DuckpanelClient {
 
   optOut(): void {
     this.optedOut = true;
+    this.clearAttachments();
     this.vitals = undefined;
     this.timers.clear();
     this.clearSummary();
@@ -677,6 +744,10 @@ export class Client implements DuckpanelClient {
   }
 
   flush(): Promise<void> {
+    if (this.pending.size) {
+      return Promise.all([...this.pending.values()].map(entry => entry.done))
+        .then(() => this.enqueueSend(this.buildBatch()));
+    }
     return this.enqueueSend(this.buildBatch());
   }
 
@@ -692,6 +763,7 @@ export class Client implements DuckpanelClient {
   destroy(): void {
     this.destroyed = true;
     captureFor(this)?.stop();
+    this.clearAttachments();
     this.timers.clear();
     this.clearSummary();
     clearInterval(this.flushTimer);
@@ -708,7 +780,9 @@ export class Client implements DuckpanelClient {
   /** Moves a batch off the queue and into the outbox, which is persisted before sending. */
   private buildBatch(): boolean {
     if (this.optedOut || this.queue.length === 0) return false;
-    const events = this.queue.splice(0, this.flushAt);
+    const blocked = this.pending.size ? this.queue.findIndex(event => this.pending.has(event)) : -1;
+    if (blocked === 0) return false;
+    const events = this.queue.splice(0, blocked < 0 ? this.flushAt : Math.min(blocked, this.flushAt));
     const batch_id = this.newId();
     let body: string;
     try {
@@ -793,6 +867,7 @@ export class Client implements DuckpanelClient {
 
   private beaconOutbox(): void {
     if (this.optedOut) return;
+    this.finishPending(true);
     this.endSummary();
     this.sendVitals();
     this.buildBatch();
@@ -826,7 +901,9 @@ export class Client implements DuckpanelClient {
       total -= oldest.count;
     }
     while (total > this.maxQueuedEvents && this.queue.length > 0) {
-      this.queue.shift();
+      const oldest = this.queue.shift()!;
+      this.pending.get(oldest)?.finish?.();
+      this.pending.delete(oldest);
       this.dropped += 1;
       total -= 1;
     }

@@ -850,3 +850,12 @@ it('keeps the uploaded map filename for a Windows main process frame', async () 
   await client.flush();
   expect(batches()[0].events[0].props.$frames[0].file).toBe('/main.js');
 });
+
+it('forwards a log to the queued error', async () => {
+  client = init(options);
+  client.sendError({}, [{ id: 'log', kind: 'log', type: 'text/plain', body: new Uint8Array(12),
+    capturedAt: Date.now(), attempts: 0, dueAt: 0 }]);
+  await client.flush();
+  client.destroy();
+  expect(batches()[0].events[0].props).toMatchObject({ $attachments: [{ id: 'log', kind: 'log', bytes: 12 }] });
+});
