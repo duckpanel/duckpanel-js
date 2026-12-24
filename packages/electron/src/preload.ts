@@ -43,11 +43,11 @@ export function exposeDuckpanel() {
         const stop = startMeasuring(proxy as Client);
         let sent = false;
         function sendVitals() {
-          if (sent) return;
+          if (sent || !page) return;
           sent = true;
           try {
             document.removeEventListener('visibilitychange', visibility);
-            if (page) ipcRenderer.send(vitalsChannel, { page, values });
+            ipcRenderer.send(vitalsChannel, { page, values });
           } catch { /* The renderer may already be closing. */ }
         }
         function visibility() {
@@ -75,11 +75,15 @@ export function exposeDuckpanel() {
       // Main may not be initialized, or paint observation may be unavailable.
     }
   }
-  void observeStart();
+  const ready = observeStart();
+  function measureScreen() {
+    try { proxy?.onScreen?.(); } catch { /* Still forward the screen. */ }
+  }
 
   const api = Object.fromEntries(methods.map(method => [method, (...args: unknown[]) => {
-    if (method === 'screen') {
-      try { proxy?.onScreen?.(); } catch { /* Still forward the screen. */ }
+    if (method === 'screen' && typeof args[0] === 'string' && args[0]) {
+      if (proxy) measureScreen();
+      else void ready.then(measureScreen);
     }
     const result = invoke(method, ...args);
     if (method === 'hasOptedOut' || method === 'flush') return result;

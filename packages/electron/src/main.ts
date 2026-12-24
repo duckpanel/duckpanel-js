@@ -86,7 +86,9 @@ export function init(options: InitOptions): Client {
   if (instance.isDestroyed) return instance;
   let warned = false;
   const onVitals = (_: Electron.IpcMainEvent, payload: { page: string; values: Parameters<Client['recordVitals']>[0] }) => {
-    if (typeof payload?.page === 'string' && payload.values) instance.recordPageVitals(payload.page, payload.values);
+    try {
+      if (typeof payload?.page === 'string' && payload.values) instance.recordPageVitals(payload.page, payload.values);
+    } catch { /* Recording must not interrupt the main process. */ }
   };
   ipcMain.on(vitalsChannel, onVitals);
   ipcMain.handle(channel, (_, payload) => {

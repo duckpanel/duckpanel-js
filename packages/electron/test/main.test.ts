@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { send } from '../../web/src/transport';
+import { vitalsChannel } from '../src/bridge';
 import { exposeDuckpanel } from '../src/preload';
 import { init, routeName } from '../src/main';
 
@@ -323,7 +324,7 @@ it('records only one cold start across destroy and reinitialization', async () =
   expect(send).toHaveBeenCalledOnce();
 });
 
-async function renderer(enabled = true) {
+async function renderer(enabled = true, measuring?: Promise<object>) {
   vi.useFakeTimers();
   const emit: Record<string, (entry: object) => void> = {};
   const disconnect = vi.fn();
@@ -337,22 +338,30 @@ async function renderer(enabled = true) {
     disconnect = disconnect;
   });
   const frame = vi.fn();
-  vi.stubGlobal('requestAnimationFrame', frame);
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
   vi.stubGlobal('location', { pathname: '/item/42' });
   client = init({ ...options, performance: {
     appStart: false, hangs: enabled, webVitals: enabled, screenLoad: enabled,
   } });
+  vi.stubGlobal('requestAnimationFrame', frame);
+  const listen = vi.spyOn(window, 'addEventListener');
+  if (measuring) {
+    const handler = handlers.get('duckpanel:call')!;
+    handlers.set('duckpanel:call', (event: unknown, payload: { method: string }) =>
+      payload.method === 'measuring' ? measuring : handler(event, payload));
+  }
   exposeDuckpanel();
   await Promise.resolve();
-  return { emit, frame, disconnect, constructed };
+  return { emit, frame, disconnect, constructed, listen };
 }
 
 it('records renderer long tasks and the first screen frame', async () => {
   const { emit, frame } = await renderer();
   emit.longtask!({ duration: 800 });
+  const forward = vi.spyOn(client, 'screen');
   api.screen!('Home');
+  expect(frame).toHaveBeenCalledBefore(forward);
   frame.mock.calls[0]![0]();
   await vi.advanceTimersByTimeAsync(1);
   await client.flush();
@@ -402,7 +411,8 @@ it('sends on pagehide, truncating the page and dropping only invalid values', as
 });
 
 it('installs no disabled renderer measurements', async () => {
-  const { frame, constructed } = await renderer(false);
+  const { frame, constructed, listen } = await renderer(false);
+  expect(listen.mock.calls.map(([type]) => type)).not.toContain('pagehide');
   api.screen!('Home');
   expect(frame).not.toHaveBeenCalled();
   expect(constructed).not.toHaveBeenCalled();
@@ -417,12 +427,74 @@ it('keeps forwarding screens when measurement throws', async () => {
   emit.longtask!({ duration: 800 });
 });
 
-it('ignores renderer measurements while opted out', async () => {
+it('sends FCP on pagehide after an early hide without values', async () => {
   const { emit } = await renderer();
-  client.optOut();
-  emit.longtask!({ duration: 800 });
-  emit['largest-contentful-paint']!({ startTime: 20 });
+  Object.assign(document, { visibilityState: 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  emit.paint!({ name: 'first-contentful-paint', startTime: 15 });
   window.dispatchEvent(new Event('pagehide'));
   await client.flush();
+  expect(batches()).toMatchObject([{ events: [{ event: '$web_vitals', props: { $fcp_ms: 15 } }] }]);
+});
+
+it('does not time invalid screens against the previous screen', async () => {
+  const { frame } = await renderer();
+  client.screen('Previous');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  api.screen!('');
+  api.screen!(42);
+  expect(frame).not.toHaveBeenCalled();
+  await client.flush();
   expect(send).not.toHaveBeenCalled();
+});
+
+it('times a screen requested before measuring replies', async () => {
+  let reply!: () => void;
+  const pending = renderer(true, new Promise(resolve => {
+    reply = () => resolve({ screenLoad: true });
+  }));
+  api.screen!('Home');
+  const { frame } = await pending;
+  expect(frame).not.toHaveBeenCalled();
+  reply();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(frame.mock.calls.length).toBe(1);
+  frame.mock.calls[0]![0]();
+  await vi.advanceTimersByTimeAsync(1);
+  await client.flush();
+  expect(batches()[0].events).toMatchObject([{ event: '$screen_load', props: { $screen_name: 'Home' } }]);
+});
+
+function sendVitals(values: Record<string, number>) {
+  ipcMain.emit(vitalsChannel, {}, { page: '/', values });
+}
+
+it('contains failures in the main vitals listener', () => {
+  client = init(options);
+  vi.spyOn(client as typeof client & { recordPageVitals(): void }, 'recordPageVitals')
+    .mockImplementation(() => { throw Error('recording failed'); });
+  expect(() => sendVitals({ fcp: 1 })).not.toThrow();
+});
+
+it.each(['disabled', 'opted out'])('skips vitals before validation when %s', async state => {
+  client = init({ ...options, performance: { webVitals: state !== 'disabled' } });
+  if (state === 'opted out') client.optOut();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  sendVitals({ fcp: 10, lcp: NaN });
+  await client.flush();
+  expect(warn).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('warns and drops non-finite vitals, skipping empty events even at sample rate zero', async () => {
+  client = init({ ...options, performanceSampleRate: 0 });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  sendVitals({ fcp: NaN });
+  sendVitals({ lcp: Infinity, inp: 20 });
+  await client.flush();
+  expect(warn).toHaveBeenCalledWith('duckpanel: invalid web vital', 'fcp');
+  expect(warn).toHaveBeenCalledWith('duckpanel: invalid web vital', 'lcp');
+  const events = batches()[0].events;
+  expect(events).toMatchObject([{ event: '$web_vitals', props: { $inp_ms: 20 } }]);
+  expect(events[0].props).not.toHaveProperty('$lcp_ms');
 });
