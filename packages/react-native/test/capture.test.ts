@@ -120,6 +120,7 @@ it('fatal_error_survives_restart_and_sends_once', async () => {
   const sent = reports(calls);
   expect(sent).toHaveLength(1);
   expect(sent[0]!.$fatal).toBe(true);
+  expect(sent[0]!.$mechanism).toBe('exception');
   expect(sent[0]!.$error_message).toBe('boom');
 });
 
@@ -150,6 +151,7 @@ it('captureError is handled and carries context', async () => {
   const sent = reports(calls);
   expect(sent).toHaveLength(1);
   expect(sent[0]!.$handled).toBe(true);
+  expect(sent[0]!.$mechanism).toBe('exception');
   expect(sent[0]!.$fatal).toBe(false);
   // The report is a phone's too, not the web client's auto props.
   expect(sent[0]!.$platform).toBe('android');
@@ -397,4 +399,22 @@ it('error inside capture never throws', async () => {
   const sent = reports(calls);
   expect(sent).toHaveLength(1);
   expect(sent[0]!.$error_message).toBe('second');
+});
+
+it('timings include only performance device properties and the session', async () => {
+  const calls = installFetch(() => ({ ok: true, status: 200 }));
+  let now = 10;
+  const client = init({ key: KEY, endpoint: ENDPOINT, clock: () => now });
+  client.register({ tier: 'gold', $os_version: 'override' });
+  client.time('load');
+  now += 27;
+  client.timeEnd('load');
+  await client.flush();
+  client.destroy();
+
+  expect(sentEvents(calls).find(event => event.event === '$timing')?.props).toEqual({
+    $name: 'load', $duration_ms: 27, $session_id: expect.any(String),
+    $platform: 'android', $os: 'android', $os_version: '14',
+    $device_model: 'Pixel 7', $app_version: '1.4.2',
+  });
 });

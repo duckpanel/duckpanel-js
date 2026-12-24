@@ -1,6 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
-import type { InitOptions } from '../src/index';
+import { Client } from '../../web/src/client';
+import { init, type InitOptions } from '../src/index';
 
 it('the web only switches are not on the phone options', () => {
   // The phone's capture has no page listeners and its `$release` comes from the device
@@ -12,4 +13,19 @@ it('the web only switches are not on the phone options', () => {
   const release: InitOptions = { ...base, release: '1.4.0+7' };
 
   expect([captureErrors, release]).toHaveLength(2);
+});
+
+it('passes measurement switches and sample rate to the underlying client', () => {
+  const register = vi.spyOn(Client.prototype, 'register');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const client = init({ key: 'pk_test', performance: { screenLoad: false }, performanceSampleRate: 2 });
+  try {
+    const core = register.mock.contexts[0] as Client;
+    expect(core.measures('screenLoad')).toBe(false);
+    expect(core.measures('network')).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/performanceSampleRate 2 .*using 1/));
+  } finally {
+    client.destroy();
+    vi.restoreAllMocks();
+  }
 });

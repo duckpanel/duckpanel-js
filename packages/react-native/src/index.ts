@@ -1,6 +1,8 @@
+export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
 import { Client, type DuckpanelClient, type InitOptions as WebInitOptions } from '../../web/src/client';
 import { type BeforeSend, startCapture } from './capture';
+import { current } from './current';
 import { deviceProps } from './device';
 import { newId } from './ids';
 import { installWebGlobals } from './shim';
@@ -25,8 +27,6 @@ export interface DuckpanelReactNativeClient extends DuckpanelClient {
   destroy(): void;
 }
 
-let last: DuckpanelReactNativeClient | null = null;
-
 /**
  * Starts the SDK on the phone and returns its client.
  *
@@ -35,9 +35,9 @@ let last: DuckpanelReactNativeClient | null = null;
  * handler returns, the device's own properties, and error capture on top.
  */
 export function init(opts: InitOptions): DuckpanelReactNativeClient {
-  if (last) {
+  if (current.client) {
     console.warn('duckpanel: init was already called; the first settings stand');
-    return last;
+    return current.client;
   }
   installWebGlobals();
 
@@ -57,6 +57,9 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
       ...opts.autoProps,
       $platform: device.$platform,
       $os: device.$os,
+      ...(device.$os_version ? { $os_version: device.$os_version } : {}),
+      ...(device.$device_model ? { $device_model: device.$device_model } : {}),
+      ...(device.$app_version ? { $app_version: device.$app_version } : {}),
       ...(device.$locale ? { $locale: device.$locale } : {}),
     },
   });
@@ -74,7 +77,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   // Whatever a previous launch left queued — a crash before its first flush — goes now.
   void client.flush();
 
-  const current: DuckpanelReactNativeClient = {
+  const active: DuckpanelReactNativeClient = {
     time: (name) => client.time(name),
     screen: (name) => client.screen(name),
     timeEnd: (name, props) => client.timeEnd(name, props),
@@ -87,7 +90,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     setUserProperties: (props) => client.setUserProperties(props),
     setUserPropertiesOnce: (props) => client.setUserPropertiesOnce(props),
     incrementUserProperty: (name, by) => client.incrementUserProperty(name, by),
-    // A logout clears both trails: the client's own and the capture's (screens, console
+    // A logout clears both trails: the client's own and the capture's (console
     // lines, failed requests), so a report under the new id never carries the old user's.
     // The client's reset also drops every super property, the phone's own among them: they
     // describe the device, not the user, so they go straight back.
@@ -111,14 +114,14 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     flush: () => client.flush(),
     distinctId: () => client.distinctId(),
     destroy: () => {
-      if (last !== current) return;
-      last = null;
+      if (current.client !== active) return;
+      delete current.client;
       capture.stop();
       client.destroy();
     },
   };
-  last = current;
-  return current;
+  current.client = active;
+  return active;
 }
 
 export { addCrumb } from './capture';

@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { addCrumb } from './capture';
+import { routeName } from '../../internal/route';
+import { current } from './current';
 import { routerModule } from './optional';
 
 /**
- * Adds a `screen` crumb on every navigation, so a report says what the user was looking at
+ * Sets the normalised screen name on every navigation, so a report says what the user was looking at
  * when it happened.
  *
  * One line in the app's root `_layout.tsx`:
@@ -20,6 +21,6 @@ export function useDuckpanelScreens(): void {
   const pathname = routerModule<{ usePathname(): string }>()?.usePathname();
   useEffect(() => {
     // An empty pathname is a route too: only a missing one means "no router here".
-    if (pathname !== undefined) addCrumb({ t: Date.now(), kind: 'screen', message: pathname });
+    if (pathname !== undefined) current.client?.screen(routeName(pathname));
   }, [pathname]);
 }
