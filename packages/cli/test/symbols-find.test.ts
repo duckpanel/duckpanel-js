@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -107,4 +107,29 @@ test('reads only the header and section metadata', ctx => {
   } finally {
     rmSync(path);
   }
+});
+
+test.skipIf(process.getuid?.() === 0)('skips unreadable files and folders and keeps searching', () => {
+  const locked = file('a', 'BSJB');
+  const folder = dirname(file('b/hidden', 'BSJB'));
+  const path = file('c', 'BSJB');
+  const modes = [locked, folder].map(p => statSync(p).mode);
+  try {
+    chmodSync(locked, 0);
+    chmodSync(folder, 0);
+    expect(findSymbolFiles([dir])).toEqual({
+      files: [{ path, kind: 'portablepdb', bytes: 4 }],
+      skipped: [locked, folder].map(path => ({ path, reason: 'not readable: EACCES' })),
+    });
+  } finally {
+    chmodSync(locked, modes[0]!);
+    chmodSync(folder, modes[1]!);
+  }
+});
+
+test('reports a file only once across overlapping paths', () => {
+  const path = file('app', 'BSJB');
+  expect(findSymbolFiles([dir, dir + '/./app']).files).toEqual([
+    { path, kind: 'portablepdb', bytes: 4 },
+  ]);
 });

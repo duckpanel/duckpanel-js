@@ -57,9 +57,23 @@ function elfReason(fd: number, header: Buffer, bytes: number): string | undefine
 
 export function findSymbolFiles(paths: string[]): Found {
   const result: Found = { files: [], skipped: [] };
-  function visit(path: string) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) throw new Refused(`path does not exist: ${path}`);
+  const seen = new Set<string>();
+  function visit(path: string, topLevel = false) {
+    const key = resolve(path);
+    if (seen.has(key)) return;
+    seen.add(key);
+    try {
+      inspect(path);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!code) throw error;
+      if (topLevel && code === 'ENOENT') throw new Refused(`path does not exist: ${path}`);
+      result.skipped.push({ path, reason: `not readable: ${code}` });
+    }
+  }
+
+  function inspect(path: string) {
+    const stat = lstatSync(path);
     if (stat.isDirectory()) {
       for (const child of readdirSync(path)) visit(join(path, child));
       return;
@@ -89,7 +103,7 @@ export function findSymbolFiles(paths: string[]): Found {
     }
   }
 
-  for (const path of paths) visit(path);
+  for (const path of paths) visit(path, true);
   const byPath = (a: { path: string }, b: { path: string }) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   result.files.sort(byPath);
   result.skipped.sort(byPath);
