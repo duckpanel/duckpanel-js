@@ -2,6 +2,8 @@
 
 The duckpanel SDK for React Native and Expo captures errors and device properties and queues events offline.
 
+The SDK shortens file paths in stack frames but sends the error message as your app wrote it, so edit `report.$error_message` in `beforeSend` to remove personal data from the message.
+
 See the [React Native conformance report for contract 1.3](../../docs/conformance/contract-1.3-react-native.txt).
 
 ## Quick start

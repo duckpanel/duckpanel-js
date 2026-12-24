@@ -144,6 +144,8 @@ The SDK reports abnormal renderer and child process exits as fatal errors with E
 
 The preload forwards renderer `error` and `unhandledrejection` events as `$error` reports. Automatic capture of isolated page errors depends on Electron's `contextBridge.executeInMainWorld`. Older versions listen in the preload world only. Call `window.duckpanel.captureError(error)` for caught errors.
 
+The SDK shortens file paths in stack frames but sends the error message as your app wrote it, so edit `report.$error_message` in `beforeSend` to remove personal data from the message.
+
 By default, the main process uses `uncaughtExceptionMonitor` to save fatal, unhandled `$error` reports synchronously for delivery on the next launch. This leaves normal crash behaviour unchanged.
 
 The client stores data under `app.getPath('userData')/duckpanel`, with one file per key named by its SHA-256 hash. If disk access fails, the client falls back to memory and unsent reports can be lost on exit.

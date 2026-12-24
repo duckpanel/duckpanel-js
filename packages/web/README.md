@@ -24,6 +24,8 @@ Call `duckpanel.screen('Checkout')` to add a screen breadcrumb and include the c
 screen on error reports. Names passed to `screen()` are sent as given, so keep IDs out
 of them. Browser navigation automatically replaces ID-like path segments with `*`.
 
+The SDK shortens file paths in stack frames but sends the error message as your app wrote it, so edit `report.$error_message` in `beforeSend` to remove personal data from the message.
+
 ## Performance
 
 ### What each kind needs
