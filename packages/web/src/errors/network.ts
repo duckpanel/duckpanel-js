@@ -1,3 +1,4 @@
+import { deviceFile } from '../../../internal/route';
 import type { Trail } from './trail';
 
 /**
@@ -15,8 +16,9 @@ export function networkCrumb(
   status: number,
 ): void {
   try {
-    const url = urlWithoutQuery(input);
-    if (url.includes('/v1/batch')) return;
+    const path = urlWithoutQuery(input);
+    if (path.includes('/v1/batch')) return;
+    const url = /^file:/i.test(path) ? (deviceFile(path) ?? '/') : path;
     const method = (init?.method ?? 'GET').toUpperCase();
     trail.add({
       t: Date.now(),

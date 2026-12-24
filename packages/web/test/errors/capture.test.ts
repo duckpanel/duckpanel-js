@@ -232,6 +232,25 @@ test('history_navigation_is_a_screen_crumb_without_query', async () => {
   expect(JSON.stringify(trail)).not.toContain('secret=1');
 });
 
+test.each([
+  ['file:///Users/x/app/data.json?q=1#part', '/data.json'],
+  [new URL('file:///Users/x/app/icon.png?q=1#part'), '/icon.png'],
+  ['file:///Users/x/app/', '/'],
+  ['/api/x?q=1', '/api/x'],
+] as const)('failed fetch of %s records %s', async (input, url) => {
+  const calls = installFetch(() => ({ ok: false, status: 500 }));
+  const client = makeClient();
+  await globalThis.fetch(input);
+  client.captureError(new Error('boom'));
+  await client.flush();
+
+  const trail = reports(calls)[0]!.$trail as Record<string, unknown>[];
+  expect(trail.find((crumb) => crumb.kind === 'network')).toMatchObject({
+    message: `GET ${url} 500`,
+    data: { url },
+  });
+});
+
 test('failed_fetch_is_a_crumb_without_query', async () => {
   const calls = installFetch(() => ({ ok: false, status: 500 }));
   const app = makeClient();

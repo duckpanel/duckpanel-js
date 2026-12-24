@@ -286,6 +286,23 @@ it('rejection becomes a report through the promise polyfill too', async () => {
   expect(sent[0]!.$fatal).toBe(false);
 });
 
+it('records only the file name for a failed file fetch', async () => {
+  const calls = installFetch(() => ({ ok: false, status: 500 }));
+  const client = init({ key: KEY, endpoint: ENDPOINT });
+  await globalThis.fetch('file:///Users/x/app/data.json?q=1#part');
+  client.captureError(new Error('boom'));
+  await client.flush();
+  client.destroy();
+
+  const url = '/data.json';
+
+  const trail = reports(calls)[0]!.$trail as Record<string, unknown>[];
+  expect(trail.find((crumb) => crumb.kind === 'network')).toMatchObject({
+    message: `GET ${url} 500`,
+    data: { url },
+  });
+});
+
 it('fetch failure is a crumb without the query string', async () => {
   const calls = installFetch(() => ({ ok: false, status: 500 }));
   const client = init({ key: KEY, endpoint: ENDPOINT });
