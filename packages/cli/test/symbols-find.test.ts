@@ -1,0 +1,110 @@
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { Refused } from '../../web/src/upload/flatten';
+import { findSymbolFiles } from '../src/symbols/find';
+
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'symbols-')); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function file(name: string, data: Buffer | string) {
+  const path = join(dir, name);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, data);
+  return path;
+}
+
+function elf(section: string, wide = true, little = true) {
+  const stride = wide ? 64 : 40;
+  const names = Buffer.from('\0.shstrtab\0' + section + '\0');
+  const start = 64 + 3 * stride;
+  const bytes = Buffer.alloc(start + names.length);
+  bytes.set([127, 69, 76, 70, wide ? 2 : 1, little ? 1 : 2]);
+  const view = new DataView(bytes.buffer);
+  function word(at: number, value: number) {
+    if (wide) view.setBigUint64(at, BigInt(value), little);
+    else view.setUint32(at, value, little);
+  }
+  word(wide ? 40 : 32, 64);
+  view.setUint16(wide ? 58 : 46, stride, little);
+  view.setUint16(wide ? 60 : 48, 3, little);
+  view.setUint16(wide ? 62 : 50, 1, little);
+  view.setUint32(64 + stride, 1, little);
+  word(64 + stride + (wide ? 24 : 16), start);
+  word(64 + stride + (wide ? 32 : 20), names.length);
+  view.setUint32(64 + 2 * stride, 11, little);
+  bytes.set(names, start);
+  return bytes;
+}
+
+test.each(['feedface','feedfacf','cefaedfe','cffaedfe','cafebabe','bebafeca'])(
+  'finds the DWARF file inside a dSYM bundle (%s)', magic => {
+    const path = file('App.dSYM/Contents/Resources/DWARF/App', Buffer.from(magic, 'hex'));
+    expect(findSymbolFiles([dir]).files).toEqual([{ path, kind: 'dsym', bytes: 4 }]);
+  });
+
+test('ignores a Mach-O outside a dSYM and a Java class', () => {
+  file('App', Buffer.from('feedface', 'hex'));
+  file('App.class', Buffer.from('cafebabe', 'hex'));
+  file('fake.pdb', 'Microsoft C/C++ MSF 7.00');
+  file('other.so', '');
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [] });
+});
+
+test.each([
+  ['.symtab', true, true], ['.debug_info', false, false],
+  ['.zdebug_info', true, false], ['.symtab', false, true],
+] as const)('finds ELF %s (64-bit %s, little endian %s)', (name, wide, little) => {
+  const data = elf(name, wide, little);
+  const path = file('lib.so', data);
+  expect(findSymbolFiles([path]).files).toEqual([{ path, kind: 'elf', bytes: data.length }]);
+});
+
+test('skips stripped and malformed ELF files in path order', () => {
+  const bad = elf('.symtab');
+  bad.writeBigUInt64LE(2n ** 60n, 40);
+  const z = file('z', bad);
+  const a = file('a', elf('.symtab.extra'));
+  expect(findSymbolFiles([z, a])).toEqual({ files: [], skipped: [
+    { path: a, reason: 'stripped: no symbols' },
+    { path: z, reason: 'not a readable ELF' },
+  ] });
+});
+
+test('finds both PDB formats by magic and sorts paths', () => {
+  const z = file('z.bin', 'BSJB');
+  const a = file('a', 'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0');
+  expect(findSymbolFiles([z, a]).files).toEqual([
+    { path: a, kind: 'pdb', bytes: 32 }, { path: z, kind: 'portablepdb', bytes: 4 },
+  ]);
+});
+
+test('does not follow symbolic links', () => {
+  const target = file('target/file', 'BSJB');
+  const link = join(dir, 'link');
+  symlinkSync(target, link);
+  symlinkSync(dirname(target), join(dir, 'folder'));
+  expect(findSymbolFiles([link, dir]).files.map(f => f.path)).toEqual([target]);
+});
+
+test('refuses a missing path', () => {
+  const missing = join(dir, 'missing');
+  expect(() => findSymbolFiles([missing])).toThrow(Refused);
+  expect(() => findSymbolFiles([missing])).toThrow(missing);
+});
+
+test('reads only the header and section metadata', ctx => {
+  const path = file('large', elf('.debug_info'));
+  const bytes = 3 * 1024 ** 3;
+  try {
+    try { truncateSync(path, bytes); } catch { return ctx.skip(); }
+    if (statSync(path).blocks * 512 >= bytes) return ctx.skip();
+    const start = performance.now();
+    expect(findSymbolFiles([path]).files).toEqual([{ path, kind: 'elf', bytes }]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  } finally {
+    rmSync(path);
+  }
+});
