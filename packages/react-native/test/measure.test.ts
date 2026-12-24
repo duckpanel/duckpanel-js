@@ -69,8 +69,8 @@ it('replaces a screen even after its frame was requested', async () => {
   expect(events).toMatchObject([{ event: '$screen_load', props: { $screen_name: 'Pay', $duration_ms: 18 } }]);
 });
 
-it('drops pending and background screens and times only the return', async () => {
-  start();
+it.each([true, false])('reports only the new screen after resume (appStart %s)', async appStart => {
+  start({ performance: { appStart } });
   AppState.emit('inactive');
   AppState.emit('active');
   expect(frames.size).toBe(0);
@@ -80,11 +80,12 @@ it('drops pending and background screens and times only the return', async () =>
   expect(frames.size).toBe(0);
   now = 90000;
   AppState.emit('active');
+  client.screen('Pay');
   now += 20;
   frame();
   vi.advanceTimersByTime(0);
   await client.flush();
-  expect(events).toMatchObject([{ event: '$app_start', props: { $start_kind: 'warm', $duration_ms: 20 } }]);
+  expect(events).toMatchObject([{ event: '$screen_load', props: { $screen_name: 'Pay', $duration_ms: 20 } }]);
 });
 
 it('ends and flushes summaries on background', async () => {
@@ -114,14 +115,12 @@ it('isolates recording failures', () => {
   const core = start();
   const fail = () => { throw Error('record'); };
   vi.spyOn(core, 'recordScreenLoad').mockImplementation(fail);
-  vi.spyOn(core, 'recordAppStart').mockImplementation(fail);
   AppState.emit('background');
   AppState.emit('active');
   client.screen('Cart');
   frame();
   vi.advanceTimersByTime(0);
   expect(core.recordScreenLoad).toHaveBeenCalledOnce();
-  expect(core.recordAppStart).toHaveBeenCalledOnce();
 });
 
 it('records nothing when opted out', async () => {

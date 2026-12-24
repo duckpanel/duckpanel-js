@@ -17,7 +17,6 @@ function safely(run: () => void) {
 export function startMeasuring(client: NativeClient) {
   let background = AppState.currentState === 'background';
   let screen: number | undefined;
-  let warm: number | undefined;
   let frame: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -43,17 +42,14 @@ export function startMeasuring(client: NativeClient) {
   function cancel() {
     if (frame !== undefined) cancelAnimationFrame(frame);
     clearTimeout(timer);
-    frame = timer = screen = warm = undefined;
+    frame = timer = screen = undefined;
   }
 
   function requestFrame() {
     if (frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      const start = warm;
-      warm = undefined;
       if (AppState.currentState !== 'active') return;
-      if (start !== undefined) safely(() => client.recordAppStart(performance.now() - start, 'warm'));
       if (screen === undefined) return;
       const named = screen;
       screen = undefined;
@@ -84,10 +80,6 @@ export function startMeasuring(client: NativeClient) {
     } else if (background) {
       background = false;
       startHeartbeat(true);
-      if (client.measures('appStart')) {
-        warm = performance.now();
-        requestFrame();
-      }
     }
   }));
 
