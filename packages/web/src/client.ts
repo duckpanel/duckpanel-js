@@ -1,4 +1,5 @@
 import { AttachmentCapture, type AttachmentOptions, type Attachments, type Held, type ScreenshotSource } from '../../internal/attachments/attachments';
+import { batchAnswer, parseWanted, putAttachment } from '../../internal/attachments/upload';
 import { LogRing } from '../../internal/attachments/log';
 import { endpointName, locationPath, routeName } from '../../internal/route';
 import { resolveEndpoint } from '../../internal/endpoint';
@@ -185,6 +186,11 @@ export class Client implements DuckpanelClient {
   onScreen?: () => void;
   private readonly capture: AttachmentCapture;
   private readonly logs = new LogRing();
+  private readonly eventIds = new WeakMap<QueuedEvent, string[]>();
+  private readonly batchIds = new Map<string, string[]>();
+  private uploadTimer?: ReturnType<typeof setTimeout>;
+  private uploading = false;
+  private generation = 0;
   private readonly held = new Map<string, Held>();
   private readonly pending = new Map<QueuedEvent, { done: Promise<void>; slots: number; finish?: () => Held[] }>();
   private screenshotSource?: ScreenshotSource;
@@ -553,11 +559,13 @@ export class Client implements DuckpanelClient {
 
   private listAttachments(event: QueuedEvent, items: Held[]): void {
     if (!items.length) return;
+    this.eventIds.set(event, items.map(item => item.id));
     event.props.$attachments = items.map(item => {
       this.held.set(item.id, item);
       return { id: item.id, kind: item.kind, bytes: item.body.length };
     });
     this.write('queue', this.queue);
+    this.uploadNext();
   }
 
   private finishPending(keepReady: boolean): void {
@@ -572,6 +580,64 @@ export class Client implements DuckpanelClient {
     this.finishPending(false);
     this.logs.clear();
     this.held.clear();
+    this.batchIds.clear();
+    this.generation++;
+    clearTimeout(this.uploadTimer);
+  }
+
+  private answerBatch(entry: OutboxEntry, text?: string): void {
+    const ids = this.batchIds.get(entry.batch_id);
+    if (!ids) return;
+    this.batchIds.delete(entry.batch_id);
+    const wanted = text && parseWanted(text);
+    for (const id of ids) {
+      const item = this.held.get(id);
+      if (!item) continue;
+      const request = wanted && wanted.find(value => value.id === id);
+      if (request) item.token = request.token;
+      else this.held.delete(id);
+    }
+    this.uploadNext();
+  }
+
+  private uploadNext(): void {
+    clearTimeout(this.uploadTimer);
+    const now = Date.now();
+    let wake = Infinity;
+    let next: Held | undefined;
+    for (const item of this.held.values()) {
+      const expires = item.capturedAt + 86400000;
+      if (expires <= now) {
+        this.held.delete(item.id);
+        continue;
+      }
+      wake = Math.min(wake, expires);
+      if (!item.token || this.uploading) continue;
+      if (item.dueAt <= now) next ??= item;
+      else wake = Math.min(wake, item.dueAt);
+    }
+    if (wake < Infinity) this.uploadTimer = setTimeout(() => this.uploadNext(), wake - now);
+    if (!next) return;
+    const item = next;
+    const generation = this.generation;
+    this.uploading = true;
+    void putAttachment(this.endpoint, this.key, item).then(result => {
+      this.uploading = false;
+      if (generation === this.generation) {
+        if (result === 'retry' && item.attempts < 4) {
+          item.dueAt = Date.now() + backoff(item.attempts++);
+        } else this.held.delete(item.id);
+      }
+      this.uploadNext();
+    });
+  }
+
+  private sendEntry(entry: OutboxEntry, beacon: boolean) {
+    const opts = {
+      beacon, requestTimeoutMs: this.requestTimeoutMs,
+      [batchAnswer]: this.batchIds.has(entry.batch_id) ? (text?: string) => this.answerBatch(entry, text) : undefined,
+    };
+    return send(this.endpoint, this.key, entry.body, opts);
   }
 
   trailSnapshot(): Crumb[] {
@@ -783,6 +849,7 @@ export class Client implements DuckpanelClient {
     const blocked = this.pending.size ? this.queue.findIndex(event => this.pending.has(event)) : -1;
     if (blocked === 0) return false;
     const events = this.queue.splice(0, blocked < 0 ? this.flushAt : Math.min(blocked, this.flushAt));
+    const ids = events.flatMap(event => this.eventIds.get(event) ?? []);
     const batch_id = this.newId();
     let body: string;
     try {
@@ -790,6 +857,7 @@ export class Client implements DuckpanelClient {
     } catch {
       // A prop JSON cannot encode (a cycle, a BigInt) must never throw into the app:
       // the batch goes unsent, and the events it held are counted as lost.
+      for (const id of ids) this.held.delete(id);
       this.dropped += events.length;
       this.write('dropped', this.dropped);
       this.write('queue', this.queue);
@@ -800,6 +868,7 @@ export class Client implements DuckpanelClient {
       this.dropped = 0;
       this.write('dropped', 0);
     }
+    if (ids.length) this.batchIds.set(batch_id, ids);
     this.outbox.push({ batch_id, body, attempts: 0, next_at: 0, count: events.length });
     this.write('queue', this.queue);
     this.write('outbox', this.outbox);
@@ -819,7 +888,7 @@ export class Client implements DuckpanelClient {
       // An opt-out followed by opt-in during the previous send invalidates this snapshot.
       if (this.destroyed || this.optedOut || !this.outbox.includes(entry)) continue;
       if (Date.now() < entry.next_at) continue;
-      const result = await send(this.endpoint, this.key, entry.body, { beacon: false, requestTimeoutMs: this.requestTimeoutMs });
+      const result = await this.sendEntry(entry, false);
       if (result !== 'retry') {
         this.remove(entry);
       } else {
@@ -875,7 +944,7 @@ export class Client implements DuckpanelClient {
     // gets a server response, so a following flush must wait for its acknowledgement.
     const native = typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function';
     for (const entry of [...this.outbox]) {
-      const pending = send(this.endpoint, this.key, entry.body, { beacon: true, requestTimeoutMs: this.requestTimeoutMs });
+      const pending = this.sendEntry(entry, true);
       if (!native) {
         this.sending = Promise.all([this.sending, pending]).then(([, result]) => {
           if (result === 'retry' || !this.outbox.includes(entry)) return;
@@ -897,11 +966,13 @@ export class Client implements DuckpanelClient {
     while (total > this.maxQueuedEvents && this.outbox.length > 0) {
       const oldest = this.outbox.shift();
       if (!oldest) break;
+      this.answerBatch(oldest);
       this.dropped += oldest.count;
       total -= oldest.count;
     }
     while (total > this.maxQueuedEvents && this.queue.length > 0) {
       const oldest = this.queue.shift()!;
+      for (const id of this.eventIds.get(oldest) ?? []) this.held.delete(id);
       this.pending.get(oldest)?.finish?.();
       this.pending.delete(oldest);
       this.dropped += 1;
