@@ -49,12 +49,11 @@ duckpanel: invalid endpoint; expected an http(s) base URL without query or fragm
 
 ## Performance
 
-Pass `performance` to `init`. Set any of `appStart`, `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
+Pass `performance` to `init`. Set any of `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
 
 - **Custom timings** use a monotonic clock. Call `time(name)` and then `timeEnd(name)` to send the elapsed time as `$timing`.
 - **Screen names** come from `useDuckpanelScreens()` with Expo Router. For other navigators such as React Navigation, call `screen(routeName(path))`.
 - **Screen load** measures from `screen(name)` to the next frame.
-- **Warm app start** measures from the moment React Native reports that the app is active again after returning from the background to the next frame. It excludes the system’s earlier work to resume the app, so warm starts read lower than in native apps.
 - **Hangs** occur when the JS thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration.
 - **Network summaries** count each call to global `fetch` (including Expo's `expo/fetch`) or `XMLHttpRequest` once.
 
@@ -72,4 +71,4 @@ When the app enters the background, the SDK closes the one-minute summary window
 
 ### What is unavailable
 
-Cold app start and frame stats need native code and will come in a later release. This release does not include hang errors with a stack, native crashes, screenshots or logs.
+A later release will use native code to measure cold and warm app starts and collect frame stats. JavaScript only learns that the app is starting or returning after the system has done most of the work, so JavaScript would report much shorter start times than native SDKs do. This release does not include hang errors with a stack, native crashes, screenshots or logs.
