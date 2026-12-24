@@ -51,12 +51,12 @@ duckpanel: invalid endpoint; expected an http(s) base URL without query or fragm
 
 Pass `performance` to `init`. Set any of `appStart`, `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
 
-- **Custom timings** use a monotonic clock. Call `time(name)` and then `timeEnd(name)` to send the elapsed time as `$timing` (not yet run on a device)
-- **Screen names** come from `useDuckpanelScreens()` with Expo Router. For other navigators such as React Navigation, call `screen(routeName(path))` (not yet run on a device)
+- **Custom timings** use a monotonic clock. Call `time(name)` and then `timeEnd(name)` to send the elapsed time as `$timing`.
+- **Screen names** come from `useDuckpanelScreens()` with Expo Router. For other navigators such as React Navigation, call `screen(routeName(path))`.
 - **Screen load** measures from `screen(name)` to the next frame (not yet run on a device)
 - **Warm app start** measures from the app's return from the background to the next frame (not yet run on a device)
-- **Hangs** occur when the JS thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration (not yet run on a device)
-- **Network summaries** count each call to global `fetch` (including Expo's `expo/fetch`) or `XMLHttpRequest` once (not yet run on a device)
+- **Hangs** occur when the JS thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration.
+- **Network summaries** count each call to global `fetch` (including Expo's `expo/fetch`) or `XMLHttpRequest` once.
 
 ### Hangs
 
