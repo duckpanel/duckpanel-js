@@ -3,3 +3,19 @@
   window.duckpanel.track('from_renderer');
   throw new Error('renderer failure');
 </script>
+<p>Home</p>
+<script type="module">
+  import { measureNetwork } from '/renderer.js';
+
+  window.runMeasurements = async () => {
+    await measureNetwork();
+    window.duckpanel.screen('Home');
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    await frame();
+    const end = performance.now() + 700;
+    while (performance.now() < end) {}
+    await fetch('/api/orders/42?token=x');
+    await frame();
+  };
+</script>

@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { buffer } from 'node:stream/consumers';
@@ -12,8 +12,17 @@ const executable: string = createRequire(import.meta.url)('electron');
 
 it('sends main and renderer events as one user and quits unaided', async () => {
   const fixture = realpathSync('test/e2e/main.cjs');
-  const events: { event: string; distinct_id: string }[] = [];
+  const events: { event: string; distinct_id: string; props: Record<string, unknown> }[] = [];
   const server = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      if (req.url === '/page.html') {
+        return res.writeHead(200, { 'Content-Type': 'text/html' }).end(readFileSync('test/e2e/page.html'));
+      }
+      if (/^\/[\w-]+\.js$/.test(req.url!)) {
+        return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(readFileSync('dist' + req.url));
+      }
+      return res.writeHead(204).end();
+    }
     const body = await buffer(req);
     const batch = JSON.parse((body[0] === 0x1f ? gunzipSync(body) : body).toString());
     for (const event of batch.events) events.push({ ...event, sdk: batch.sdk.name });
@@ -35,8 +44,30 @@ it('sends main and renderer events as one user and quits unaided', async () => {
         expect.objectContaining({ distinct_id: 'u1', sdk: 'electron' }),
       ]);
     }
+    const props = (name: string) => events.filter(e => e.event === name).map(e => e.props);
+    expect(props('$screen_load')).toContainEqual(expect.objectContaining({ $screen_name: 'Home' }));
+    expect(props('$hang').find(p => p.$screen_name === 'Home')?.$duration_ms).toBeGreaterThanOrEqual(500);
+    expect(props('$web_vitals')).toMatchObject([{ $page: '/page.html', $fcp_ms: expect.any(Number) }]);
+    const starts = props('$app_start');
+    expect(starts).toMatchObject([{ $start_kind: 'cold' }]);
+    expect(starts[0]!.$duration_ms).toBeGreaterThan(0);
+    expect(starts[0]!.$duration_ms).toBeLessThan(60_000);
+    const host = `127.0.0.1:${address.port}`;
+    expect(props('$network_stats').map(p => p.$endpoint)).toEqual(expect.arrayContaining([
+      `${host}/api/orders/*`, `${host}/main/*`,
+    ]));
     expect(events.filter(e => e.event === '$error')).toMatchObject([
       { props: { $error_message: 'renderer failure' } },
+      { props: {
+        $error_type: 'killed', $mechanism: 'exit', $fatal: true,
+        $error_message: 'renderer process gone: killed',
+      } },
+      { props: {
+        $error_type: 'Hang', $mechanism: 'hang', $fatal: false,
+        $frames: expect.arrayContaining([expect.objectContaining({
+          function: 'blockMain', file: expect.stringMatching(/main\.cjs$/), in_app: true,
+        })]),
+      } },
     ]);
   } finally {
     server.close();
