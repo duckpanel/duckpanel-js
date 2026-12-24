@@ -65,7 +65,7 @@ The [Svelte package](packages/svelte/README.md) (`npm i @duckpanel/svelte @duckp
 
 The [Angular package](packages/angular/README.md) (`npm i @duckpanel/angular @duckpanel/web`) provides `provideDuckpanel()`, `inject(DUCKPANEL)` and component error reporting.
 
-The [React Native SDK](packages/react-native/README.md) (`npm i @duckpanel/react-native`) tracks events and errors in React Native and Expo apps.
+The [React Native SDK](packages/react-native/README.md) (`npm i @duckpanel/react-native`) tracks events and errors in React Native and Expo apps. It measures [screen loads, warm starts, JS-thread hangs and network requests](packages/react-native/README.md#performance). See the [React Native report](docs/conformance/contract-1.3-react-native.txt).
 
 The [Electron SDK](packages/electron/README.md) (`npm i @duckpanel/electron`) shares one identity and event queue across the main process and all windows. It measures [cold starts, screen loads, web vitals, hangs and network requests](packages/electron/README.md#performance). See the [Electron report](docs/conformance/contract-1.3-electron.txt).
 

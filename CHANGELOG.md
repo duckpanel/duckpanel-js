@@ -7,6 +7,8 @@
 - In React Native, an explicit `appVersion` now takes precedence over the device's version.
 - In React Native, `useDuckpanelScreens()` now sets the current screen using a normalised route name.
 - React Native now exports `routeName` to normalise route names.
+- React Native now reports custom timings, screen loads, warm app starts, JS-thread hangs and network summaries.
+- React Native now closes the one-minute network summary window and flushes queued events when the app enters the background.
 
 - Electron renderers now expose `screen`, `time`, `timeEnd` and `routeName` on `window.duckpanel`.
 - Electron now measures cold app starts, screen loads, web vitals and hangs. Set `hangErrorMs` to control when the watchdog captures the main thread's stack for a hang error.

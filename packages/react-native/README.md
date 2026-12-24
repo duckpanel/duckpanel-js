@@ -2,6 +2,8 @@
 
 The duckpanel SDK for React Native and Expo captures errors and device properties and queues events offline.
 
+See the [React Native conformance report for contract 1.3](../../docs/conformance/contract-1.3-react-native.txt).
+
 ## Quick start
 
 ```sh
@@ -44,3 +46,30 @@ after this warning.
 ```text
 duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment
 ```
+
+## Performance
+
+Pass `performance` to `init`. Set any of `appStart`, `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
+
+- **Custom timings** use a monotonic clock. Call `time(name)` and then `timeEnd(name)` to send the elapsed time as `$timing` (not yet run on a device)
+- **Screen names** come from `useDuckpanelScreens()` with Expo Router. For other navigators such as React Navigation, call `screen(routeName(path))` (not yet run on a device)
+- **Screen load** measures from `screen(name)` to the next frame (not yet run on a device)
+- **Warm app start** measures from the app's return from the background to the next frame (not yet run on a device)
+- **Hangs** occur when the JS thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration (not yet run on a device)
+- **Network summaries** count each call to global `fetch` (including Expo's `expo/fetch`) or `XMLHttpRequest` once (not yet run on a device)
+
+### Hangs
+
+The SDK ignores time in the background and the first tick after the app returns. In development builds it also ignores hangs while a debugger is attached. Detecting hangs on the UI (main) thread needs native code and will come in a later release.
+
+### Network
+
+The SDK never counts its own requests or requests with relative URLs. A fetch library that opens an XMLHttpRequest asynchronously after `fetch()` returns can cause the SDK to count a request twice.
+
+Pass `networkName(url, method, name)` to `init`. Return a new name to rename the endpoint or `null` to drop the request.
+
+When the app enters the background, the SDK closes the one-minute summary window and flushes queued events.
+
+### What is unavailable
+
+Cold app start and frame stats need native code and will come in a later release. This release does not include hang errors with a stack, native crashes, screenshots or logs.
