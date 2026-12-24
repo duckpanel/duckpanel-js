@@ -11,6 +11,19 @@ globalThis.ErrorUtils = {
 globalThis.__DEV__ = true;
 
 let frameTime = 0;
+// Drive only the heartbeat manually. The client still owns its real flush timer.
+const { setInterval, clearInterval } = globalThis;
+let heartbeat;
+globalThis.setInterval = (callback, delay, ...args) => {
+  if (delay !== 100) return setInterval(callback, delay, ...args);
+  heartbeat = callback;
+  return callback;
+};
+globalThis.clearInterval = id => {
+  if (id === heartbeat) heartbeat = undefined;
+  else clearInterval(id);
+};
+
 let frameId = 0;
 const frames = new Map();
 performance.now = () => frameTime;
@@ -32,7 +45,7 @@ send({
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
-      'screen_load', 'lifecycle'
+      'hangs', 'screen_load', 'lifecycle'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -73,6 +86,10 @@ async function execute(command) {
     case 'screen':
       screenName = command.name;
       return sdk.screen(screenName);
+    case 'perf_hang':
+      frameTime += command.duration_ms + 100;
+      heartbeat?.();
+      return;
     case 'perf_screen': {
       // Repeated loads can target the same screen without another screen command.
       if (!frames.size && screenName) sdk.screen(screenName);

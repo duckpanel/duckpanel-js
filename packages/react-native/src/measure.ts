@@ -1,6 +1,8 @@
 import { AppState } from 'react-native';
 import { Client } from '../../web/src/client';
 
+declare const __DEV__: boolean | undefined;
+
 export class NativeClient extends Client {
   background() {
     this.endSummary();
@@ -18,6 +20,25 @@ export function startMeasuring(client: NativeClient) {
   let warm: number | undefined;
   let frame: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  function startHeartbeat(resuming: boolean) {
+    if (!client.measures('hangs')) return;
+    let previous = resuming ? undefined : performance.now();
+    heartbeat = setInterval(() => safely(() => {
+      const now = performance.now();
+      const late = previous === undefined ? 0 : now - previous - 100;
+      previous = now;
+      if (late < 250) return;
+      const globals = globalThis as { __DEBUGGER_SESSION_OBSERVER__?: { hasActiveSession: boolean } };
+      if (typeof __DEV__ !== 'undefined' && __DEV__ &&
+          globals.__DEBUGGER_SESSION_OBSERVER__?.hasActiveSession === true) return;
+      client.recordHang(late);
+    }), 100);
+  }
+
+  if (!background) startHeartbeat(false);
 
   function cancel() {
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -56,10 +77,13 @@ export function startMeasuring(client: NativeClient) {
       cancel();
       if (state === 'background') {
         background = true;
+        clearInterval(heartbeat);
+        heartbeat = undefined;
         client.background();
       }
     } else if (background) {
       background = false;
+      startHeartbeat(true);
       if (client.measures('appStart')) {
         warm = performance.now();
         requestFrame();
@@ -69,6 +93,7 @@ export function startMeasuring(client: NativeClient) {
 
   return () => {
     subscription.remove();
+    clearInterval(heartbeat);
     client.onScreen = undefined;
     cancel();
   };

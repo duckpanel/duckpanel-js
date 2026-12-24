@@ -14,7 +14,7 @@ beforeEach(() => {
   AppState.currentState = 'active';
   now = 0;
   let id = 0;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('requestAnimationFrame', vi.fn((fn) => { frames.set(++id, fn); return id; }));
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
@@ -144,5 +144,67 @@ it.each([true, false])('removes hooks on destroy (frame fired %s)', fired => {
   expect(listeners.size).toBe(0);
   expect(core.onScreen).toBeUndefined();
   expect(frames.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+function tick(late: number) {
+  now += 100 + late;
+  vi.advanceTimersByTime(100);
+}
+
+it('reports JS lateness on the current screen', async () => {
+  start();
+  client.screen('Cart');
+  tick(800);
+  await client.flush();
+  expect(events).toMatchObject([{ event: '$hang', props: { $duration_ms: 800, $screen_name: 'Cart' } }]);
+});
+
+it.each([[499, undefined], [800, 1000]] as const)('ignores %i ms below threshold %s', async (late, hangThresholdMs) => {
+  start({ hangThresholdMs });
+  tick(late);
+  await client.flush();
+  expect(events).toEqual([]);
+});
+
+it('stops in background and rebases on the first tick back', () => {
+  const record = vi.spyOn(start(), 'recordHang');
+  const running = vi.getTimerCount();
+  AppState.emit('background');
+  expect(vi.getTimerCount()).toBe(running - 1);
+  now += 90000;
+  AppState.emit('active');
+  tick(90000);
+  expect(record).not.toHaveBeenCalled();
+  tick(800);
+  expect(record).toHaveBeenCalledWith(800);
+});
+
+it('checks the development debugger session at each late tick', async () => {
+  vi.stubGlobal('__DEV__', true);
+  const observer = { hasActiveSession: false };
+  vi.stubGlobal('__DEBUGGER_SESSION_OBSERVER__', observer);
+  start();
+  observer.hasActiveSession = true;
+  tick(800);
+  await client.flush();
+  expect(events).toEqual([]);
+  observer.hasActiveSession = false;
+  tick(800);
+  await client.flush();
+  expect(events).toMatchObject([{ event: '$hang', props: { $duration_ms: 800 } }]);
+});
+
+it('installs no heartbeat when hangs are disabled', () => {
+  const intervals = vi.spyOn(globalThis, 'setInterval');
+  start({ performance: { hangs: false } });
+  expect(intervals).not.toHaveBeenCalledWith(expect.any(Function), 100);
+});
+
+it('isolates hang recording failures and clears timers on destroy', () => {
+  const record = vi.spyOn(start(), 'recordHang').mockImplementation(() => { throw Error('record'); });
+  expect(() => tick(800)).not.toThrow();
+  expect(record).toHaveBeenCalledOnce();
+  client.destroy();
   expect(vi.getTimerCount()).toBe(0);
 });
