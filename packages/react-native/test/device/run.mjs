@@ -25,6 +25,14 @@ import { gunzipSync } from 'node:zlib';
 
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
 const SCENARIOS = {
+  appstart: (events) => {
+    const starts = events.filter(e => e.event === '$app_start');
+    return [
+      ['exactly one cold start', starts.filter(e => e.props?.$start_kind === 'cold').length === 1],
+      ['warm start after return', starts.some(e => e.props?.$start_kind === 'warm')],
+      ['durations within bounds', starts.every(e => e.props?.$duration_ms > 0 && e.props.$duration_ms < 60000)],
+    ];
+  },
   native: (events) => [
     ['DuckpanelNative started', events.some(e => e.event === 'native version' && e.props?.started === true)],
     ['DuckpanelNative.version() returned a version', events.some(e =>
@@ -90,6 +98,24 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 
+async function returnToApp(udid) {
+  const deadline = Date.now() + WAIT_MS;
+  while (!events.some(e => e.event === 'device scenario' && e.props?.scenario === 'appstart')) {
+    if (Date.now() >= deadline) throw new Error('appstart launch timed out');
+    await sleep(250);
+  }
+  await sleep(2000);
+  if (udid) {
+    run('xcrun', ['simctl', 'launch', udid, 'com.apple.Preferences']);
+    await sleep(3000);
+    run('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
+  } else {
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+    await sleep(3000);
+    adb('shell', 'am', 'start', '-W', '-n', `${BUNDLE_ID}/.MainActivity`);
+  }
+}
+
 async function waitFor(name) {
   const deadline = Date.now() + WAIT_MS;
   let checks;
@@ -149,6 +175,7 @@ try {
         console.log(`ios ${name}`);
         events.length = 0;
         run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
+        if (name === 'appstart') await returnToApp(udid);
         if (!(await waitFor(name))) failed++;
       }
     } else {
@@ -172,6 +199,7 @@ try {
         events.length = 0;
         run(adbPath, ['-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
+        if (name === 'appstart') await returnToApp();
         if (!(await waitFor(name))) failed++;
       }
     }

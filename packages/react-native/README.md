@@ -87,4 +87,8 @@ When the app enters the background, the SDK closes the one-minute summary window
 
 ### What is unavailable
 
-A later release will use native code to measure cold and warm app starts and collect frame stats. JavaScript only learns that the app is starting or returning after the system has done most of the work, so JavaScript would report much shorter start times than native SDKs do. This release does not include hang errors with a stack, native crashes, screenshots or native device logs.
+With the native module installed, `$app_start` measures cold starts from process start to the first native frame and warm starts from foreground entry to the next native frame. Initialise early. A late initialisation can miss the cold start. Set `performance: { appStart: false }` to disable both. Expo Go cannot load the native module.
+
+In React Native the first native frame usually shows the splash screen or native root view. The first screen’s `$screen_load` runs from the `screen()` call to the next frame. Neither metric measures the time from launch to the first JavaScript screen.
+
+Frame stats, UI-thread hang errors with a stack, native crashes, screenshots and native device logs are planned for a later release.

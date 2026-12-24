@@ -25,6 +25,8 @@ export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
 /** The web SDK's client, plus what only a phone can do. */
 export interface DuckpanelReactNativeClient extends DuckpanelClient {
   /** @internal */
+  recordAppStart(ms: number, kind: 'cold' | 'warm'): void;
+  /** @internal */
   recordLog(line: string): void;
   /** Reports an error the app caught itself, as handled. */
   captureError(err: unknown, context?: Record<string, unknown>): void;
@@ -82,7 +84,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
-  const native = nativeHooks(client.nativeOptions());
+  const native = nativeHooks(client);
   if (!client.hasOptedOut()) native.start();
   const stopMeasuring = startMeasuring(client);
   const capture = startCapture({
@@ -97,6 +99,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   void client.flush();
 
   const active: DuckpanelReactNativeClient = {
+    recordAppStart: (ms, kind) => client.recordAppStart(ms, kind),
     recordLog: (line) => client.recordLog(line),
     time: (name) => client.time(name),
     screen: (name) => client.screen(name),

@@ -70,3 +70,32 @@ it.each([
   expect(kvStore.dump()).toContain('still working');
   client.destroy();
 });
+
+it('queues one app start per native event and detaches between consent periods', () => {
+  const remove = vi.fn();
+  const addListener = vi.fn((_name: string, _receive: (event: { ms: number; kind: string }) => void) => ({ remove }));
+  install(() => ({ start: vi.fn(), stop: vi.fn(), addListener }));
+  const client = init(options);
+  expect(addListener).toHaveBeenCalledWith('start', expect.any(Function));
+  addListener.mock.calls[0]![1]({ ms: 321, kind: 'cold' });
+  expect(kvStore.dump().match(/\$app_start/g)).toHaveLength(1);
+  expect(kvStore.dump()).toContain('"$duration_ms":321');
+  expect(kvStore.dump()).toContain('"$start_kind":"cold"');
+  client.optOut();
+  expect(remove).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(addListener).toHaveBeenCalledTimes(2);
+  addListener.mock.calls[1]![1]({ ms: 24, kind: 'warm' });
+  expect(kvStore.dump()).toContain('"$start_kind":"warm"');
+  client.destroy();
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
+it('disables native start measurement and subscription together', () => {
+  const native = { start: vi.fn(), stop: vi.fn(), addListener: vi.fn() };
+  install(() => native);
+  init({ ...options, performance: { hangs: false, appStart: false } });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ appStart: false }));
+  expect(native.addListener).not.toHaveBeenCalled();
+  expect(kvStore.dump()).not.toContain('$app_start');
+});

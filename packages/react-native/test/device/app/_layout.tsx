@@ -9,6 +9,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 /** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
 const scenarios: Record<string, () => void> = {
+  appstart: () => {},
   native: () => {
     let version: string | undefined;
     let started = false;
@@ -34,7 +35,7 @@ async function scenarioName(): Promise<string | undefined> {
   return url ? /[?&]scenario=([^&#]+)/.exec(url)?.[1] : undefined;
 }
 
-duckpanel.init({ key: 'device-test', endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT });
+duckpanel.init({ key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT });
 void scenarioName().then((name) => {
   if (!name) return;
   scenarios[name]?.();
