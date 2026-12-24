@@ -10,7 +10,7 @@ import { expoStorage } from './storage';
 
 declare const __DEV__: boolean | undefined;
 
-export interface InitOptions extends Omit<WebInitOptions, 'captureErrors' | 'release'> {
+export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
   /** `development` in a dev build (`__DEV__`) and `production` otherwise, unless set here. */
   environment?: 'production' | 'development';
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
@@ -69,6 +69,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
 
   const capture = startCapture({
     client,
+    release: opts.release,
     environment: environment(opts.environment),
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,

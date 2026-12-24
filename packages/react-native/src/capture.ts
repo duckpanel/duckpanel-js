@@ -11,6 +11,7 @@ export type { BeforeSend };
 export interface CaptureOptions {
   /** The web SDK's client: the queue, the outbox and the trail are its own. */
   client: DuckpanelClient;
+  release?: string;
   environment: 'production' | 'development';
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
   captureConsole?: boolean;
@@ -82,7 +83,7 @@ export function startCapture(opts: CaptureOptions): Capture {
         trail: snapshot(),
         context,
         debugId: text(device.$debug_id),
-        release: text(device.$release),
+        release: opts.release ?? text(device.$release),
         updateId: text(device.$update_id),
         environment: opts.environment,
       });

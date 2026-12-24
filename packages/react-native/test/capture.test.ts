@@ -418,3 +418,12 @@ it('timings include only performance device properties and the session', async (
     $device_model: 'Pixel 7', $app_version: '1.4.2',
   });
 });
+
+it('uses an explicit release on error reports', async () => {
+  const calls = installFetch(() => ({ ok: true, status: 200 }));
+  const client = init({ key: KEY, endpoint: ENDPOINT, release: '1.2.3+4' });
+  client.captureError(new Error('boom'));
+  await client.flush();
+  client.destroy();
+  expect(reports(calls)[0]!.$release).toBe('1.2.3+4');
+});
