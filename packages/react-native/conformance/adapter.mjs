@@ -57,7 +57,7 @@ globalThis.cancelAnimationFrame = id => frames.delete(id);
 register('./loader.mjs', import.meta.url);
 const sdk = await import('../dist/index.js');
 
-const send = message => console.log(JSON.stringify(message));
+const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 send({
   hello: {
     sdk: 'react-native',
@@ -66,7 +66,7 @@ send({
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
-      'hangs', 'screen_load', 'lifecycle', 'network'
+      'hangs', 'screen_load', 'lifecycle', 'network', 'logs'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -75,6 +75,14 @@ send({
 });
 
 console.warn = (...args) => send({ warning: args.join(' ') });
+
+function testAttachment({ kind, screenName, errorType, handled, fatal, lines }) {
+  if (kind === 'screenshot') return false;
+  lines.splice(0, lines.length, JSON.stringify({
+    kind, screen_name: screenName, error_type: errorType, handled, fatal, count: lines.length,
+  }));
+  return true;
+}
 
 function camelOptions(options = {}) {
   return Object.fromEntries(Object.entries(options).map(([key, value]) => [
@@ -95,6 +103,7 @@ async function execute(command) {
       client = sdk.init({
         clock: () => now,
         ...camelOptions(options),
+        ...(options?.before_attachment === 'test' && { beforeAttachment: testAttachment }),
         ...(options?.network_name === 'test' && {
           networkName(url, method, name) {
             if (url.includes('/drop/')) return null;
@@ -103,6 +112,9 @@ async function execute(command) {
         }),
         key: command.key,
       });
+      return;
+    case 'attachment_source':
+      for (const line of command.log ?? []) client.recordLog(line);
       return;
     case 'clock':
       now += command.advance_ms;
@@ -155,7 +167,7 @@ async function execute(command) {
     case 'has_opted_out': return sdk.hasOptedOut();
     case 'capture_error':
       if (!command.unhandled) return sdk.captureError(command.message, command.context);
-      globalThis.ErrorUtils.getGlobalHandler()(new Error(command.message), true);
+      globalThis.ErrorUtils.getGlobalHandler()(new Error(command.message), false);
       return;
     case 'flush': return sdk.flush();
     case 'close': return client?.destroy();

@@ -1,5 +1,6 @@
 export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
+import { wrapConsole } from '../../web/src/console-log';
 import { NativeClient, startMeasuring } from './measure';
 import { type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOptions } from '../../web/src/client';
 import { type BeforeSend, startCapture } from './capture';
@@ -22,6 +23,8 @@ export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
 
 /** The web SDK's client, plus what only a phone can do. */
 export interface DuckpanelReactNativeClient extends DuckpanelClient {
+  /** @internal */
+  recordLog(line: string): void;
   /** Reports an error the app caught itself, as handled. */
   captureError(err: unknown, context?: Record<string, unknown>): void;
   /** Stops the timers and puts back the handler, `fetch` and `console` the SDK wrapped. */
@@ -74,6 +77,10 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   // Everything the app can read about its own phone, as super properties.
   client.register(device);
 
+  if (opts.attachScreenshot === true) {
+    console.warn('duckpanel: screenshots need the native module, which this version does not include');
+  }
+  const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
   const stopMeasuring = startMeasuring(client);
   const capture = startCapture({
     client,
@@ -87,6 +94,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   void client.flush();
 
   const active: DuckpanelReactNativeClient = {
+    recordLog: (line) => client.recordLog(line),
     time: (name) => client.time(name),
     screen: (name) => client.screen(name),
     timeEnd: (name, props) => client.timeEnd(name, props),
@@ -127,6 +135,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
       delete current.client;
       stopMeasuring();
       capture.stop();
+      restoreConsole?.();
       client.destroy();
     },
   };

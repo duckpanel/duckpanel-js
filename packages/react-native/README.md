@@ -49,6 +49,20 @@ after this warning.
 duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment
 ```
 
+## Logs on error reports
+
+When you enable logs, your app's own console text leaves the device as written, so use `beforeAttachment` to edit personal data before upload even though the server makes a best-effort attempt to remove secrets. Edit `info.lines` and return `true` synchronously to keep the edited log, or return `false` to drop it.
+
+Both switches are off by default. Set `attachLogs: true` in `init` and enable **Accept device logs** in the project. Logs accompany unhandled non-fatal exceptions by default. Set `attachOn: 'all'` to include handled exceptions. Fatal reports (`$fatal: true`) carry no attachments.
+
+The SDK wraps JavaScript's `console.log`, `info`, `warn`, `error` and `debug`, including SDK warnings. It skips `table`, `dir`, `trace`, `group` and native device logs. DevTools may show the SDK wrapper as the source line.
+
+Each call produces one line with an ISO timestamp, level and space-separated arguments. Newlines become literal `\n`. The SDK keeps the latest 500 lines in memory, up to 2,048 UTF-8 bytes each, and drops the oldest lines to fit 256 KiB before gzip. Reset and opt-out clear the log.
+
+## Screenshots
+
+Screenshots require a native module that this version does not include. Setting `attachScreenshot: true` warns once and attaches no screenshot.
+
 ## Performance
 
 Pass `performance` to `init`. Set any of `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
@@ -73,4 +87,4 @@ When the app enters the background, the SDK closes the one-minute summary window
 
 ### What is unavailable
 
-A later release will use native code to measure cold and warm app starts and collect frame stats. JavaScript only learns that the app is starting or returning after the system has done most of the work, so JavaScript would report much shorter start times than native SDKs do. This release does not include hang errors with a stack, native crashes, screenshots or logs.
+A later release will use native code to measure cold and warm app starts and collect frame stats. JavaScript only learns that the app is starting or returning after the system has done most of the work, so JavaScript would report much shorter start times than native SDKs do. This release does not include hang errors with a stack, native crashes, screenshots or native device logs.
