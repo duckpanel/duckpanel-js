@@ -6,6 +6,7 @@ import { type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOpt
 import { type BeforeSend, startCapture } from './capture';
 import { current } from './current';
 import { deviceProps } from './device';
+import { nativeHooks } from './native';
 import { newId } from './ids';
 import { installWebGlobals } from './shim';
 import { expoStorage } from './storage';
@@ -81,6 +82,8 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
+  const native = nativeHooks(opts);
+  if (!client.hasOptedOut()) native.start();
   const stopMeasuring = startMeasuring(client);
   const capture = startCapture({
     client,
@@ -118,11 +121,14 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     },
     // The phone capture keeps its own crumbs, so clear them on both transitions.
     optOut: () => {
+      if (current.client === active && !client.hasOptedOut()) native.stop();
       client.optOut();
       capture.reset();
     },
     optIn: () => {
+      const restart = current.client === active && client.hasOptedOut();
       client.optIn();
+      if (restart) native.start();
       // An opted-out start dropped the device properties registered at init.
       client.register(appProps());
       capture.reset();
@@ -133,6 +139,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     destroy: () => {
       if (current.client !== active) return;
       delete current.client;
+      if (!client.hasOptedOut()) native.stop();
       stopMeasuring();
       capture.stop();
       restoreConsole?.();

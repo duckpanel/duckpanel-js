@@ -25,6 +25,10 @@ import { gunzipSync } from 'node:zlib';
 
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
 const SCENARIOS = {
+  native: (events) => [
+    ['DuckpanelNative.version() returned a version', events.some(e =>
+      e.event === 'native version' && typeof e.props?.version === 'string' && e.props.version.length > 0)],
+  ],
   // The app starts with the package installed and no native feature: it identifies and tracks.
   start: (events, name) => [
     ['$identify sent', events.some(e => e.event === '$identify' && e.distinct_id === 'device-user')],

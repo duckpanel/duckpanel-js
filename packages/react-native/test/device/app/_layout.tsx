@@ -1,5 +1,6 @@
 // The fixture app's layout as the device runner builds it: it starts the SDK at load, against
 // the runner's capture server, and plays the scenario named in the launch argument.
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Stack } from 'expo-router';
 import { Linking, Platform, Settings } from 'react-native';
 import * as duckpanel from '@duckpanel/react-native';
@@ -8,6 +9,15 @@ declare const process: { env: Record<string, string | undefined> };
 
 /** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
 const scenarios: Record<string, () => void> = {
+  native: () => {
+    let version: string | undefined;
+    try {
+      version = requireOptionalNativeModule<{ version(): string }>('DuckpanelNative')?.version();
+    } catch {
+      // Send a failed result so the runner can distinguish it from a launch timeout.
+    }
+    duckpanel.track('native version', { version: version ?? '' });
+  },
   // The app starts with the package installed and no native feature enabled.
   start: () => {
     duckpanel.identify('device-user');

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["DuckpanelNativeModule"] },
+  "android": { "modules": ["io.duckpanel.rn.DuckpanelNativeModule"] }
+}
