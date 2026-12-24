@@ -26,7 +26,7 @@ for i in "${!runtimes[@]}"; do
 done
 
 (cd packages/electron && npm run build) >&2
-node "$contract/dist/cli.js" --adapter "node packages/electron/conformance/adapter.mjs" | tee docs/conformance/contract-1.3-electron.txt
+node "$contract/dist/cli.js" --adapter "node packages/electron/conformance/adapter.mjs" | tee docs/conformance/contract-1.3-electron.txt || result=1
 for attempt in {0..50}; do
   leaked=$(ps -axo pid=,command= | awk 'index($0, ENVIRON["PWD"] "/") && /workerd/')
   [[ -z "$leaked" ]] && break
