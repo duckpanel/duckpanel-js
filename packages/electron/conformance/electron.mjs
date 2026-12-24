@@ -16,6 +16,8 @@ export const ipcMain = Object.assign(new EventEmitter(), {
 });
 
 export const webContents = { getAllWebContents: () => [] };
+export const BrowserWindow = { getFocusedWindow: () => null };
+export const nativeImage = {};
 
 export const screen = {
   getPrimaryDisplay: () => ({ size: { width: 1280, height: 720 } }),
