@@ -291,3 +291,33 @@ it('ends the network summary before flushing on quit', async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(batches()[0].events[0].event).toBe('$network_stats');
 });
+
+it.each(['missing main handler', 'throwing observer'])('still exposes duckpanel with a %s', async failure => {
+  vi.stubGlobal('window', new EventTarget());
+  const observe = vi.fn(() => { throw new Error('paint unsupported'); });
+  vi.stubGlobal('PerformanceObserver', class { observe = observe; });
+  if (failure === 'throwing observer') client = init(options);
+  else expect(handlers.has('duckpanel:call')).toBe(false);
+
+  api = {};
+  expect(exposeDuckpanel).not.toThrow();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(api.track).toBeTypeOf('function');
+  expect(observe).toHaveBeenCalledTimes(failure === 'throwing observer' ? 1 : 0);
+});
+
+it('records only one cold start across destroy and reinitialization', async () => {
+  vi.resetModules();
+  const { init } = await import('../src/main');
+  vi.stubGlobal('process', Object.assign(Object.create(process), { getCreationTime: () => 1000 }));
+  client = init(options);
+  handlers.get('duckpanel:call')!({}, { method: 'appStarted', args: [1812] });
+  await client.flush();
+  expect(batches()[0].events[0].event).toBe('$app_start');
+  client.destroy();
+
+  client = init(options);
+  handlers.get('duckpanel:call')!({}, { method: 'appStarted', args: [2000] });
+  await client.flush();
+  expect(send).toHaveBeenCalledOnce();
+});
