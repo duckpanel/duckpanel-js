@@ -52,7 +52,7 @@ PASS C-PLAT-4
 PASS C-PLAT-5
 PASS C-PLAT-6
 PASS C-PLAT-7
-SKIP C-PLAT-8 missing capability lifecycle
+PASS C-PLAT-8
 SKIP C-PLAT-9 missing capability beacon
 PASS C-PLAT-10
 PASS C-PLAT-13
@@ -60,7 +60,7 @@ PASS C-PLAT-14
 PASS C-TIME-1
 PASS C-TIME-2
 PASS C-TIME-3
-SKIP C-PERF-1 missing capability app_start
+PASS C-PERF-1
 PASS C-PERF-2
 PASS C-PERF-5
 SKIP C-PERF-3 missing capability frames
