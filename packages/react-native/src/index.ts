@@ -1,6 +1,6 @@
 export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
-import { Client, type DuckpanelClient, type InitOptions as WebInitOptions } from '../../web/src/client';
+import { Client, type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOptions } from '../../web/src/client';
 import { type BeforeSend, startCapture } from './capture';
 import { current } from './current';
 import { deviceProps } from './device';
@@ -123,6 +123,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     destroy: () => {
       if (current.client !== active) return;
       delete current.client;
+      warned.clear();
       capture.stop();
       client.destroy();
     },
@@ -137,10 +138,85 @@ export { deviceProps, debugId } from './device';
 export { expoStorage } from './storage';
 export { useDuckpanelScreens } from './screens';
 export type { KeyValueStorage } from '../../web/src/storage';
-export type { DuckpanelClient } from '../../web/src/client';
+export type { DuckpanelClient, TrackOptions } from '../../web/src/client';
 
 /** A dev build counts as `development`: a report from a phone at a desk is not a production one. */
 function environment(chosen: 'production' | 'development' | undefined): 'production' | 'development' {
   if (chosen) return chosen;
   return typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production';
+}
+
+const warned = new Set<string>();
+
+function active(call: string): DuckpanelReactNativeClient | undefined {
+  if (current.client) return current.client;
+  if (!warned.has(call)) {
+    warned.add(call);
+    console.warn(`duckpanel: ${call} before init is ignored`);
+  }
+}
+
+export function screen(name: string): void {
+  active('screen')?.screen(name);
+}
+
+export function time(name: string): void {
+  active('time')?.time(name);
+}
+
+export function timeEnd(name: string, props?: Record<string, unknown>): void {
+  active('timeEnd')?.timeEnd(name, props);
+}
+
+export function track(
+  event: string,
+  props?: Record<string, unknown>,
+  options?: TrackOptions,
+): void {
+  active('track')?.track(event, props, options);
+}
+
+/** Reports an error the app caught itself, as handled. */
+export function captureError(err: unknown, context?: Record<string, unknown>): void {
+  active('captureError')?.captureError(err, context);
+}
+
+export function register(props: Record<string, unknown>): void {
+  active('register')?.register(props);
+}
+
+export function identify(userId: string): void {
+  active('identify')?.identify(userId);
+}
+
+export function setUserProperties(props: Record<string, unknown>): void {
+  active('setUserProperties')?.setUserProperties(props);
+}
+
+export function setUserPropertiesOnce(props: Record<string, unknown>): void {
+  active('setUserPropertiesOnce')?.setUserPropertiesOnce(props);
+}
+
+export function incrementUserProperty(name: string, by = 1): void {
+  active('incrementUserProperty')?.incrementUserProperty(name, by);
+}
+
+export function reset(): void {
+  active('reset')?.reset();
+}
+
+export function flush(): Promise<void> {
+  return active('flush')?.flush() ?? Promise.resolve();
+}
+
+export function optOut(): void {
+  active('optOut')?.optOut();
+}
+
+export function optIn(): void {
+  active('optIn')?.optIn();
+}
+
+export function hasOptedOut(): boolean {
+  return active('hasOptedOut')?.hasOptedOut() ?? false;
 }

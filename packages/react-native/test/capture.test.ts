@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as duckpanel from '../src/index';
 import { init } from '../src/index';
 import { kvStore } from './mocks/expo-sqlite-kv-store';
 import { installModules, restoreModules } from './mocks/modules';
@@ -447,4 +448,37 @@ it('keeps an explicit app version on events and timings across reset and opt-in'
   const events = sentEvents(calls);
   expect(events.map(e => e.event)).toEqual(['initial', '$timing', 'reset', '$timing', 'opt-in', '$timing']);
   for (const event of events) expect(event.props).toMatchObject({ $app_version: '1.2.3' });
+});
+
+it('module calls warn once per method without a client and forward while active', async () => {
+  const calls = installFetch(() => ({ ok: true, status: 200 }));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    duckpanel.track('early');
+    duckpanel.track('early again');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('duckpanel: track before init is ignored');
+    expect(duckpanel.hasOptedOut()).toBe(false);
+    await expect(duckpanel.flush()).resolves.toBeUndefined();
+    expect(calls).toHaveLength(0);
+
+    const client = init({ key: KEY, endpoint: ENDPOINT });
+    try {
+      duckpanel.register({ tier: 'gold' });
+      duckpanel.track('ready', { count: 2 });
+      await duckpanel.flush();
+      expect(sentEvents(calls)).toMatchObject([{ event: 'ready', props: { tier: 'gold', count: 2 } }]);
+      duckpanel.optOut();
+      expect(client.hasOptedOut()).toBe(true);
+      duckpanel.optIn();
+      expect(duckpanel.hasOptedOut()).toBe(false);
+    } finally {
+      client.destroy();
+    }
+
+    warn.mockClear();
+    duckpanel.track('late');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('duckpanel: track before init is ignored');
+  } finally {
+    warn.mockRestore();
+  }
 });

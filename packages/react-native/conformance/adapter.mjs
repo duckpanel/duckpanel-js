@@ -58,31 +58,31 @@ async function execute(command) {
     case 'background':
       AppState.emit('change', 'background');
       return;
-    case 'screen': return client.screen(command.name);
+    case 'screen': return sdk.screen(command.name);
     case 'time':
-      client.time(command.name);
+      sdk.time(command.name);
       return;
-    case 'time_end': return client.timeEnd(command.name, props);
-    case 'route': return client.screen(sdk.routeName(command.path));
-    case 'track': return client.track(command.event, props, camelOptions(options));
-    case 'identify': return client.identify(command.user_id);
-    case 'set': return client.setUserProperties(props);
-    case 'set_once': return client.setUserPropertiesOnce(props);
+    case 'time_end': return sdk.timeEnd(command.name, props);
+    case 'route': return sdk.screen(sdk.routeName(command.path));
+    case 'track': return sdk.track(command.event, props, camelOptions(options));
+    case 'identify': return sdk.identify(command.user_id);
+    case 'set': return sdk.setUserProperties(props);
+    case 'set_once': return sdk.setUserPropertiesOnce(props);
     case 'add': {
       const entries = Object.entries(props);
       if (entries.length !== 1) throw new Error('React Native increments one property per call');
-      return client.incrementUserProperty(...entries[0]);
+      return sdk.incrementUserProperty(...entries[0]);
     }
-    case 'register': return client.register(props);
-    case 'reset': return client.reset();
-    case 'opt_out': return client.optOut();
-    case 'opt_in': return client.optIn();
-    case 'has_opted_out': return client.hasOptedOut();
+    case 'register': return sdk.register(props);
+    case 'reset': return sdk.reset();
+    case 'opt_out': return sdk.optOut();
+    case 'opt_in': return sdk.optIn();
+    case 'has_opted_out': return sdk.hasOptedOut();
     case 'capture_error':
-      if (!command.unhandled) return client.captureError(command.message, command.context);
+      if (!command.unhandled) return sdk.captureError(command.message, command.context);
       globalThis.ErrorUtils.getGlobalHandler()(new Error(command.message), true);
       return;
-    case 'flush': return client.flush();
+    case 'flush': return sdk.flush();
     case 'close': return client?.destroy();
     case 'endpoint_name': return sdk.endpointName(command.url);
     case 'route_name': return sdk.routeName(command.route);

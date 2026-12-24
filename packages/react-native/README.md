@@ -14,6 +14,7 @@ Replace `PROJECT_KEY` with your project key.
 import * as duckpanel from '@duckpanel/react-native'
 
 duckpanel.init({ key: 'PROJECT_KEY' })
+duckpanel.track('App opened')
 ```
 
 With just the project key, the SDK sends events to `https://ingest.duckpanel.io`.
