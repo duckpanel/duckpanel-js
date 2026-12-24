@@ -1,4 +1,3 @@
-import { AppState } from 'react-native';
 import type { Client } from '../../web/src/client';
 import { measureXHR } from '../../web/src/perf';
 import { Limiter, limitKey } from '../../web/src/errors/limiter';
@@ -164,11 +163,11 @@ export function startCapture(opts: CaptureOptions): Capture {
   const network = client.measures('network');
   let depth = 0;
   const stopXHR = network && typeof XMLHttpRequest !== 'undefined'
-    ? measureXHR(client, () => depth > 0 || AppState.currentState === 'background') : undefined;
+    ? measureXHR(client, () => depth > 0) : undefined;
   const realFetch = globalThis.fetch;
   const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     let start: number | undefined;
-    if (network && AppState.currentState !== 'background') {
+    if (network) {
       try { start = performance.now(); } catch { /* No clock available. */ }
     }
     function record(status?: number) {

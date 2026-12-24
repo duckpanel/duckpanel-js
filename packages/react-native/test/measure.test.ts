@@ -308,9 +308,10 @@ it('isolates recording errors from fetch results', async () => {
   expect(record).toHaveBeenCalledTimes(2);
 });
 
-it('ignores network calls in the background', async () => {
+it('counts calls finishing in the background in a new summary window', async () => {
   network(false);
   start();
+  await fetch(api);
   const pending = fetch(api);
   AppState.emit('background');
   await pending;
@@ -318,5 +319,8 @@ it('ignores network calls in the background', async () => {
   request(api);
   await next;
   AppState.emit('active');
-  expect(await summaries()).toEqual([]);
+  expect(await summaries()).toMatchObject([
+    { event: '$network_stats', props: { $buckets: once, $failed: 1 } },
+    { event: '$network_stats', props: { $buckets: [3, ...once.slice(1)], $failed: 2 } },
+  ]);
 });
