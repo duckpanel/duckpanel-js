@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'network',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -44,6 +44,12 @@ async function execute(command) {
       client = sdk.init({
         clock: () => now,
         ...camelOptions(options),
+        ...(options?.network_name === 'test' && {
+          networkName(url, method, name) {
+            if (url.includes('/drop/')) return null;
+            return url.includes('/rename/') ? 'renamed' : name;
+          },
+        }),
         key: command.key,
         storageDir: process.env.DUCKPANEL_CONFORMANCE_STATE_DIR,
       });
@@ -51,6 +57,9 @@ async function execute(command) {
     case 'clock':
       now += command.advance_ms;
       client.checkDue();
+      return;
+    case 'perf_calls':
+      for (const call of command.calls) client.recordRequest(call.url, call.method, call.duration_ms, call.status);
       return;
     case 'perf_start': return client.recordAppStart(command.duration_ms, command.kind);
     case 'perf_screen': return ipcMain.handler({}, { method: 'recordScreenLoad', args: [command.duration_ms] });

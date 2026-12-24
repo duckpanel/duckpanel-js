@@ -8,6 +8,10 @@
       "import": "./dist/main.js",
       "require": "./dist/main.cjs"
     },
+    "./renderer": {
+      "import": "./dist/renderer.js",
+      "require": "./dist/renderer.cjs"
+    },
     "./preload": {
       "import": "./dist/preload.js",
       "require": "./dist/preload.cjs"

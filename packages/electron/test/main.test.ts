@@ -1,5 +1,7 @@
+import { hasSubscribers } from 'node:diagnostics_channel';
+import { createServer, get } from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
@@ -147,12 +149,14 @@ it('forwards the public methods and returns main process answers', async () => {
   bridge();
   const props = { color: 'blue' };
   const calls = {
+    recordRequest: [options.endpoint, 'GET', 10, 200],
     screen: ['Cart'], time: ['load'], timeEnd: ['load'],
     track: ['open', props], identify: ['42'], register: [props], setUserProperties: [props],
     setUserPropertiesOnce: [props], incrementUserProperty: ['opens', 2], reset: [],
     optIn: [], optOut: [], captureError: [new TypeError('oops'), props],
   };
-  expect(Object.keys(api).sort()).toEqual([...Object.keys(calls), 'flush', 'hasOptedOut', 'routeName'].sort());
+  expect(Object.keys(api).sort()).toEqual([...Object.keys(calls), 'flush', 'hasOptedOut', 'measuring', 'routeName'].sort());
+  await expect(api.measuring!()).resolves.toMatchObject({ network: true });
   for (const [key, args] of Object.entries(calls)) {
     const spy = vi.spyOn(client, key as keyof typeof calls).mockImplementation(() => {});
     await api[key]!(...args);
@@ -595,4 +599,68 @@ it('clears a watchdog stack when the gap reaches threshold but lateness does not
   vi.advanceTimersByTime(100);
   expect(existsSync(dir + '/duckpanel/hang.json')).toBe(false);
   expect(events()).toEqual([]);
+});
+
+it('summarizes main network calls and isolates recording failures', async () => {
+  const server = createServer((req, res) => res.writeHead(req.url === '/busy' ? 503 : 200).end());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const host = '127.0.0.1:' + (server.address() as { port: number }).port;
+  const base = 'http://' + host;
+  client = init({ ...options, endpoint: base + '/sdk' });
+  try {
+    await fetch(base + '/items/42', { method: 'POST' });
+    await fetch(base + '/sdk/v1/batch');
+    const [response] = await once(get(base + '/busy'), 'response');
+    response.resume();
+    expect(response.statusCode).toBe(503);
+    const spy = vi.spyOn(client, 'recordRequest').mockImplementation(() => { throw Error(); });
+    expect((await fetch(base + '/ok')).status).toBe(200);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+  await expect(fetch(base + '/offline')).rejects.toThrow();
+  app.emit('before-quit', { preventDefault });
+  await vi.waitFor(() => expect(batches()).toHaveLength(1));
+  expect(batches()[0].events).toMatchObject([
+    { event: '$network_stats', props: { $endpoint: host + '/items/*', $method: 'POST', $failed: 0 } },
+    { event: '$network_stats', props: { $endpoint: host + '/busy', $method: 'GET', $failed: 1 } },
+    { event: '$network_stats', props: { $endpoint: host + '/offline', $method: 'GET', $failed: 1 } },
+  ]);
+});
+
+it('subscribes to network diagnostics only while measuring', () => {
+  const subscribed = () => hasSubscribers('http.client.response.finish');
+  for (const config of [{ performance: { network: false } }, { performanceSampleRate: 0 }, {}]) {
+    client = init({ ...options, ...config });
+    expect(subscribed()).toBe(!Object.keys(config).length);
+    client.destroy();
+    expect(subscribed()).toBe(false);
+  }
+});
+
+it('forwards renderer network calls and preserves fetch results', async () => {
+  const { measureNetwork } = await import('../src/renderer');
+  const recordRequest = vi.fn();
+  const measuring = vi.fn().mockResolvedValueOnce({ network: false }).mockResolvedValue({ network: true });
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { duckpanel: { measuring, recordRequest } }));
+  vi.stubGlobal('location', new URL(options.endpoint));
+  const response = new Response();
+  const error = Error();
+  const original = vi.fn().mockResolvedValueOnce(response).mockRejectedValueOnce(error);
+  vi.stubGlobal('fetch', original);
+  (await measureNetwork())();
+  expect(fetch).toBe(original);
+  const stop = await measureNetwork();
+  const init = { method: 'POST' };
+  expect(await fetch('/items', init)).toBe(response);
+  expect(original).toHaveBeenCalledWith('/items', init);
+  expect(recordRequest).toHaveBeenCalledWith(location.origin + '/items', 'POST', expect.any(Number), 200);
+  recordRequest.mockImplementation(() => { throw Error(); });
+  await expect(fetch('/offline')).rejects.toBe(error);
+  stop();
+  expect(fetch).toBe(original);
 });

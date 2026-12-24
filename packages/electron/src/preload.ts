@@ -88,7 +88,11 @@ export function exposeDuckpanel() {
     const result = invoke(method, ...args);
     if (method === 'hasOptedOut' || method === 'flush') return result;
   }]));
-  contextBridge.exposeInMainWorld('duckpanel', { ...api, routeName });
+  contextBridge.exposeInMainWorld('duckpanel', {
+    ...api, routeName,
+    measuring: () => invoke('measuring'),
+    recordRequest: (...args: Parameters<Client['recordRequest']>) => void invoke('recordRequest', ...args),
+  });
   // With context isolation, uncaught page errors don't reach the preload world.
   if (contextBridge.executeInMainWorld) {
     contextBridge.executeInMainWorld({

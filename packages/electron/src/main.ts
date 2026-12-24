@@ -7,6 +7,7 @@ import { app, ipcMain, screen } from 'electron';
 import { Client, type InitOptions as WebOptions, type TrackOptions } from '../../web/src/client';
 import { startCapture } from '../../web/src/errors/capture';
 import { channel, methods, vitalsChannel } from './bridge';
+import { measureMainNetwork } from './network';
 import { fileStorage } from './storage';
 
 export { routeName } from '../../internal/route';
@@ -109,6 +110,10 @@ export function init(options: InitOptions): Client {
         frames: instance.measures('frames'),
         network: instance.measures('network'),
       };
+    }
+    if (payload?.method === 'recordRequest') {
+      const [url, method, ms, status] = payload.args;
+      return instance.recordRequest(url, method, ms, status);
     }
     if (payload?.method === 'recordHang') return instance.recordHang(payload.args?.[0]);
     if (payload?.method === 'recordScreenLoad') return instance.recordScreenLoad(payload.args?.[0]);
@@ -235,8 +240,10 @@ export function init(options: InitOptions): Client {
     }
   }
   app.once('before-quit', beforeQuit);
+  const stopNetwork = instance.measures('network') ? measureMainNetwork(instance) : undefined;
   const destroy = instance.destroy.bind(instance);
   instance.destroy = () => {
+    stopNetwork?.();
     clearInterval(heartbeat);
     void worker?.terminate();
     worker = undefined;

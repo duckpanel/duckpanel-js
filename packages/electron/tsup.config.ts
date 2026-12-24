@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/main.ts', 'src/preload.ts', 'src/watchdog.ts'],
+  entry: ['src/main.ts', 'src/preload.ts', 'src/watchdog.ts', 'src/renderer.ts'],
   format: ['esm', 'cjs'],
   clean: true,
   shims: true,
