@@ -1601,3 +1601,35 @@ test.each([{ performance: { network: false } }, { performanceSampleRate: 0 }, { 
     expect(await stats()).toEqual([]);
   },
 );
+
+test.each([0, 1])('cold start includes only performance properties at sample rate %i', async rate => {
+  const fetch = stubFetch();
+  const autoProps = { $platform: 'linux', $os: 'linux', $os_version: '6', $device_model: 'desktop', $app_version: '1' };
+  const client = makeClient({ performanceSampleRate: rate, autoProps });
+  client.register({ extra: true });
+  client.recordAppStart(812, 'cold');
+  await client.flush();
+  expect((await bodies(fetch))[0].events).toEqual([expect.objectContaining({
+    event: '$app_start',
+    props: { ...autoProps, $session_id: expect.any(String), $duration_ms: 812, $start_kind: 'cold' },
+  })]);
+});
+
+test('drops late, invalid, opted-out and disabled starts', async () => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  client.recordAppStart(60001, 'cold');
+  client.recordAppStart(-1, 'cold');
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn).toHaveBeenCalledWith('duckpanel: invalid performance duration');
+  await client.flush();
+  client.optOut();
+  client.recordAppStart(812, 'cold');
+  client.optIn();
+  await client.flush();
+  const disabled = makeClient({ performance: { appStart: false } });
+  disabled.recordAppStart(812, 'cold');
+  await disabled.flush();
+  expect(fetch).not.toHaveBeenCalled();
+});

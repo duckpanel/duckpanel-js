@@ -21,6 +21,25 @@ export function exposeDuckpanel() {
     }
   }
 
+  async function observeStart() {
+    try {
+      const kinds = await ipcRenderer.invoke(channel, { method: 'measuring', args: [] });
+      if (!kinds?.appStart || typeof PerformanceObserver === 'undefined') return;
+      let sent = false;
+      const observer = new PerformanceObserver(list => {
+        const entry = list.getEntries()[0];
+        if (!entry || sent) return;
+        sent = true;
+        observer.disconnect();
+        void invoke('appStarted', performance.timeOrigin + entry.startTime);
+      });
+      observer.observe({ type: 'paint', buffered: true });
+    } catch {
+      // Main may not be initialized, or paint observation may be unavailable.
+    }
+  }
+  void observeStart();
+
   const api = Object.fromEntries(methods.map(method => [method, (...args: unknown[]) => {
     const result = invoke(method, ...args);
     if (method === 'hasOptedOut' || method === 'flush') return result;

@@ -235,3 +235,59 @@ it('keeps display props on events and out of event crumbs', async () => {
   const crumb = error.props.$trail.find((entry: { kind: string }) => entry.kind === 'event');
   expect(crumb.data).toEqual({ index: 2 });
 });
+
+it.each([true, false])('observes only the first buffered paint when appStart is %s', async appStart => {
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  let paint!: () => void;
+  vi.stubGlobal('PerformanceObserver', class {
+    constructor(callback: Function) {
+      paint = () => callback({ getEntries: () => [{ startTime: 12 }, { startTime: 25 }] });
+    }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  client = init({ ...options, performance: { appStart } });
+  vi.stubGlobal('window', new EventTarget());
+  const original = handlers.get('duckpanel:call')!;
+  const handler = vi.fn((...args: unknown[]) => original(...args));
+  handlers.set('duckpanel:call', handler);
+  exposeDuckpanel();
+  await new Promise(resolve => setImmediate(resolve));
+  if (!appStart) {
+    expect(observe).not.toHaveBeenCalled();
+    return;
+  }
+  expect(observe).toHaveBeenCalledWith({ type: 'paint', buffered: true });
+  handler.mockClear();
+  paint();
+  paint();
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(handler).toHaveBeenCalledOnce();
+  expect(handler).toHaveBeenCalledWith({}, { method: 'appStarted', args: [performance.timeOrigin + 12] });
+});
+
+it.each([[1000, true], [null, true], [1000, false]] as const)(
+  'records one launch with creation time %s and appStart %s', async (created, appStart) => {
+    vi.resetModules();
+    const { init } = await import('../src/main');
+    vi.stubGlobal('process', Object.assign(Object.create(process), { getCreationTime: () => created }));
+    client = init({ ...options, performance: { appStart } });
+    for (const wall of [1812, 2000]) handlers.get('duckpanel:call')!({}, { method: 'appStarted', args: [wall] });
+    await client.flush();
+    if (created && appStart) {
+      expect(batches()[0].events).toEqual([expect.objectContaining({
+        event: '$app_start', props: expect.objectContaining({ $duration_ms: 812, $start_kind: 'cold' }),
+      })]);
+    } else expect(send).not.toHaveBeenCalled();
+  },
+);
+
+it('ends the network summary before flushing on quit', async () => {
+  vi.useFakeTimers();
+  client = init(options);
+  client.recordCall('/orders', 'GET', 42, false);
+  app.emit('before-quit', { preventDefault });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(batches()[0].events[0].event).toBe('$network_stats');
+});

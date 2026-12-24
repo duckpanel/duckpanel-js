@@ -305,6 +305,18 @@ export class Client implements DuckpanelClient {
   }
 
   /** @internal */
+  recordAppStart(ms: number, kind: 'cold' | 'warm'): void {
+    if (this.optedOut || this.destroyed || !this.measures('appStart')) return;
+    const duration = Math.round(ms);
+    if (!Number.isFinite(duration) || duration < 0) {
+      console.warn('duckpanel: invalid performance duration');
+      return;
+    }
+    if (duration > 60000) return;
+    this.queuePerformance('$app_start', { $duration_ms: duration, $start_kind: kind });
+  }
+
+  /** @internal */
   recordScreenLoad(ms: number): void {
     if (this.optedOut || this.destroyed || !this.screenName || !this.measures('screenLoad')) return;
     const duration = Math.round(ms);
@@ -456,7 +468,7 @@ export class Client implements DuckpanelClient {
     this.summaryTimer = undefined;
   }
 
-  private endSummary(): void {
+  protected endSummary(): void {
     const summary = this.summary;
     if (!summary) return;
     this.clearSummary();
@@ -464,7 +476,7 @@ export class Client implements DuckpanelClient {
     for (const stats of summary.calls.values()) this.queuePerformance('$network_stats', stats);
   }
 
-  private queuePerformance(
+  protected queuePerformance(
     event: string,
     fields: Record<string, unknown>,
     caller: Record<string, unknown> = {},

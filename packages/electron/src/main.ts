@@ -30,6 +30,10 @@ function displayProps() {
 }
 
 class ElectronClient extends Client {
+  finishSummary() {
+    this.endSummary();
+  }
+
   override track(event: string, props?: Record<string, unknown>, options?: TrackOptions) {
     Object.assign(this.auto, displayProps());
     super.track(event, props, options);
@@ -41,6 +45,7 @@ class ElectronClient extends Client {
   }
 }
 
+let started = false;
 let client: Client | undefined;
 
 export function init(options: InitOptions): Client {
@@ -65,6 +70,24 @@ export function init(options: InitOptions): Client {
   if (instance.isDestroyed) return instance;
   let warned = false;
   ipcMain.handle(channel, (_, payload) => {
+    if (payload?.method === 'measuring') {
+      return {
+        appStart: instance.measures('appStart'),
+        screenLoad: instance.measures('screenLoad'),
+        webVitals: instance.measures('webVitals'),
+        hangs: instance.measures('hangs'),
+        frames: instance.measures('frames'),
+        network: instance.measures('network'),
+      };
+    }
+    if (payload?.method === 'appStarted') {
+      const wall = payload.args?.[0];
+      if (started || !instance.measures('appStart') || typeof wall !== 'number') return;
+      started = true;
+      const created = process.getCreationTime?.();
+      if (created != null) instance.recordAppStart(wall - created, 'cold');
+      return;
+    }
     const method = methods.find(name => name === payload?.method);
     if (!method) {
       if (!warned) console.warn('duckpanel: unknown renderer method');
@@ -110,6 +133,7 @@ export function init(options: InitOptions): Client {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, 3000); });
     try {
+      instance.finishSummary();
       await Promise.race([instance.flush(), deadline]);
     } catch {
       // A failed flush must still let the app quit.

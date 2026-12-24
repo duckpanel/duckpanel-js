@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -51,6 +51,7 @@ async function execute(command) {
       now += command.advance_ms;
       client.checkDue();
       return;
+    case 'perf_start': return client.recordAppStart(command.duration_ms, command.kind);
     case 'screen': return client.screen(command.name);
     case 'time':
       client.time(command.name);
