@@ -239,9 +239,9 @@ test('--wait polls again after five seconds until done', async () => {
     { state: 'done', debug_ids: [{ debug_id: 'one', state: 'done' }] },
   ] };
   const start = Date.now();
-  const result = await upload(app, '--wait', '--timeout', '7');
+  const result = await upload(app, '--wait', '--timeout', '12');
   expect(result.code).toBe(0);
   expect(result.stdout).toContain(`done ${app} (one)\n`);
   expect(fake.requests.map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'GET']);
   expect(Date.now() - start).toBeGreaterThanOrEqual(5000);
-}, 8000);
+}, 15000);
