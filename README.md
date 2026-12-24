@@ -67,7 +67,7 @@ The [Angular package](packages/angular/README.md) (`npm i @duckpanel/angular @du
 
 The [React Native SDK](packages/react-native/README.md) (`npm i @duckpanel/react-native`) tracks events and errors in React Native and Expo apps.
 
-The [Electron SDK](packages/electron/README.md) (`npm i @duckpanel/electron`) shares one identity and event queue across the main process and all windows.
+The [Electron SDK](packages/electron/README.md) (`npm i @duckpanel/electron`) shares one identity and event queue across the main process and all windows. It measures [cold starts, screen loads, web vitals, hangs and network requests](packages/electron/README.md#performance). See the [Electron report](docs/conformance/contract-1.3-electron.txt).
 
 Call `init` once on web and React Native. A second `init` is ignored with a warning. The first settings stand.
 

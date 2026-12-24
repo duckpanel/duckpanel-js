@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Electron renderers now expose `screen`, `time`, `timeEnd` and `routeName` on `window.duckpanel`.
+- Electron now measures cold app starts, screen loads, web vitals and hangs. Set `hangErrorMs` to control when the watchdog captures the main thread's stack for a hang error.
+- Electron now measures network requests in the main process. In renderers, call `measureNetwork()` from `@duckpanel/electron/renderer` once per page.
+- Electron now reports abnormal renderer and child process exits as errors, including `OutOfMemory` for `oom`.
+- Electron display properties no longer appear in event breadcrumbs.
+
 - Server crash reports from `captureErrors` now send `$fatal: false` when another `uncaughtException` or `unhandledRejection` listener keeps the process alive, and always on Deno, where another listener may cancel the event.
 - Added `time(name, distinctId)` to the server SDK for custom timings. Call `timer.end(props?)` to send the result.
 - The web SDK now reports `$screen_load`, `$web_vitals`, `$network_stats` and `$hang` (Chromium only). Use `networkName` to group or omit requests and `hangThresholdMs` to set the hang threshold.

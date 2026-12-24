@@ -2,6 +2,8 @@
 
 Requires Electron 30 or later. All windows share one identity, consent setting and event queue.
 
+See the [Electron conformance report for contract 1.3](../../docs/conformance/contract-1.3-electron.txt).
+
 ## Install
 
 ```sh
@@ -35,6 +37,8 @@ app.whenReady().then(() => {
 })
 ```
 
+If you bundle the main process, keep `@duckpanel/electron` external. The hang watchdog runs from its own file. If it cannot load, the SDK still measures hang durations but cannot report hang errors.
+
 ## Preload
 
 Bundle this entry into `preload.cjs` for each window. Include the SDK in the bundle and leave `electron` external so the sandboxed preload can load it. Keep context isolation on and Node integration off.
@@ -59,10 +63,12 @@ Pass values Electron can clone. Only `flush()` and `hasOptedOut()` return promis
 import type { init } from '@duckpanel/electron/main'
 
 type RendererClient = Pick<ReturnType<typeof init>,
+  | 'screen' | 'time' | 'timeEnd'
   | 'track' | 'identify' | 'register' | 'setUserProperties'
   | 'setUserPropertiesOnce' | 'incrementUserProperty' | 'reset'
   | 'optIn' | 'optOut' | 'flush' | 'captureError'
 > & {
+  routeName(path: string): string
   hasOptedOut(): Promise<boolean | undefined>
 }
 
@@ -72,6 +78,67 @@ declare global {
   }
 }
 ```
+
+## Screens
+
+Electron has no automatic route source. Call `screen(name)` when the screen changes. The SDK sends the name as given. For paths, use `routeName(path)` to remove queries and fragments and replace ID-like segments with `*`.
+
+```js
+const { screen, routeName } = window.duckpanel
+screen(routeName('/orders/77?tab=items')) // /orders/*
+```
+
+In the main process, import `routeName` from `@duckpanel/electron/main` and call `client.screen(name)`.
+
+## Custom timings
+
+Call `time(name)` and `timeEnd(name, props?)` on the main client or the renderer bridge to send a `$timing` event with the elapsed milliseconds. Starting the same timer again restarts it.
+
+```js
+window.duckpanel.time('export')
+await exportDocument()
+window.duckpanel.timeEnd('export', { format: 'pdf' })
+```
+
+## Performance
+
+Pass `performance` to `init` in the main process. Set any of `appStart`, `screenLoad`, `webVitals`, `hangs` or `network` to `false` to disable it, for example `performance: { hangs: false }`. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
+
+- **Cold app start** measures from main process startup to the first renderer's first paint. Call `init` before opening any windows.
+- **Screen load** measures from a renderer's `screen()` call to just after the next paint on a visible page.
+- **Web vitals** come from the preload. It sends available metrics once per page load when the page first becomes hidden or the user leaves it. On `file:` pages, the normalised path in `$page` can include a local username.
+
+### Hangs
+
+The SDK measures delays in the main process heartbeat and long tasks in renderers. Set `hangThresholdMs` to change the minimum duration for a `$hang` event (default 500 ms, minimum 250 ms).
+
+After `hangErrorMs` (default 2,000 ms), a watchdog tries to save the main thread's stack. The SDK raises lower values to `hangThresholdMs`. With a saved stack, the SDK reports a `Hang` error on recovery or a fatal error on the next launch if the app exited during the hang. Renderer long tasks give durations only.
+
+### Network
+
+The main process measures Node's `fetch`, `http` and `https` automatically. To measure renderer `fetch` and `XMLHttpRequest` calls, run this once per page in the renderer before making requests:
+
+```js
+import { measureNetwork } from '@duckpanel/electron/renderer'
+
+await measureNetwork()
+```
+
+The SDK excludes its own requests and Electron's `net` module. It never reads bodies. The only header it reads is `Host` when needed to build the request address.
+
+Network summaries group requests by endpoint and HTTP method. To customise grouping, pass `networkName(url, method, name)` to `init`. It receives the absolute URL, uppercase method and default endpoint name. Return a non-empty name without sensitive data or `null` to omit the request.
+
+### What is unavailable
+
+| Measurement | Why |
+| --- | --- |
+| Frame stats | Web views lack consistent frame timings across engines. |
+| Warm app start | Desktop apps have no standard background state to return from. |
+| Native crash dumps | The SDK uses Electron's process exit notifications, which provide no dump. |
+
+## Process gone
+
+When a renderer or child process ends abnormally, the SDK reports a fatal error with Electron's reason and no stack. An `oom` reason becomes `OutOfMemory`. The SDK skips clean exits and stops sending these reports once it has saved the main process's own crash report in the same run.
 
 ## Errors, storage and quit
 
