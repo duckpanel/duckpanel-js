@@ -347,3 +347,20 @@ test('both help screens list the Dart map option', async () => {
   expect((await run(['--help'])).stdout).toContain(flag);
   expect((await upload('--help')).stdout).toContain(flag);
 });
+
+test('the token is never printed on the Dart map path', async () => {
+  dart();
+  const map = join(dir, token + '.json');
+  const label = join(dir, '[redacted].json');
+  writeFileSync(map, mapData);
+  options.states = { [token + '.json']: { state: 'done' }, App: { state: 'done' }, 'a.symbols': { state: 'done' } };
+  const result = await upload(dir, flag, map, '--wait', '--timeout', '2');
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain('uploaded ' + label + ' for build ' + id);
+  expect(result.stdout).toContain('done ' + label + ' for build ' + id);
+
+  writeFileSync(map, '{}');
+  const refused = await upload(dir, flag, map);
+  expect(refused.code).toBe(2);
+  expect(refused.stderr).toContain(label + ' is not a Dart obfuscation map');
+});
