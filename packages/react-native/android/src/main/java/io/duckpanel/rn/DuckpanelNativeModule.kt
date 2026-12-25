@@ -5,10 +5,13 @@ import android.app.ActivityManager
 import android.app.Application
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.view.FrameMetrics
 import android.view.ViewTreeObserver
+import android.view.Window
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -17,13 +20,36 @@ class DuckpanelNativeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DuckpanelNative")
-    Events("start")
+    Events("start", "frames")
+
+    Function("blockFrameForTest") { ->
+      runCatching {
+        Handler(Looper.getMainLooper()).post {
+          runCatching {
+            val view = appContext.currentActivity?.window?.decorView ?: return@post
+            // Draw once first, then block inside a frame that will actually render.
+            view.postOnAnimation {
+              runCatching {
+                view.invalidate()
+                view.postOnAnimation {
+                  runCatching {
+                    view.invalidate()
+                    SystemClock.sleep(720)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      Unit
+    }
 
     Function("version") { -> "1" }
     Function("started") { -> isStarted }
     Function("start") { options: Map<String, Any?> ->
       isStarted = true
-      measure(options["appStart"] == true)
+      measure(options["appStart"] == true, options["frames"] == true)
     }
     Function("stop") { -> stop() }
     OnDestroy { stop() }
@@ -31,12 +57,21 @@ class DuckpanelNativeModule : Module() {
 
   private fun stop() {
     isStarted = false
-    measure(false)
+    measure(false, false)
   }
 
-  private fun measure(enabled: Boolean) {
+  private fun measure(enabled: Boolean, frames: Boolean) {
     runCatching {
       Handler(Looper.getMainLooper()).post {
+        runCatching {
+          if (frames) {
+            Frames.enable { batch ->
+              runCatching { sendEvent("frames", mapOf("durations" to batch)) }
+            }
+          } else {
+            Frames.enable(null)
+          }
+        }
         runCatching {
           if (enabled) {
             AppStarts.enable { ms, kind -> runCatching { sendEvent("start", mapOf("ms" to ms, "kind" to kind)) } }
@@ -133,6 +168,7 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
   }
 
   override fun onActivityStopped(activity: Activity) {
+    Frames.pause(activity)
     runCatching {
       if (!visible.remove(System.identityHashCode(activity)) || visible.isNotEmpty()) return
       // Left before the first frame: neither start is counted.
@@ -145,8 +181,73 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
   }
 
   override fun onActivityCreated(activity: Activity, state: Bundle?) {}
-  override fun onActivityResumed(activity: Activity) {}
-  override fun onActivityPaused(activity: Activity) {}
-  override fun onActivityDestroyed(activity: Activity) {}
+  override fun onActivityResumed(activity: Activity) = Frames.resume(activity)
+  override fun onActivityPaused(activity: Activity) = Frames.pause(activity)
+  override fun onActivityDestroyed(activity: Activity) = Frames.pause(activity)
   override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+}
+
+// MIT License
+// Lifecycle changes run on main. Each window owns a separate worker and batch.
+private object Frames {
+  private var resumed: Activity? = null
+  private var emit: ((List<Double>) -> Unit)? = null
+  private var detach: (() -> Unit)? = null
+
+  fun enable(send: ((List<Double>) -> Unit)?) {
+    emit = send
+    resumed?.let { resume(it) }
+  }
+
+  fun pause(activity: Activity) {
+    if (activity !== resumed) return
+    resumed = null
+    detach?.invoke()
+    detach = null
+  }
+
+  fun resume(activity: Activity) {
+    resumed?.let { pause(it) }
+    resumed = activity
+    val send = emit ?: return
+    runCatching {
+      val window = activity.window
+      val thread = HandlerThread("duckpanel-frames")
+      val batch = mutableListOf<Double>()
+      var first = true
+      val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+        runCatching {
+          if (first) {
+            first = false
+          } else {
+            val ns = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (ns >= 0) batch.add(ns / 1e6)
+          }
+          Unit
+        }
+      }
+      detach = {
+        runCatching { window.removeOnFrameMetricsAvailableListener(listener) }
+        runCatching { thread.quit() }
+        Unit
+      }
+      thread.start()
+      val handler = Handler(thread.looper)
+      window.addOnFrameMetricsAvailableListener(listener, handler)
+      handler.postDelayed(object : Runnable {
+        override fun run() {
+          runCatching {
+            if (batch.isNotEmpty()) {
+              send(batch.toList())
+              batch.clear()
+            }
+            handler.postDelayed(this, 1000)
+          }
+        }
+      }, 1000)
+    }.onFailure {
+      detach?.invoke()
+      detach = null
+    }
+  }
 }

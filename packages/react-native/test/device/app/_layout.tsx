@@ -9,6 +9,13 @@ declare const process: { env: Record<string, string | undefined> };
 
 /** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
 const scenarios: Record<string, () => void> = {
+  frames: async () => {
+    const native = requireOptionalNativeModule<{ blockFrameForTest(): void }>('DuckpanelNative');
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    duckpanel.screen('Frame test');
+    native?.blockFrameForTest();
+    await new Promise(resolve => setTimeout(resolve, 2500));
+  },
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
   latestart: () => {},
@@ -42,7 +49,7 @@ void scenarioName().then(async (name) => {
   if (name === 'latestart') await new Promise(resolve => setTimeout(resolve, 3000));
   duckpanel.init({ key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT });
   if (!name) return;
-  scenarios[name]?.();
+  await scenarios[name]?.();
   duckpanel.track('device scenario', { scenario: name, known: name in scenarios });
   return duckpanel.flush();
 });

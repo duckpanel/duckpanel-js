@@ -6,14 +6,25 @@ public class DuckpanelNativeModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("DuckpanelNative")
-    Events("start")
+    Events("start", "frames")
+
+    Function("blockFrameForTest") {
+      DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.72) }
+    }
 
     Function("version") { "1" }
     Function("started") { self.isStarted }
     Function("start") { (options: [String: Any]) in
       self.isStarted = true
+      let frames = options["frames"] as? Bool == true
       let enabled = options["appStart"] as? Bool == true
       DispatchQueue.main.async {
+        Frames.shared.stop()
+        if frames {
+          Frames.shared.start { [weak self] batch in
+            self?.sendEvent("frames", ["durations": batch])
+          }
+        }
         if enabled {
           AppStarts.shared.enable { [weak self] ms, kind in
             self?.sendEvent("start", ["ms": ms, "kind": kind])
@@ -29,7 +40,10 @@ public class DuckpanelNativeModule: Module {
 
   private func stop() {
     isStarted = false
-    DispatchQueue.main.async { AppStarts.shared.disable() }
+    DispatchQueue.main.async {
+      Frames.shared.stop()
+      AppStarts.shared.disable()
+    }
   }
 }
 
@@ -132,5 +146,57 @@ public class DuckpanelAppDelegate: ExpoAppDelegateSubscriber {
     link = nil
     pending = nil
     if emit == nil { unobserve() }
+  }
+}
+
+// MIT License
+@MainActor private final class Frames: NSObject {
+  static let shared = Frames()
+  private var emit: (([Double]) -> Void)?
+  private var link: CADisplayLink?
+  private var previous: CFTimeInterval?
+  private var lastBatch: CFTimeInterval = 0
+  private var batch: [Double] = []
+
+  func start(_ emit: @escaping ([Double]) -> Void) {
+    self.emit = emit
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(pause), name: UIApplication.willResignActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(pause), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    if UIApplication.shared.applicationState == .active { resume() }
+  }
+
+  func stop() {
+    NotificationCenter.default.removeObserver(self)
+    pause()
+    emit = nil
+  }
+
+  @objc private func pause() {
+    link?.invalidate()
+    link = nil
+    previous = nil
+    batch.removeAll()
+  }
+
+  @objc private func resume() {
+    guard link == nil, emit != nil else { return }
+    lastBatch = CACurrentMediaTime()
+    let display = CADisplayLink(target: self, selector: #selector(tick))
+    link = display
+    display.add(to: .main, forMode: .common)
+  }
+
+  @objc private func tick() {
+    let now = CACurrentMediaTime()
+    defer { previous = now }
+    guard let previous else { return }
+    batch.append((now - previous) * 1000)
+    if now - lastBatch >= 1 {
+      lastBatch = now
+      emit?(batch)
+      batch.removeAll(keepingCapacity: true)
+    }
   }
 }

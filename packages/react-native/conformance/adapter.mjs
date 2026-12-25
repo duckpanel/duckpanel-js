@@ -134,6 +134,9 @@ async function execute(command) {
       return sdk.screen(screenName);
     case 'perf_start':
       return client.recordAppStart(command.duration_ms, command.kind);
+    case 'perf_frames':
+      for (const duration of command.durations_ms) client.recordFrame(duration);
+      return;
     case 'perf_hang':
       frameTime += command.duration_ms + 100;
       heartbeat?.();

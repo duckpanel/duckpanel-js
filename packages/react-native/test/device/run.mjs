@@ -36,6 +36,14 @@ const appStarts = (events) => {
 const SCENARIOS = {
   // The runner sends the app to the background and back once the scenario's track arrives.
   appstart: appStarts,
+  frames: events => {
+    const stats = events.filter(e => e.event === '$frame_stats' && e.props?.$scene === 'Frame test');
+    return [
+      ['frames received', stats.some(e => e.props.$buckets.some(n => n > 0))],
+      // Bucket 12 includes exactly 700 ms. Frozen frames are strictly above it.
+      ['UI block recorded above 700 ms', stats.some(e => e.props.$buckets.slice(13).some(n => n > 0))],
+    ];
+  },
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -198,7 +206,7 @@ try {
         console.log(`ios ${name}`);
         events.length = 0;
         run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
-        if (SCENARIOS[name] === appStarts) await returnToApp(name, udid);
+        if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
         if (!(await waitFor(name))) failed++;
       }
       // A running app would keep retrying into the next platform's scenarios.
@@ -224,7 +232,7 @@ try {
         events.length = 0;
         run(adbPath, ['-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
-        if (SCENARIOS[name] === appStarts) await returnToApp(name);
+        if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
         if (!(await waitFor(name))) failed++;
       }
     }
