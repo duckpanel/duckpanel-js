@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Refused } from '../../web/src/upload/flatten';
 import { findSymbolFiles } from '../src/symbols/find';
+import { elf } from './fake-symbols';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'symbols-')); });
@@ -14,29 +15,6 @@ function file(name: string, data: Buffer | string) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, data);
   return path;
-}
-
-function elf(section: string, wide = true, little = true) {
-  const stride = wide ? 64 : 40;
-  const names = Buffer.from('\0.shstrtab\0' + section + '\0');
-  const start = 64 + 3 * stride;
-  const bytes = Buffer.alloc(start + names.length);
-  bytes.set([127, 69, 76, 70, wide ? 2 : 1, little ? 1 : 2]);
-  const view = new DataView(bytes.buffer);
-  function word(at: number, value: number) {
-    if (wide) view.setBigUint64(at, BigInt(value), little);
-    else view.setUint32(at, value, little);
-  }
-  word(wide ? 40 : 32, 64);
-  view.setUint16(wide ? 58 : 46, stride, little);
-  view.setUint16(wide ? 60 : 48, 3, little);
-  view.setUint16(wide ? 62 : 50, 1, little);
-  view.setUint32(64 + stride, 1, little);
-  word(64 + stride + (wide ? 24 : 16), start);
-  word(64 + stride + (wide ? 32 : 20), names.length);
-  view.setUint32(64 + 2 * stride, 11, little);
-  bytes.set(names, start);
-  return bytes;
 }
 
 test.each(['feedface','feedfacf','cefaedfe','cffaedfe','cafebabe','bebafeca'])(
@@ -168,4 +146,30 @@ test('ignores other text and mapping headers beyond 8 KiB', () => {
   file('rules.pro', '# Rules\n-keep class com.x.Y');
   file('late', '#\n'.repeat(4096) + '# pg_map_id: abc\na.B -> c:');
   expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [] });
+});
+
+test.each([true, false])('Dart build ids (64-bit little endian: %s)', wide => {
+  const id = 'abcdef0123456789abcdef0123456789';
+  const header = wide ? 32 : 28;
+  const mach = Buffer.alloc(header + 24);
+  const view = new DataView(mach.buffer);
+  view.setUint32(0, wide ? 0xfeedfacf : 0xfeedface, wide);
+  view.setUint32(16, 1, wide);
+  view.setUint32(20, 24, wide);
+  view.setUint32(header, 27, wide);
+  view.setUint32(header + 4, 24, wide);
+  mach.write(id, header + 8, 'hex');
+  const linux = elf('.symtab', wide, wide, id);
+  file('app.symbols', mach);
+  file('app', mach);
+  file('fat.symbols', Buffer.from('cafebabe', 'hex'));
+  file('linux.symbols', linux);
+  expect(findSymbolFiles([dir]).files).toMatchObject([
+    { kind: 'dsym', buildId: 'abcdef01-2345-6789-abcd-ef0123456789' },
+    { kind: 'elf', buildId: id },
+  ]);
+  file('app.symbols', mach.subarray(0, -1));
+  file('linux.symbols', linux.subarray(0, -1));
+  file('plain.symbols', elf('.symtab'));
+  expect(findSymbolFiles([dir]).files.map(f => f.buildId)).toEqual([undefined, undefined, undefined]);
 });

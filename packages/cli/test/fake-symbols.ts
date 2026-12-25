@@ -27,11 +27,15 @@ export async function fakeSymbols(options: {
     const call = { method: req.method, url: req.url, headers: req.headers, bytes: 0 };
     requests.push(call);
     const { pathname, searchParams } = new URL(req.url!, url);
-    const fingerprint = searchParams.get('fingerprint')!;
+    const sha = searchParams.get('fingerprint')!;
     const reply = (status: number, body: object) => {
       res.writeHead(status);
       res.end(JSON.stringify(body));
     };
+    const id = searchParams.get('debug_id');
+    if (id !== null && !/^[a-f0-9]+(-[a-f0-9]+)*$/i.test(id))
+      return reply(400, { error: 'debug_id is not a debug id' });
+    const fingerprint = id ? sha + '-' + id : sha;
     const stored = uploads.get(fingerprint);
     const held = Array.isArray(stored) ? stored[0] : stored;
     if (held && options.throttlePoll) {
@@ -66,7 +70,7 @@ export async function fakeSymbols(options: {
     } catch {
       return reply(400, { error: 'bad gzip' });
     }
-    if (hash.digest('hex') !== fingerprint) return reply(400, { error: 'fingerprint mismatch' });
+    if (hash.digest('hex') !== sha) return reply(400, { error: 'fingerprint mismatch' });
     const state = (options.acceptResend ? undefined : held) ?? { state: 'waiting' };
     uploads.set(fingerprint, options.states?.[searchParams.get('name')!] ?? state);
     reply(held && !options.acceptResend ? 200 : 202, { ...record, ...state });
@@ -75,4 +79,40 @@ export async function fakeSymbols(options: {
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
   return { url, requests, uploads, close: () => server.close() };
+}
+
+export function elf(section: string, wide = true, little = true, id = '') {
+  const stride = wide ? 64 : 40;
+  const names = Buffer.from('\0.shstrtab\0' + section + '\0');
+  const count = id ? 4 : 3;
+  const start = 64 + count * stride;
+  const note = start + names.length;
+  const bytes = Buffer.alloc(note + (id ? 16 + id.length / 2 : 0));
+  bytes.set([127, 69, 76, 70, wide ? 2 : 1, little ? 1 : 2]);
+  const view = new DataView(bytes.buffer);
+  function word(at: number, value: number) {
+    if (wide) view.setBigUint64(at, BigInt(value), little);
+    else view.setUint32(at, value, little);
+  }
+  word(wide ? 40 : 32, 64);
+  view.setUint16(wide ? 58 : 46, stride, little);
+  view.setUint16(wide ? 60 : 48, count, little);
+  view.setUint16(wide ? 62 : 50, 1, little);
+  view.setUint32(64 + stride, 1, little);
+  word(64 + stride + (wide ? 24 : 16), start);
+  word(64 + stride + (wide ? 32 : 20), names.length);
+  view.setUint32(64 + 2 * stride, 11, little);
+  bytes.set(names, start);
+  if (id) {
+    const entry = 64 + 3 * stride;
+    view.setUint32(entry + 4, 7, little);
+    word(entry + (wide ? 24 : 16), note);
+    word(entry + (wide ? 32 : 20), bytes.length - note);
+    view.setUint32(note, 4, little);
+    view.setUint32(note + 4, id.length / 2, little);
+    view.setUint32(note + 8, 3, little);
+    bytes.write('GNU', note + 12);
+    bytes.write(id, note + 16, 'hex');
+  }
+  return bytes;
 }

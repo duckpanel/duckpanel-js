@@ -82,7 +82,7 @@ See the [web SDK](https://www.npmjs.com/package/@duckpanel/web) for Vite setup a
 ## Upload a build's symbol files
 
 ```bash
-npx duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict]
+npx duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict] [--dart-obfuscation-map <file>]
 ```
 
 Pass one or more files or folders. The command walks folders recursively, skips symbolic
@@ -93,10 +93,17 @@ HTTP 401, 409 and 503 end the run immediately, while a 429 makes the command pri
 | Kind | What the command looks for |
 |---|---|
 | dSYM | Mach-O files under `*.dSYM/Contents/Resources/DWARF/` |
+| Dart symbols (macOS/iOS) | A thin Mach-O whose name ends in `.symbols`. Other loose Mach-O files are skipped. |
 | ELF | A `.debug_info`, `.zdebug_info` or `.symtab` section |
 | PDB | The Microsoft MSF 7.00 signature |
 | Portable PDB | The `BSJB` signature |
 | R8 / ProGuard mapping | Text whose leading `#` lines carry `# pg_map_id: <hex>` (Android Gradle Plugin 8+ writes `app/build/outputs/mapping/release/mapping.txt`) |
+
+Use `--dart-obfuscation-map <file>` to upload a Dart JSON array after the symbol files, once per distinct build ID.
+The CLI reads the ID from each `.symbols` file's GNU build ID note (`NT_GNU_BUILD_ID`, lowercase hex) for ELF
+or its `LC_UUID` command (lowercase dashed UUID) for thin Mach-O.
+If it finds no build ID, the command exits 2 before uploading anything.
+Dart crashes on Apple platforms are not matched to their symbols yet.
 
 The command skips mappings without a valid `pg_map_id` because the server cannot match them to reports.
 
