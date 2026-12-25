@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { fakeSymbols } from './fake-symbols';
+import { elf, fakeSymbols } from './fake-symbols';
 
 const token = 'dp_up_private_test';
 const hash = createHash('sha256').update('BSJB').digest('hex');
@@ -265,3 +265,102 @@ test('--wait polls again after five seconds until done', async () => {
   expect(fake.requests.map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'GET']);
   expect(Date.now() - start).toBeGreaterThanOrEqual(5000);
 }, 15000);
+
+test('an R8 mapping uploads as is', async () => {
+  const path = join(dir, 'mapping.txt');
+  const data = '# pg_map_id: 0abc299\na.B -> c:\n';
+  writeFileSync(path, data);
+  const fingerprint = createHash('sha256').update(data).digest('hex');
+  expect(await upload(path)).toMatchObject({ code: 0, stdout: `uploaded ${path} (${data.length} bytes)\n` });
+  expect(fake.requests[1]).toMatchObject({
+    method: 'PUT', url: '/v1/symbols?name=mapping.txt&fingerprint=' + fingerprint, bytes: data.length,
+  });
+  expect(fake.uploads.has(fingerprint)).toBe(true);
+});
+
+test('symbols upload help lists R8 mappings', async () => {
+  expect((await upload('--help')).stdout).toContain('R8 / ProGuard mapping');
+});
+
+const flag = '--dart-obfuscation-map';
+const mapData = ' \n[]';
+const sha = createHash('sha256').update(mapData).digest('hex');
+const id = 'ab'.repeat(16);
+function dart() {
+  const map = join(dir, 'map.json');
+  writeFileSync(map, mapData);
+  writeFileSync(join(dir, 'a.symbols'), elf('.symtab', true, true, id));
+  return map;
+}
+
+test('uploads the Dart map after symbols in distinct build order', async () => {
+  const map = dart();
+  const other = '01'.repeat(16);
+  writeFileSync(join(dir, 'b.symbols'), elf('.symtab', true, true, other));
+  writeFileSync(join(dir, 'c.symbols'), elf('.debug_info', true, true, id));
+  const result = await upload(dir, flag, map);
+  expect(result.code).toBe(0);
+  const puts = fake.requests.filter(r => r.method === 'PUT').map(r => r.url);
+  expect(puts.slice(4)).toEqual([id, other].map(i => '/v1/symbols?name=map.json&fingerprint=' + sha + '&debug_id=' + i));
+  for (const i of [id, other]) expect(result.stdout).toContain('uploaded ' + map + ' for build ' + i);
+});
+
+test('checks an existing Dart map by build', async () => {
+  const map = dart();
+  fake.uploads.set(sha + '-' + id, { state: 'done' });
+  expect((await upload(dir, flag, map)).stdout).toContain('already there ' + map + ' for build ' + id);
+  expect(fake.requests.filter(r => r.url?.includes(sha)).map(r => r.url)).toEqual([
+    '/v1/symbols/check?fingerprint=' + sha + '&debug_id=' + id,
+  ]);
+});
+
+test('resends and polls the Dart map by build', async () => {
+  const map = dart();
+  fake.uploads.set(sha + '-' + id, { state: 'too_large', resend: true });
+  options.acceptResend = true;
+  options.states = { 'map.json': { state: 'done' }, App: { state: 'done' }, 'a.symbols': { state: 'done' } };
+  const result = await upload(dir, flag, map, '--wait', '--timeout', '2');
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain('done ' + map + ' for build ' + id);
+  expect(fake.requests.filter(r => r.url?.includes(sha + '&debug_id=' + id)).map(r => r.method)).toEqual(['GET', 'PUT', 'GET']);
+});
+
+test('refuses Dart map errors before sending anything', async () => {
+  const map = dart();
+  for (const args of [[], ['--wait'], [dir], [map + '.missing'], [app], [map]]) {
+    const result = await upload(app, flag, ...args);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toMatch(/^duckpanel symbols upload: /);
+    if (args[0] === app) expect(result.stderr).toContain('is not a Dart obfuscation map (a JSON array)');
+    if (args[0] === map) expect(result.stderr).toContain('needs the Dart .symbols files');
+  }
+  expect(fake.requests).toHaveLength(0);
+});
+
+test('without a token skips reading the Dart map', async () => {
+  expect(await run(['symbols', 'upload', app, flag, app + '.missing'], '')).toEqual({
+    code: 0, stdout: 'duckpanel symbols upload: DUCKPANEL_UPLOAD_TOKEN is not set, so no symbol files were uploaded\n', stderr: '',
+  });
+});
+
+test('both help screens list the Dart map option', async () => {
+  expect((await run(['--help'])).stdout).toContain(flag);
+  expect((await upload('--help')).stdout).toContain(flag);
+});
+
+test('the token is never printed on the Dart map path', async () => {
+  dart();
+  const map = join(dir, token + '.json');
+  const label = join(dir, '[redacted].json');
+  writeFileSync(map, mapData);
+  options.states = { [token + '.json']: { state: 'done' }, App: { state: 'done' }, 'a.symbols': { state: 'done' } };
+  const result = await upload(dir, flag, map, '--wait', '--timeout', '2');
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain('uploaded ' + label + ' for build ' + id);
+  expect(result.stdout).toContain('done ' + label + ' for build ' + id);
+
+  writeFileSync(map, '{}');
+  const refused = await upload(dir, flag, map);
+  expect(refused.code).toBe(2);
+  expect(refused.stderr).toContain(label + ' is not a Dart obfuscation map');
+});

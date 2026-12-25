@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Refused } from '../../web/src/upload/flatten';
 import { findSymbolFiles } from '../src/symbols/find';
+import { elf } from './fake-symbols';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'symbols-')); });
@@ -14,29 +15,6 @@ function file(name: string, data: Buffer | string) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, data);
   return path;
-}
-
-function elf(section: string, wide = true, little = true) {
-  const stride = wide ? 64 : 40;
-  const names = Buffer.from('\0.shstrtab\0' + section + '\0');
-  const start = 64 + 3 * stride;
-  const bytes = Buffer.alloc(start + names.length);
-  bytes.set([127, 69, 76, 70, wide ? 2 : 1, little ? 1 : 2]);
-  const view = new DataView(bytes.buffer);
-  function word(at: number, value: number) {
-    if (wide) view.setBigUint64(at, BigInt(value), little);
-    else view.setUint32(at, value, little);
-  }
-  word(wide ? 40 : 32, 64);
-  view.setUint16(wide ? 58 : 46, stride, little);
-  view.setUint16(wide ? 60 : 48, 3, little);
-  view.setUint16(wide ? 62 : 50, 1, little);
-  view.setUint32(64 + stride, 1, little);
-  word(64 + stride + (wide ? 24 : 16), start);
-  word(64 + stride + (wide ? 32 : 20), names.length);
-  view.setUint32(64 + 2 * stride, 11, little);
-  bytes.set(names, start);
-  return bytes;
 }
 
 test.each(['feedface','feedfacf','cefaedfe','cffaedfe','cafebabe','bebafeca'])(
@@ -132,4 +110,66 @@ test('reports a file only once across overlapping paths', () => {
   expect(findSymbolFiles([dir, dir + '/./app']).files).toEqual([
     { path, kind: 'portablepdb', bytes: 4 },
   ]);
+});
+
+test('finds an R8 mapping under any name', () => {
+  const hash = 'ab12'.repeat(16);
+  const data = [
+    '# compiler: R8', '# compiler_version: 9.5.29', '# min_api: 24', '# common_typos_disable',
+    '# {"id":"com.android.tools.r8.mapping","version":"2.2"}',
+    '# pg_map_id: ' + hash, '# pg_map_hash: SHA-256 ' + hash, 'com.example.Foo -> a:',
+  ].join('\n');
+  const path = file('renamed', data);
+  expect(findSymbolFiles([dir]).files).toEqual([{ path, kind: 'proguard', bytes: data.length }]);
+});
+
+test('accepts a short pg_map_id in trimmed leading comments', () => {
+  const path = file('short', '# R8\n\n  # pg_map_id: 0abc299  \r\na.B -> c:');
+  expect(findSymbolFiles([path]).files[0]?.kind).toBe('proguard');
+});
+
+test.each([
+  'a.B -> c:', '# compiler: R8\ncom.x.Foo$1 -> a_b-2:  \r\n',
+  'a.B -> c:\n# pg_map_id: abc', '# pg_map_id: ABC\na.B -> c:',
+  '# pg_map_id: ABC\n# pg_map_id: abc\na.B -> c:',
+  '# pg_map_id: ' + 'a'.repeat(65) + '\na.B -> c:',
+])('skips a mapping without a valid leading pg_map_id: %s', data => {
+  const path = file('mapping.txt', data);
+  const reason = 'an R8 or ProGuard mapping without a pg_map_id: plain ProGuard and very old R8 do not write one, so the server could not match it to reports; build with R8 from Android Gradle Plugin 8 or later';
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [{ path, reason }] });
+});
+
+test('ignores other text and mapping headers beyond 8 KiB', () => {
+  file('README', '# Project\nRead me');
+  file('seeds.txt', 'com.x.Y\ncom.x.Z');
+  file('usage.txt', 'com.x.Y:\n    int value');
+  file('rules.pro', '# Rules\n-keep class com.x.Y');
+  file('late', '#\n'.repeat(4096) + '# pg_map_id: abc\na.B -> c:');
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [] });
+});
+
+test.each([true, false])('Dart build ids (64-bit little endian: %s)', wide => {
+  const id = 'abcdef0123456789abcdef0123456789';
+  const header = wide ? 32 : 28;
+  const mach = Buffer.alloc(header + 24);
+  const view = new DataView(mach.buffer);
+  view.setUint32(0, wide ? 0xfeedfacf : 0xfeedface, wide);
+  view.setUint32(16, 1, wide);
+  view.setUint32(20, 24, wide);
+  view.setUint32(header, 27, wide);
+  view.setUint32(header + 4, 24, wide);
+  mach.write(id, header + 8, 'hex');
+  const linux = elf('.symtab', wide, wide, id);
+  file('app.symbols', mach);
+  file('app', mach);
+  file('fat.symbols', Buffer.from('cafebabe', 'hex'));
+  file('linux.symbols', linux);
+  expect(findSymbolFiles([dir]).files).toMatchObject([
+    { kind: 'dsym', buildId: 'abcdef01-2345-6789-abcd-ef0123456789' },
+    { kind: 'elf', buildId: id },
+  ]);
+  file('app.symbols', mach.subarray(0, -1));
+  file('linux.symbols', linux.subarray(0, -1));
+  file('plain.symbols', elf('.symtab'));
+  expect(findSymbolFiles([dir]).files.map(f => f.buildId)).toEqual([undefined, undefined, undefined]);
 });

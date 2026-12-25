@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { closeSync, createReadStream, openSync, readSync, statSync } from 'node:fs';
 import { request as http } from 'node:http';
 import { request as https } from 'node:https';
 import { basename } from 'node:path';
@@ -8,11 +8,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createGzip } from 'node:zlib';
 import { DEFAULT_ENDPOINT } from '../../../internal/endpoint';
 import { Refused, TOKEN_ENV, URL_ENV, networkReason, reasonOf } from '../../../web/src/upload/index';
-import { findSymbolFiles, type Found, type SymbolFile } from './find';
+import { findSymbolFiles, type Found } from './find';
 
 interface Sent {
-  file: SymbolFile;
-  fingerprint: string;
+  label: string;
+  query: string;
 }
 
 interface RecordState {
@@ -39,9 +39,9 @@ export function symbolsUrl(flag: string | undefined, env: NodeJS.ProcessEnv): st
   return (flag || env[URL_ENV] || DEFAULT_ENDPOINT).replace(/\/+$/, '');
 }
 
-async function fingerprint(file: SymbolFile) {
+async function fingerprint(path: string) {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file.path)) hash.update(chunk);
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
 
@@ -74,6 +74,25 @@ function put(url: string, authorization: string, path: string): Promise<Answer> 
   });
 }
 
+function dartMap(path: string) {
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile()) throw new Refused(path + ' is not a regular file');
+    const fd = openSync(path, 'r');
+    try {
+      const prefix = Buffer.alloc(8192);
+      if (!prefix.toString('latin1', 0, readSync(fd, prefix)).trimStart().startsWith('['))
+        throw new Refused(path + ' is not a Dart obfuscation map (a JSON array)');
+      return { path, bytes: stat.size };
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    if (error instanceof Refused) throw error;
+    throw new Refused('cannot read Dart obfuscation map: ' + path);
+  }
+}
+
 const name = 'duckpanel symbols upload';
 
 export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
@@ -103,7 +122,9 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   let wait = false;
   let timeout: number | undefined;
   let strict = false;
+  let mapPath: string | undefined;
   let found: Found;
+  const files: { path: string; bytes: number; label: string; extra: string }[] = [];
   try {
     for (let i = 0; i < argv.length; i++) {
       const arg = argv[i]!;
@@ -113,6 +134,9 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
         const value = argv[++i];
         if (!value || !/^\d+$/.test(value)) throw new Refused('--timeout needs a non-negative integer');
         timeout = Number(value);
+      } else if (arg === '--dart-obfuscation-map') {
+        mapPath = argv[++i];
+        if (!mapPath || mapPath.startsWith('-')) throw new Refused(arg + ' needs a value');
       } else if (arg === '--url') {
         flag = argv[++i];
         if (!flag || flag.startsWith('-')) throw new Refused('--url needs a value');
@@ -125,7 +149,17 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
       say(`${name}: ${TOKEN_ENV} is not set, so no symbol files were uploaded`);
       return 0;
     }
+    const map = mapPath && dartMap(mapPath);
     found = findSymbolFiles(paths);
+    for (const file of found.files) files.push({ ...file, label: file.path, extra: '' });
+    if (map) {
+      const ids = new Set<string>();
+      for (const { buildId } of found.files) if (buildId) ids.add(buildId);
+      if (!ids.size) throw new Refused('--dart-obfuscation-map needs the Dart .symbols files under the given paths, to read their build id');
+      for (const id of ids) {
+        files.push({ ...map, label: map.path + ' for build ' + id, extra: '&debug_id=' + encodeURIComponent(id) });
+      }
+    }
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     warn(`${name}: ${error.message}`);
@@ -133,7 +167,7 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   }
 
   for (const { path, reason } of found.skipped) say(`skipped ${path} (${reason})`);
-  if (!found.files.length) {
+  if (!files.length) {
     say(`no symbol files under ${paths.join(', ')}, nothing uploaded`);
     return 0;
   }
@@ -169,36 +203,34 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
     return true;
   }
 
-  for (const file of found.files) {
-    const { path, bytes } = file;
+  for (const { path, bytes, label, extra } of files) {
     try {
-      const sent: Sent = { file, fingerprint: await fingerprint(file) };
-      const query = 'fingerprint=' + sent.fingerprint;
+      const query = 'fingerprint=' + await fingerprint(path) + extra;
       let answer = await retry(() => check(base + '/check?' + query, auth));
       let record = answer.status === 404 ? undefined : readState(answer);
       if (!record || shouldResend(record)) {
-        if (record) say(`re-sending ${path}: the server deleted its copy`);
+        if (record) say(`re-sending ${label}: the server deleted its copy`);
         if (bytes > 2 ** 31) throw new Refused("over 2 GiB, the server's limit");
         const url = base + '?name=' + encodeURIComponent(basename(path)) + '&' + query;
         answer = await retry(() => put(url, auth, path));
         record = readState(answer, true);
       }
-      if (answer.status === 202) say(`uploaded ${path} (${bytes} bytes)`);
+      if (answer.status === 202) say(`uploaded ${label} (${bytes} bytes)`);
       else {
-        say(`already there ${path} (${record.state})`);
+        say(`already there ${label} (${record.state})`);
         if (record.state === 'failed' || record.state === 'too_large') {
-          warn(`warning: the server holds ${path} as ${record.state.replace('_', ' ')}: ${record.reason}. Not sent again.`);
+          warn(`warning: the server holds ${label} as ${record.state.replace('_', ' ')}: ${record.reason}. Not sent again.`);
           if (strict) failed++;
           continue;
         }
       }
-      if (wait && !report(path, record)) pending.add(sent);
+      if (wait && !report(label, record)) pending.add({ label, query });
     } catch (error) {
       if (error instanceof Fatal) {
         warn(`${name}: ${error.message}`);
         return 1;
       }
-      warn(`failed ${path}: ${networkReason(error)}`);
+      warn(`failed ${label}: ${networkReason(error)}`);
       failed++;
     }
   }
@@ -206,11 +238,11 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   polling: while (pending.size && remaining()) {
     for (const sent of pending) {
       if (!remaining()) break;
-      const { path } = sent.file;
-      const url = base + '/check?fingerprint=' + sent.fingerprint;
+      const { label } = sent;
+      const url = base + '/check?' + sent.query;
       try {
         const answer = await retry(() => check(url, auth, AbortSignal.timeout(Math.min(remaining(), 2147483647))));
-        if (report(path, readState(answer))) pending.delete(sent);
+        if (report(label, readState(answer))) pending.delete(sent);
       } catch (error) {
         if (error === expired || !remaining() || (error instanceof Error && error.name === 'TimeoutError')) {
           break polling;
@@ -219,16 +251,16 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
           warn(`${name}: ${error.message}`);
           return 1;
         }
-        warn(`failed ${path}: ${networkReason(error)}`);
+        warn(`failed ${label}: ${networkReason(error)}`);
         failed++;
         pending.delete(sent);
       }
     }
     if (pending.size && remaining()) await sleep(Math.min(5000, remaining()));
   }
-  for (const { file } of pending) warn(`still waiting ${file.path}`);
+  for (const { label } of pending) warn(`still waiting ${label}`);
   failed += pending.size;
-  if (failed) warn(`${name}: ${failed} of ${found.files.length} files failed`);
+  if (failed) warn(`${name}: ${failed} of ${files.length} files failed`);
   return failed ? 1 : 0;
 }
 
