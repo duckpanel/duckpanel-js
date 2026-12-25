@@ -16,6 +16,14 @@
  * ~/Library/Logs/DiagnosticReports: the runner lists that folder before and after and deletes only the app's
  * new reports.
  *
+ * The screenshot scenarios (iOS) draw a text, a text field, an image, a view marked masked, a layer of a class the
+ * SDK does not know and a view marked safe, raise an unhandled error and take the screenshot the SDK uploads: each
+ * hidden rectangle must be one dark colour and the safe one must not (`screenshotraw`, with masking off, shows what
+ * was drawn there). The pictures are kept in `DUCKPANEL_PROOF_DIR` (default `duckpanel-screenshots` in the system
+ * temp dir). The `shot…` scenarios make masking unprovable (too many layers, a rect that is not finite, the main
+ * thread busy past the deadline, a view marked no-capture, no window in the foreground): no screenshot while that
+ * holds, one once it is undone.
+ *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
  * deleted at the end) and its own headless emulator (`-read-only -no-snapshot`), and stops only
@@ -29,7 +37,7 @@
  * it started is killed at the end).
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { symlinkSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { symlinkSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -253,6 +261,110 @@ function readelfBuildId(dir) {
   return /Build ID: ([0-9a-f]+)/.exec(out(readelf, ['-n', lib]))?.[1];
 }
 
+const PROOF_DIR = process.env.DUCKPANEL_PROOF_DIR ?? join(tmpdir(), 'duckpanel-screenshots');
+/** Attachment uploads by id: their Content-Type and bytes. */
+const uploaded = new Map();
+const pictures = new Map();
+
+/** The screenshot an error report lists, and its upload if it arrived. */
+function shotOf(error) {
+  const listed = (error?.props?.$attachments ?? []).find(a => a.kind === 'screenshot');
+  return { listed, upload: listed && uploaded.get(listed.id) };
+}
+
+const isJpeg = (shot) => !!shot.upload && shot.upload.type === 'image/jpeg' && shot.upload.body[0] === 0xff &&
+  shot.upload.body[1] === 0xd8 && shot.upload.body.length === shot.listed.bytes;
+
+/** The uploaded JPEG, kept as proof (and as PNG), decoded through `sips` to a bitmap. */
+function picture(name, body) {
+  if (pictures.has(name)) return pictures.get(name);
+  mkdirSync(PROOF_DIR, { recursive: true });
+  const jpg = join(PROOF_DIR, `${target.platform}-${name}.jpg`);
+  writeFileSync(jpg, body);
+  out('sips', ['-s', 'format', 'png', jpg, '--out', jpg.replace(/\.jpg$/, '.png')]);
+  const bmp = join(target.work, `${name}.bmp`);
+  out('sips', ['-s', 'format', 'bmp', jpg, '--out', bmp]);
+  const b = readFileSync(bmp);
+  const offset = b.readUInt32LE(10), width = b.readInt32LE(18), rows = b.readInt32LE(22), bits = b.readUInt16LE(28);
+  if (b.readUInt32LE(30) !== 0 || (bits !== 24 && bits !== 32)) throw new Error(`${bmp}: unexpected bitmap format`);
+  const height = Math.abs(rows), size = bits / 8, stride = Math.ceil(width * size / 4) * 4;
+  const pixel = (x, y) => {
+    const i = offset + (rows > 0 ? height - 1 - y : y) * stride + x * size;
+    return [b[i + 2], b[i + 1], b[i]];
+  };
+  const decoded = { width, height, pixel, path: jpg };
+  pictures.set(name, decoded);
+  console.log(`  saved ${jpg} (${width}×${height}, ${body.length} bytes) and its PNG`);
+  return decoded;
+}
+
+/**
+ * The distinct colours inside a rect given in window points, 20 pixels in from each edge: a JPEG keeps a solid
+ * block exactly solid only away from its edges.
+ */
+function colours(image, rect, factor) {
+  const [x, y, w, h] = rect, inset = 20, found = new Set();
+  for (let py = Math.ceil(y * factor) + inset; py < Math.floor((y + h) * factor) - inset; py++) {
+    for (let px = Math.ceil(x * factor) + inset; px < Math.floor((x + w) * factor) - inset; px++) {
+      found.add(image.pixel(px, py).join(','));
+    }
+  }
+  return [...found];
+}
+const dark = c => c.length === 1 && c[0].split(',').every(v => Number(v) <= 8);
+
+/** The masked (or, for `screenshotraw`, unmasked) screenshot of the fixture's views. */
+function pictureChecks(events, name) {
+  const layout = events.find(e => e.event === 'shot layout')?.props;
+  const errors = events.filter(e => e.event === '$error' && e.props?.$error_message === 'duckpanel test screenshot');
+  const shot = shotOf(errors[0]);
+  const checks = [
+    ['exactly one report of the error', errors.length === 1],
+    ['one screenshot listed and uploaded as JPEG', !!shot.listed && isJpeg(shot)],
+    ['the fixture drew the unknown layer', layout?.unknown === true],
+  ];
+  if (!checks.every(([, ok]) => ok) || !layout) return checks;
+  const image = picture(name, shot.upload.body);
+  const rects = JSON.parse(layout.rects);
+  const factor = Math.max(image.width, image.height) / Math.max(layout.width, layout.height);
+  checks.push(['at most 1,280 pixels on the longest side', Math.max(image.width, image.height) <= 1280]);
+  const found = Object.fromEntries(Object.entries(rects).map(([key, rect]) => [key, colours(image, rect, factor)]));
+  console.log(`  ${name} colours per rect (${factor.toFixed(3)} px/pt): ${Object.entries(found).map(([key, c]) =>
+    `${key} ${c.length}${c.length === 1 ? ` (${c[0]})` : ''}`).join(', ')}`);
+  const masked = name === 'screenshot';
+  for (const key of ['text', 'field', 'image', 'masked', 'unknown']) {
+    const c = found[key] ?? [];
+    if (masked) checks.push([`${key} hidden: one dark colour`, c.length > 0 && dark(c)]);
+    else if (key === 'masked' || key === 'unknown') checks.push([`${key} drawn: not dark`, c.length > 0 && !dark(c)]);
+    else checks.push([`${key} drawn: more than one colour`, c.length > 1]);
+  }
+  checks.push(['safe view shown: more than one colour', (found.safe ?? []).length > 1]);
+  return checks;
+}
+
+/** What each `shot…` scenario's condition reports once applied. */
+const CONDITIONS = {
+  shotlayers: applied => Number(applied) > 20000,
+  shotrect: applied => applied === 'true',
+  shotdeadline: applied => applied === 'true',
+  shotnocapture: applied => applied === 'true',
+  shotwindow: applied => applied === 'background',
+};
+
+function failClosedChecks(events, name) {
+  const error = message => events.find(e => e.event === '$error' && e.props?.$error_message === message);
+  const first = error('duckpanel test screenshot 1');
+  const second = shotOf(error('duckpanel test screenshot 2'));
+  const applied = events.find(e => e.event === 'shot condition')?.props?.applied;
+  return [
+    [`condition applied (${applied})`, CONDITIONS[name](applied)],
+    ['no screenshot while it holds', !!first && first.props.$attachments === undefined],
+    ['a screenshot once it is undone', !!second.listed && isJpeg(second)],
+  ];
+}
+
+const SHOTS = new Set(['screenshot', 'screenshotraw', ...Object.keys(CONDITIONS)]);
+
 const hangErrors = events => events.filter(e => e.event === '$error' && e.props?.$error_type === 'Hang');
 
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
@@ -291,6 +403,9 @@ const SCENARIOS = {
     }
     return checks;
   },
+  screenshot: pictureChecks,
+  screenshotraw: pictureChecks,
+  ...Object.fromEntries(Object.keys(CONDITIONS).map(name => [name, failClosedChecks])),
   sigsegv: crashChecks,
   abort: crashChecks,
   systemcrash: crashChecks,
@@ -397,6 +512,14 @@ const server = createServer((req, res) => {
   }
   const chunks = [];
   req.on('data', c => chunks.push(c));
+  if (req.method === 'PUT' && url.pathname.startsWith('/v1/attachments/')) {
+    req.on('end', () => {
+      uploaded.set(decodeURIComponent(url.pathname.slice('/v1/attachments/'.length)),
+        { type: req.headers['content-type'], body: Buffer.concat(chunks) });
+      res.writeHead(201).end();
+    });
+    return;
+  }
   req.on('end', () => {
     let body = Buffer.concat(chunks);
     if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
@@ -410,6 +533,9 @@ const server = createServer((req, res) => {
       events.push(...(batch.events ?? []));
       console.log(`  batch: ${(batch.events ?? []).map(e => e.event === '$app_start'
         ? `$app_start (${e.props?.$start_kind} ${e.props?.$duration_ms} ms)` : e.event).join(', ')}`);
+      // Ask for every attachment listed, as a server that wants them all.
+      const attachments = (batch.events ?? []).flatMap(e => (e.props?.$attachments ?? []).map(({ id }) => ({ id, token: 'fixture' })));
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ attachments }));
     } catch {
       console.log(`  unreadable request to ${req.url}`);
     }
@@ -452,6 +578,18 @@ async function returnToApp(name, udid) {
     await sleep(1000);
     adb('shell', 'am', 'start', '-W', '-n', `${BUNDLE_ID}/.MainActivity`);
   }
+}
+
+/** iOS: once the app says it is ready, sends it to the background for a while and brings it back. */
+async function backgroundWhenReady(udid) {
+  const deadline = Date.now() + WAIT_MS;
+  while (!events.slice(launchedAt).some(e => e.event === 'shot step' && e.props?.step === 'ready')) {
+    if (Date.now() >= deadline) throw new Error('shotwindow: never ready');
+    await sleep(250);
+  }
+  run('xcrun', ['simctl', 'launch', udid, 'com.apple.Preferences']);
+  await sleep(4000);
+  run('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
 }
 
 /** Waits for the crashed process to be gone, keeps Android's crash log, then launches `report`. */
@@ -572,6 +710,7 @@ async function waitFor(name) {
 }
 
 const work = mkdtempSync(join(tmpdir(), 'duckpanel-rn-device-'));
+target.work = work;
 const app = join(work, 'app');
 const cleanups = [];
 let failed = 0;
@@ -649,6 +788,7 @@ try {
         console.log(`  ${launch}`);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
         if (CRASHES[name]) await relaunchAfterIosCrash(name, udid, Number(/:\s*(\d+)/.exec(launch)?.[1]));
+        if (name === 'shotwindow') await backgroundWhenReady(udid);
         if (!(await waitFor(name))) failed++;
         if (CRASHES[name] && !(await relaunchAgain(name, () => run('xcrun',
           ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', 'report'])))) failed++;
@@ -697,6 +837,7 @@ try {
         if (name === 'exitcrash' && target.api < 30) { console.log('  skipped: API 30+ only'); continue; }
         if (name === 'systemcrash' && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
         if (CRASHES[name] && !CRASHES[name].platforms.includes('android')) { console.log('  skipped: iOS only'); continue; }
+        if (SHOTS.has(name)) { console.log('  skipped: iOS only'); continue; }
         if (CRASHES[name]) adb('logcat', '-b', 'crash', '-c');
         target.launchTime = Date.now();
         run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',

@@ -2,7 +2,8 @@
 // the runner's capture server, and plays the scenario named in the launch argument.
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Stack } from 'expo-router';
-import { Linking, Platform, Settings } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Dimensions, Image, Linking, Platform, Settings, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as duckpanel from '@duckpanel/react-native';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -39,6 +40,37 @@ const scenarios: Record<string, () => void> = {
   // An uncaught JS throw outside any promise: React Native's fatal path, which a Release build turns into a native
   // crash. The next launch sends only the JS report.
   jsfatal: () => crash('jsfatal'),
+  // Screenshots: a text, a text field, an image, a view marked masked, an unknown layer and a view marked
+  // safe, captured for an unhandled error. `screenshotraw` takes the same picture with masking off.
+  screenshot: () => picture(),
+  screenshotraw: () => picture(),
+  // Masking cannot be proven while the condition holds: no screenshot. Once it is undone, one is taken.
+  shotlayers: () => failClosed(() => hooks()!.addLayersForTest(20001), () => hooks()!.removeLayersForTest()),
+  shotrect: () => failClosed(() => hooks()!.addBadRectForTest(), () => hooks()!.removeLayersForTest()),
+  shotdeadline: () => failClosed(async () => {
+    hooks()!.blockMainForTest(1600);
+    await sleep(100);
+    return true;
+  }, async () => true),
+  shotnocapture: () => failClosed(async () => {
+    show({ noCapture: true });
+    await sleep(800);
+    return true;
+  }, async () => {
+    show({ noCapture: false });
+    await sleep(800);
+    return true;
+  }),
+  // The runner sends the app to the background once `ready` arrives, and brings it back.
+  shotwindow: () => failClosed(async () => {
+    duckpanel.track('shot step', { step: 'ready' });
+    await duckpanel.flush();
+    for (let i = 0; i < 300 && AppState.currentState !== 'background'; i++) await sleep(100);
+    return AppState.currentState;
+  }, async () => {
+    for (let i = 0; i < 300 && AppState.currentState !== 'active'; i++) await sleep(100);
+    return AppState.currentState;
+  }),
   report: () => {},
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
@@ -60,6 +92,90 @@ const scenarios: Record<string, () => void> = {
     duckpanel.identify('device-user');
   },
 };
+
+type Hooks = {
+  addLayersForTest(count: number): Promise<number>;
+  addBadRectForTest(): Promise<boolean>;
+  addUnknownLayerForTest(x: number, y: number, width: number, height: number): Promise<boolean>;
+  removeLayersForTest(): Promise<number>;
+  blockMainForTest(ms: number): void;
+};
+const hooks = () => requireOptionalNativeModule<Hooks>('DuckpanelTestHooks');
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** An 8×8 checkerboard of four colours, stretched. */
+const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAMElEQVR4nGO4IycHRHILNEDI5g4QfTghAkQMOCUwhSBK8UhgCEGU4pbAFIIoxSkBAE+5UAF6nNg0AAAAAElFTkSuQmCC';
+type Measurable = { measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void };
+const shown: Record<string, Measurable | null> = {};
+let show: (state: { noCapture: boolean } | null) => void = next => { pendingShow = next; };
+let pendingShow: { noCapture: boolean } | null = null;
+
+/** The screen every screenshot scenario captures, over the router's own. */
+function PictureScreen({ noCapture }: { noCapture: boolean }) {
+  const keep = (name: string) => (ref: Measurable | null) => { shown[name] = ref; };
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.screen]}>
+      <Text ref={keep('text') as never} style={styles.text}>Secret text</Text>
+      <TextInput ref={keep('field') as never} style={styles.field} value="secret field" />
+      <Image ref={keep('image') as never} style={styles.box} resizeMode="stretch" source={{ uri: PICTURE }} />
+      <View ref={keep('masked') as never} nativeID="duckpanel-mask" style={[styles.box, { backgroundColor: '#3060ff' }]} />
+      <View ref={keep('unknown') as never} style={styles.box} />
+      <View ref={keep('safe') as never} nativeID="duckpanel-unmask" style={[styles.box, { backgroundColor: '#ffe040' }]}>
+        <Text style={styles.text}>Visible</Text>
+      </View>
+      {noCapture && <View nativeID="duckpanel-no-capture" style={styles.small} />}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { backgroundColor: 'white', paddingTop: 70, alignItems: 'center', gap: 14 },
+  text: { width: 260, height: 70, fontSize: 40, color: 'black' },
+  field: { width: 260, height: 70, fontSize: 30, color: 'black', borderWidth: 1, borderColor: '#888' },
+  box: { width: 260, height: 80 },
+  small: { width: 40, height: 20, backgroundColor: '#888' },
+});
+
+/** The shown views' rects in window points, once laid out and the image is drawn. */
+async function layout() {
+  show({ noCapture: false });
+  await sleep(2000);
+  const rects: Record<string, number[]> = {};
+  for (const [name, ref] of Object.entries(shown)) {
+    rects[name] = await new Promise(resolve => ref ? ref.measureInWindow((...rect) => resolve(rect)) : resolve([]));
+  }
+  const [x, y, width, height] = rects.unknown ?? [];
+  const unknown = x !== undefined && await hooks()?.addUnknownLayerForTest(x, y!, width!, height!);
+  const window = Dimensions.get('window');
+  duckpanel.track('shot layout', { rects: JSON.stringify(rects), width: window.width, height: window.height, unknown: !!unknown });
+  await sleep(300);
+}
+
+/** An unhandled, non-fatal error: the report a screenshot is taken for. */
+function raise(message: string) {
+  const errorUtils = (globalThis as { ErrorUtils?: { getGlobalHandler(): (error: Error, fatal: boolean) => void } }).ErrorUtils;
+  errorUtils?.getGlobalHandler()(new Error(message), false);
+}
+
+async function picture() {
+  await layout();
+  raise('duckpanel test screenshot');
+  await sleep(1500);
+}
+
+/** No screenshot while `on`'s condition holds; one after `off` undid it, past the 2 s screenshot interval. */
+async function failClosed(on: () => Promise<unknown>, off: () => Promise<unknown>) {
+  await layout();
+  const applied = await on();
+  duckpanel.track('shot condition', { applied: String(applied) });
+  raise('duckpanel test screenshot 1');
+  await sleep(1500);
+  const undone = await off();
+  duckpanel.track('shot condition undone', { undone: String(undone) });
+  await sleep(1500);
+  raise('duckpanel test screenshot 2');
+  await sleep(1500);
+}
 
 const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcrash', 'nsexception', 'jsfatal']);
 
@@ -104,6 +220,8 @@ void scenarioName().then(async (name) => {
     // A crashing run has its own release, version and environment: the report must carry these, not the next run's.
     ...(name && crashes.has(name) && { release: 'crash-run', appVersion: '9.9.9-crash', environment: 'development' as const }),
     ...(name === 'systemcrash' && { captureErrors: false }),
+    ...((name === 'screenshot' || name?.startsWith('shot')) && { attachScreenshot: true }),
+    ...(name === 'screenshotraw' && { attachScreenshot: true, mask: false }),
   });
   if (!name) return;
   await scenarios[name]?.();
@@ -112,5 +230,15 @@ void scenarioName().then(async (name) => {
 });
 
 export default function Layout() {
-  return <Stack />;
+  const [state, setState] = useState(pendingShow);
+  useEffect(() => {
+    show = next => setState(next);
+    return () => { show = next => { pendingShow = next; }; };
+  }, []);
+  return (
+    <>
+      <Stack />
+      {state && <PictureScreen noCapture={state.noCapture} />}
+    </>
+  );
 }

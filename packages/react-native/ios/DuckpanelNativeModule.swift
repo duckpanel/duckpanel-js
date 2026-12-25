@@ -48,6 +48,8 @@ public class DuckpanelNativeModule: Module {
       }
       return Crashes.shared.start(capture: options["captureErrors"] as? Bool == true)
     }
+    // Off the main thread: the drawing hops to it within a 1 s deadline, the encoding does not.
+    AsyncFunction("screenshot") { (mask: Bool) -> [Data]? in Screenshot.capture(mask: mask) }
     Function("stop") { self.stop() }
     OnDestroy { self.stop() }
   }

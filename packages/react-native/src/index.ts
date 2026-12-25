@@ -7,7 +7,7 @@ import { type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOpt
 import { type BeforeSend, startCapture } from './capture';
 import { current } from './current';
 import { deviceProps } from './device';
-import { nativeHooks } from './native';
+import { nativeHooks, nativeScreenshots } from './native';
 import { newId } from './ids';
 import { installWebGlobals } from './shim';
 import { expoStorage } from './storage';
@@ -86,7 +86,10 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   // Everything the app can read about its own phone, as super properties.
   client.register(device);
 
-  if (opts.attachScreenshot === true) {
+  // Taken only for reports the attachment rules admit, never for a fatal or native one (capture.ts).
+  const screenshots = nativeScreenshots();
+  if (screenshots) client.setScreenshotSource(screenshots);
+  else if (opts.attachScreenshot === true) {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;

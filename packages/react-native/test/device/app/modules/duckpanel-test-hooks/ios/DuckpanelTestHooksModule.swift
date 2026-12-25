@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import UIKit
 
 /** Signalled by the fixture's exception handler, which runs after the SDK's. */
 private let crashStarted = DispatchSemaphore(value: 0)
@@ -18,6 +19,63 @@ public class DuckpanelTestHooksModule: Module {
 
     Function("blockFrameForTest") {
       DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.72) }
+    }
+
+    // Screenshot checks: each one changes the key window so that masking cannot be proven, then undoes it.
+    AsyncFunction("addLayersForTest") { (count: Int) -> Int in
+      MainActor.assumeIsolated {
+        guard let layer = FixtureShots.window()?.layer else { return 0 }
+        for _ in 0..<count {
+          let extra = CALayer()
+          layer.addSublayer(extra)
+          FixtureShots.added.append(extra)
+        }
+        return FixtureShots.count(layer)
+      }
+    }.runOnQueue(.main)
+
+    // A text layer whose rect in the window overflows: two nested scales of 1e200. Core Animation gives the
+    // infinite rect for it.
+    AsyncFunction("addBadRectForTest") { () -> Bool in
+      MainActor.assumeIsolated {
+        guard let layer = FixtureShots.window()?.layer else { return false }
+        let outer = CALayer()
+        outer.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        outer.transform = CATransform3DMakeScale(1e200, 1e200, 1)
+        let inner = CATextLayer()
+        inner.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        inner.transform = CATransform3DMakeScale(1e200, 1e200, 1)
+        outer.addSublayer(inner)
+        layer.addSublayer(outer)
+        FixtureShots.added.append(outer)
+        return inner.convert(inner.bounds, to: layer).isInfinite
+      }
+    }.runOnQueue(.main)
+
+    // A leaf layer of a class the screenshot does not know, over the given window rect, in red.
+    AsyncFunction("addUnknownLayerForTest") { (x: Double, y: Double, width: Double, height: Double) -> Bool in
+      MainActor.assumeIsolated {
+        guard let layer = FixtureShots.window()?.layer else { return false }
+        let unknown = FixtureLayer()
+        unknown.frame = CGRect(x: x, y: y, width: width, height: height)
+        unknown.backgroundColor = UIColor.red.cgColor
+        layer.addSublayer(unknown)
+        FixtureShots.added.append(unknown)
+        return true
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("removeLayersForTest") { () -> Int in
+      MainActor.assumeIsolated {
+        for layer in FixtureShots.added { layer.removeFromSuperlayer() }
+        FixtureShots.added.removeAll()
+        return FixtureShots.window().map { FixtureShots.count($0.layer) } ?? 0
+      }
+    }.runOnQueue(.main)
+
+    // Keeps the main thread busy for `ms`, past the screenshot's 1 s deadline.
+    Function("blockMainForTest") { (ms: Double) in
+      DispatchQueue.main.async { Thread.sleep(forTimeInterval: ms / 1000) }
     }
 
     Function("hangForTest") {
@@ -55,5 +113,20 @@ enum FixtureCrash {
     NSException(
       name: NSExceptionName("DuckpanelTestException"), reason: "duckpanel test NSException", userInfo: nil
     ).raise()
+  }
+}
+
+private final class FixtureLayer: CALayer {}
+
+@MainActor enum FixtureShots {
+  static var added: [CALayer] = []
+
+  static func window() -> UIWindow? {
+    UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }?.keyWindow
+  }
+
+  static func count(_ layer: CALayer) -> Int {
+    1 + (layer.sublayers ?? []).reduce(0) { $0 + count($1) }
   }
 }

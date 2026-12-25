@@ -2,6 +2,7 @@ import type { Capture } from './capture';
 import type { KeyValueStorage } from '../../web/src/storage';
 import { byteLength } from '../../internal/errors/trail';
 import type { NativeClient } from './measure';
+import type { ScreenshotSource } from '../../internal/attachments/attachments';
 
 type NativeOptions = ReturnType<NativeClient['nativeOptions']>;
 
@@ -24,6 +25,11 @@ interface DuckpanelNative {
   /** A JS fatal's report is saved: marks this run, so the next launch drops its native, system and exit records. */
   markFatal?(): void;
   stop(): void;
+  /**
+   * The key window as JPEG: quality 0.7, then 0.4 when the first is above 300 KiB. Null whenever masking cannot be
+   * proven (no window, a no-capture view shown, too many layers, a bad rect, the main thread busy past the deadline).
+   */
+  screenshot?(mask: boolean): Promise<unknown>;
 }
 
 function nativeModule(): DuckpanelNative | undefined {
@@ -51,6 +57,31 @@ function hangReport(json: unknown, hangErrorMs: number) {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the native module can capture, or nothing when it is absent or cannot take screenshots. Native's
+ * encodings as the attachment capture wants them; anything unusable is no screenshot.
+ */
+export function nativeScreenshots(): ScreenshotSource | undefined {
+  const native = nativeModule();
+  try {
+    if (typeof native?.screenshot !== 'function') return;
+  } catch {
+    return;
+  }
+  return async ({ mask }) => {
+    try {
+      const images = await native.screenshot!(mask);
+      if (!Array.isArray(images) || !(images[0] instanceof Uint8Array)) return null;
+      return {
+        type: 'image/jpeg',
+        encode: step => images[step] instanceof Uint8Array ? images[step] : null,
+      };
+    } catch {
+      return null;
+    }
+  };
 }
 
 export function nativeHooks(
