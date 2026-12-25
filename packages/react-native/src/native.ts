@@ -2,7 +2,7 @@ import type { Capture } from './capture';
 import type { KeyValueStorage } from '../../web/src/storage';
 import { byteLength } from '../../internal/errors/trail';
 import type { NativeClient } from './measure';
-import type { ScreenshotSource } from '../../internal/attachments/attachments';
+import type { LogSource, ScreenshotSource } from '../../internal/attachments/attachments';
 
 type NativeOptions = ReturnType<NativeClient['nativeOptions']>;
 
@@ -31,6 +31,15 @@ interface DuckpanelNative {
    * main thread busy past the deadline; on Android also below API 26, `FLAG_SECURE` or a view animation running).
    */
   screenshot?(mask: boolean): Promise<unknown>;
+  /**
+   * The app's own recent native log lines, oldest first, each starting with an ISO time: at most 500 (iOS: the unified
+   * log of this process for the last 10 minutes, its entries read for up to 1 s once the store has them, the whole read
+   * cut at 1.5 s; Android: logcat for this process, within 1 s). React Native's own copy of the JS console is left out.
+   * Empty when the log cannot be read in time.
+   */
+  logs?(): Promise<unknown>;
+  /** Makes the first `logs()` of the process quick (iOS: the log store's first query is the slow one). */
+  prepareLogs?(): void;
 }
 
 function nativeModule(): DuckpanelNative | undefined {
@@ -81,6 +90,41 @@ export function nativeScreenshots(): ScreenshotSource | undefined {
       };
     } catch {
       return null;
+    }
+  };
+}
+
+/**
+ * The phone's own log for a report's log attachment, or nothing when the module is absent or cannot read it. Lines
+ * from before `since()` (a reset or an opt-in) are left out, as the console lines from then are.
+ */
+export function nativeLogs(since: () => number, attachLogs: boolean): LogSource | undefined {
+  const native = nativeModule();
+  try {
+    if (typeof native?.logs !== 'function') return;
+  } catch {
+    return;
+  }
+  try {
+    if (attachLogs && typeof native.prepareLogs === 'function') native.prepareLogs();
+  } catch {
+    // Still a source: a failed preparation only makes the first read slower.
+  }
+  return async () => {
+    try {
+      const lines = await native.logs!();
+      if (!Array.isArray(lines)) return [];
+      const from = since();
+      let keep = from === -Infinity;
+      return lines.filter((line): line is string => {
+        if (typeof line !== 'string') return false;
+        const time = Date.parse(line.slice(0, line.indexOf(' ')));
+        // A line without a time continues the one before it.
+        if (!Number.isNaN(time)) keep = time >= from;
+        return keep;
+      });
+    } catch {
+      return [];
     }
   };
 }

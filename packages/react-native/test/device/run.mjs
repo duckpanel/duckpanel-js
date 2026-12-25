@@ -26,6 +26,10 @@
  * `shotrect` is iOS only (Android's rects are whole pixels, clipped to the window); `shotsecure` and `shotanim`
  * are Android only.
  *
+ * The `logs` scenario writes one line to the OS log from the fixture's native code and one JS `console.log` line,
+ * then raises an unhandled error with `attachLogs`: the uploaded log must carry both, the JS line once (React
+ * Native's own copy of it in the OS log left out). The log is kept as `<platform>-logs.txt` in `DUCKPANEL_PROOF_DIR`.
+ *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
  * deleted at the end) and its own headless emulator (`-read-only -no-snapshot`), and stops only
@@ -368,6 +372,56 @@ function failClosedChecks(events, name) {
   ];
 }
 
+const NATIVE_LINE = 'duckpanel fixture native line';
+const JS_LINE = 'duckpanel fixture js line';
+
+/** The `logs` scenario's error, the log it lists, and that log's upload and lines once it arrived. */
+function logOf(events) {
+  const error = events.find(e => e.event === '$error' && e.props?.$error_message === 'duckpanel test logs');
+  const listed = (error?.props?.$attachments ?? []).filter(a => a.kind === 'log');
+  const upload = listed[0] && uploaded.get(listed[0].id);
+  let text;
+  try { text = upload && gunzipSync(upload.body).toString('utf8'); } catch { /* not gzip: checked below */ }
+  return { error, listed, upload, lines: text ? text.split('\n') : [] };
+}
+
+/** The uploaded log carries the fixture's native line and its JS console line, that one once, in time order. */
+function logChecks(events) {
+  const { error, listed, upload, lines } = logOf(events);
+  const native = lines.filter(l => l.includes(NATIVE_LINE));
+  const js = lines.filter(l => l.includes(JS_LINE));
+  const shape = target.platform === 'ios'
+    ? /^\S+Z notice dev\.duckpanel\.fixture\[fixture\] duckpanel fixture native line$/
+    : /^\S+Z info DuckpanelFixture: duckpanel fixture native line$/;
+  return [
+    ['one unhandled error lists one log', !!error && error.props.$handled === false && listed.length === 1],
+    ['log uploaded as gzip text/plain of the listed size', !!upload && upload.type === 'text/plain' &&
+      upload.body[0] === 0x1f && upload.body[1] === 0x8b && upload.body.length === listed[0].bytes],
+    ['native line present, from the OS log', native.length === 1 && shape.test(native[0])],
+    ['JS console line present exactly once, from the console wrapper', js.length === 1 &&
+      /^\S+Z log duckpanel fixture js line$/.test(js[0])],
+    ['native line before the JS line (time order)', native.length === 1 && js.length === 1 &&
+      lines.indexOf(native[0]) < lines.indexOf(js[0])],
+    ["React Native's echo of the console left out", lines.length > 0 &&
+      !lines.some(l => l.includes('com.facebook.react.log') || / ReactNativeJS: /.test(l))],
+    ['at most 500 lines of at most 2 KiB', lines.length > 0 && lines.length <= 500 &&
+      lines.every(l => Buffer.byteLength(l) <= 2048)],
+  ];
+}
+
+/** How often React Native's own copy of the JS line is in the OS log: what the native log reader leaves out. */
+function echoInOsLog() {
+  try {
+    const text = target.platform === 'ios'
+      ? out('xcrun', ['simctl', 'spawn', target.udid, 'log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
+        `subsystem == "com.facebook.react.log" AND eventMessage CONTAINS "${JS_LINE}"`])
+      : adb('logcat', '-d', '-v', 'threadtime', '-s', 'ReactNativeJS');
+    return text.split('\n').filter(l => l.includes(JS_LINE)).length;
+  } catch (err) {
+    return `unknown (${err.message.split('\n')[0]})`;
+  }
+}
+
 const hangErrors = events => events.filter(e => e.event === '$error' && e.props?.$error_type === 'Hang');
 
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
@@ -408,6 +462,7 @@ const SCENARIOS = {
   },
   screenshot: pictureChecks,
   screenshotraw: pictureChecks,
+  logs: logChecks,
   ...Object.fromEntries(Object.keys(CONDITIONS).map(name => [name, failClosedChecks])),
   sigsegv: crashChecks,
   abort: crashChecks,
@@ -708,6 +763,17 @@ async function waitFor(name) {
     const p = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type)?.props;
     console.log(`  retraced top frame: ${retrace(p?.$frames?.[0]).join(' < ') || 'nothing'}`);
   }
+  if (name === 'logs') {
+    const { lines } = logOf(launched(name));
+    mkdirSync(PROOF_DIR, { recursive: true });
+    const file = join(PROOF_DIR, `${target.platform}-logs.txt`);
+    writeFileSync(file, lines.join('\n'));
+    console.log(`  saved ${file} (${lines.length} lines); the fixture's lines:`);
+    for (const line of lines.filter(l => l.includes('duckpanel fixture'))) console.log(`    ${line}`);
+    console.log(`  React Native's own copy of the JS line in the OS log (left out of the upload): ${echoInOsLog()}`);
+    const read = launched(name).find(e => e.event === 'native logs')?.props;
+    console.log(`  native logs() read after the report: ${read ? `${read.first}, 3 s later ${read.later} (logs ${read.has}); store with no deadline: ${read.store}` : 'not sent'}`);
+  }
   if (name === 'hang') {
     const events = launched(name);
     const p = hangErrors(events)[0]?.props;
@@ -772,6 +838,7 @@ try {
         const type = runtime.supportedDeviceTypes.filter(t => t.productFamily === 'iPhone').at(-1);
         udid = out('xcrun', ['simctl', 'create', SIM_NAME, type.identifier, runtime.identifier]);
       }
+      target.udid = udid;
       cleanups.push(() => {
         execFileSync('xcrun', ['simctl', 'shutdown', udid], { env, stdio: 'ignore' });
         execFileSync('xcrun', ['simctl', 'delete', udid], { env, stdio: 'ignore' });

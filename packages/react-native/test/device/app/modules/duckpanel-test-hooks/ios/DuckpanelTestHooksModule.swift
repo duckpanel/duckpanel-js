@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import OSLog
 import UIKit
 
 /** Signalled by the fixture's exception handler, which runs after the SDK's. */
@@ -15,6 +16,31 @@ public class DuckpanelTestHooksModule: Module {
         crashStarted.signal()
         Thread.sleep(forTimeInterval: 3)
       }
+    }
+
+    // One line in this process's unified log, under the fixture's own subsystem.
+    Function("logForTest") { (message: String) in
+      Logger(subsystem: "dev.duckpanel.fixture", category: "fixture").notice("\(message, privacy: .public)")
+    }
+
+    // How long this process's unified log takes to open and read, with no deadline: for the runner's log.
+    AsyncFunction("logStoreTimingForTest") { () -> String in
+      let started = Date()
+      guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else { return "store failed" }
+      let opened = Date()
+      let predicate = NSPredicate(format: "NOT (subsystem BEGINSWITH %@)", "com.apple.")
+      guard let entries = try? store.getEntries(at: store.position(date: Date().addingTimeInterval(-600)), matching: predicate)
+      else { return "getEntries failed" }
+      let got = Date()
+      var count = 0
+      var fixture = false
+      for entry in entries {
+        count += 1
+        if let log = entry as? OSLogEntryLog, log.composedMessage.contains("duckpanel fixture native line") { fixture = true }
+      }
+      let ms = { (from: Date, to: Date) in Int(to.timeIntervalSince(from) * 1000) }
+      return "open \(ms(started, opened)) ms, getEntries \(ms(opened, got)) ms, iterate \(ms(got, Date())) ms, "
+        + "\(count) entries, fixture line \(fixture)"
     }
 
     Function("blockFrameForTest") {

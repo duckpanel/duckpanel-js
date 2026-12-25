@@ -24,6 +24,9 @@ class DuckpanelTestHooksModule : Module() {
     Function("exitForTest") { -> FixtureCrash.bypass() }
     Function("throwForTest") { -> FixtureCrash.crash() }
 
+    // One line in this process's log, under the fixture's own tag.
+    Function("logForTest") { message: String -> android.util.Log.i("DuckpanelFixture", message); Unit }
+
     Function("blockFrameForTest") { ->
       runCatching {
         Handler(Looper.getMainLooper()).post {

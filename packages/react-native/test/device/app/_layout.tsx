@@ -76,6 +76,27 @@ const scenarios: Record<string, () => void> = {
     for (let i = 0; i < 300 && AppState.currentState !== 'active'; i++) await sleep(100);
     return AppState.currentState;
   }),
+  // A native log line and a JS console line, then an unhandled error: its log attachment carries both, the JS one once.
+  logs: async () => {
+    await sleep(1500);
+    requireOptionalNativeModule<{ logForTest(message: string): void }>('DuckpanelTestHooks')?.logForTest('duckpanel fixture native line');
+    console.log('duckpanel fixture js line');
+    await sleep(1000);
+    raise('duckpanel test logs');
+    await sleep(2500);
+    // What native's own read gives once the report is done, for the runner's log.
+    const native = requireOptionalNativeModule<{ logs?(): Promise<string[]> }>('DuckpanelNative');
+    const read = async () => {
+      const started = Date.now();
+      const lines = await native?.logs?.().catch(() => null);
+      return `${Array.isArray(lines) ? lines.length : -1} lines in ${Date.now() - started} ms, fixture line ${
+        Array.isArray(lines) && lines.some(l => l.includes('duckpanel fixture native line'))}`;
+    };
+    const first = await read();
+    await sleep(3000);
+    duckpanel.track('native logs', { first, later: await read(), has: typeof native?.logs,
+      store: Platform.OS === 'ios' ? await hooks()?.logStoreTimingForTest?.().catch(e => String(e)) : 'n/a' });
+  },
   report: () => {},
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
@@ -106,6 +127,7 @@ type Hooks = {
   blockMainForTest(ms: number): void;
   secureForTest(on: boolean): Promise<boolean>;
   animateForTest(on: boolean): Promise<boolean>;
+  logStoreTimingForTest?(): Promise<string>;
 };
 const hooks = () => requireOptionalNativeModule<Hooks>('DuckpanelTestHooks');
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -251,6 +273,7 @@ void scenarioName().then(async (name) => {
     ...(name === 'systemcrash' && { captureErrors: false }),
     ...((name === 'screenshot' || name?.startsWith('shot')) && { attachScreenshot: true }),
     ...(name === 'screenshotraw' && { attachScreenshot: true, mask: false }),
+    ...(name === 'logs' && { attachLogs: true }),
   });
   if (!name) return;
   await scenarios[name]?.();

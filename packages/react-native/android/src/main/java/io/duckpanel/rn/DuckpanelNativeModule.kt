@@ -41,6 +41,8 @@ class DuckpanelNativeModule : Module() {
     Function("clearRecords") { -> runCatching { appContext.reactContext?.let(Crashes::clearAll) }; Unit }
     // Off the main thread: the drawing hops to it within a 1 s deadline, the encoding does not.
     AsyncFunction("screenshot") { mask: Boolean -> runCatching { Screenshots.capture(mask) }.getOrNull() }
+    // Off the main thread, within 1 s: logcat's lines, or nothing.
+    AsyncFunction("logs") { -> Logs.read() }
     Function("stop") { -> stop() }
     OnDestroy { stop() }
   }

@@ -50,6 +50,9 @@ public class DuckpanelNativeModule: Module {
     }
     // Off the main thread: the drawing hops to it within a 1 s deadline, the encoding does not.
     AsyncFunction("screenshot") { (mask: Bool) -> [Data]? in Screenshot.capture(mask: mask) }
+    // Off the main thread, within 1 s: what was read by then, or nothing.
+    AsyncFunction("logs") { (promise: Promise) in Logs.read { promise.resolve($0) } }
+    Function("prepareLogs") { Logs.prepare() }
     Function("stop") { self.stop() }
     OnDestroy { self.stop() }
   }
