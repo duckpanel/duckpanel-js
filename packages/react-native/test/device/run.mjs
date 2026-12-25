@@ -425,6 +425,20 @@ function echoInOsLog() {
 const hangErrors = events => events.filter(e => e.event === '$error' && e.props?.$error_type === 'Hang');
 
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
+function timingRows(events) {
+  const rows = events.find(e => e.event === 'log timing')?.props?.rows;
+  return rows ? JSON.parse(rows) : [];
+}
+
+function printTiming(rows) {
+  const labels = ['cold', ...['warm', '10 s', 'reused'].flatMap(group =>
+    Array.from({ length: 5 }, (_, i) => `${group} ${i + 1}`))];
+  console.table(rows.map(([open, get, iterate, entries, found], i) => ({
+    case: labels[i], 'open ms': open, 'getEntries ms': get, 'iterate ms': iterate,
+    entries, found: found < 0 ? 'error' : Boolean(found),
+  })));
+}
+
 const SCENARIOS = {
   // The runner sends the app to the background and back once the scenario's track arrives.
   appstart: appStarts,
@@ -462,6 +476,7 @@ const SCENARIOS = {
   },
   screenshot: pictureChecks,
   screenshotraw: pictureChecks,
+  logtiming: events => [['16 store measurements', timingRows(events).length === 16]],
   logs: logChecks,
   logsearly: logChecks,
   ...Object.fromEntries(Object.keys(CONDITIONS).map(name => [name, failClosedChecks])),
@@ -764,6 +779,10 @@ async function waitFor(name) {
     const p = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type)?.props;
     console.log(`  retraced top frame: ${retrace(p?.$frames?.[0]).join(' < ') || 'nothing'}`);
   }
+  if (name === 'logtiming') {
+    console.log('  uptime at end:', out('uptime', []));
+    printTiming(timingRows(launched(name)));
+  }
   if (name === 'logs' || name === 'logsearly') {
     const { lines } = logOf(launched(name));
     mkdirSync(PROOF_DIR, { recursive: true });
@@ -863,6 +882,7 @@ try {
         if (SHOT_PLATFORMS[name] && !SHOT_PLATFORMS[name].includes('ios')) { console.log('  skipped: Android only'); continue; }
         launchedAt = events.length;
         target.launchTime = Date.now();
+        if (name === 'logtiming') console.log('  uptime at start:', out('uptime', []));
         const launch = out('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
         console.log(`  ${launch}`);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
@@ -913,6 +933,7 @@ try {
       for (const name of names) {
         console.log(`android ${name}`);
         launchedAt = events.length;
+        if (name === 'logtiming') { console.log('  skipped: iOS only'); continue; }
         if (name === 'exitcrash' && target.api < 30) { console.log('  skipped: API 30+ only'); continue; }
         if (name === 'systemcrash' && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
         if (CRASHES[name] && !CRASHES[name].platforms.includes('android')) { console.log('  skipped: iOS only'); continue; }

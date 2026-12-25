@@ -23,6 +23,44 @@ public class DuckpanelTestHooksModule: Module {
       Logger(subsystem: "dev.duckpanel.fixture", category: "fixture").notice("\(message, privacy: .public)")
     }
 
+    AsyncFunction("measureLogStoreForTest") { () -> [[Int]] in
+      let marker = "duckpanel log timing marker"
+      Logger(subsystem: "dev.duckpanel.fixture", category: "fixture").notice("\(marker, privacy: .public)")
+      let predicate = NSPredicate(format: "NOT (subsystem BEGINSWITH %@)", "com.apple.")
+      func milliseconds() -> Int { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+
+      // Compact rows for a single event: open, getEntries, iteration, count, marker found.
+      // A failed stage and any stages it prevented are recorded as -1.
+      var shared: OSLogStore?
+      func measure(seconds: TimeInterval, reuse: Bool = false) -> [Int] {
+        let start = milliseconds()
+        guard let store = shared ?? (try? OSLogStore(scope: .currentProcessIdentifier)) else {
+          return [-1, -1, -1, -1, -1]
+        }
+        let open = milliseconds() - start
+        if reuse { shared = store }
+        let position = store.position(date: Date().addingTimeInterval(-seconds))
+        let before = milliseconds()
+        guard let entries = try? store.getEntries(at: position, matching: predicate) else {
+          return [open, -1, -1, -1, -1]
+        }
+        let got = milliseconds()
+        var count = 0
+        var found = false
+        for entry in entries {
+          count += 1
+          if let log = entry as? OSLogEntryLog, log.composedMessage == marker { found = true }
+        }
+        return [open, got - before, milliseconds() - got, count, found ? 1 : 0]
+      }
+
+      var rows = [measure(seconds: 600)]
+      for _ in 1...5 { rows.append(measure(seconds: 600)) }
+      for _ in 1...5 { rows.append(measure(seconds: 10)) }
+      for _ in 1...5 { rows.append(measure(seconds: 600, reuse: true)) }
+      return rows
+    }
+
     // How long this process's unified log takes to open and read, with no deadline: for the runner's log.
     AsyncFunction("logStoreTimingForTest") { () -> String in
       let started = Date()

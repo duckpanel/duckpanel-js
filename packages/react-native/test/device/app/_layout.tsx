@@ -97,6 +97,11 @@ const scenarios: Record<string, () => void> = {
     for (let i = 0; i < 300 && AppState.currentState !== 'active'; i++) await sleep(100);
     return AppState.currentState;
   }),
+  // Leave attachLogs off so the first query measures a cold store.
+  logtiming: async () => {
+    const rows = await hooks()!.measureLogStoreForTest();
+    duckpanel.track('log timing', { rows: JSON.stringify(rows) });
+  },
   logs: () => reportLogs(false),
   logsearly: () => reportLogs(true),
   report: () => {},
@@ -129,6 +134,7 @@ type Hooks = {
   blockMainForTest(ms: number): void;
   secureForTest(on: boolean): Promise<boolean>;
   animateForTest(on: boolean): Promise<boolean>;
+  measureLogStoreForTest(): Promise<number[][]>;
   logStoreTimingForTest?(): Promise<string>;
 };
 const hooks = () => requireOptionalNativeModule<Hooks>('DuckpanelTestHooks');
