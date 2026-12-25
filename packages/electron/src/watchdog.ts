@@ -23,6 +23,7 @@ setInterval(() => {
 }, 100);
 
 function snapshot(tick: number) {
+  const at = Date.now();
   const session = new Session();
   session.connectToMainThread();
   const scripts = new Map<string, string>();
@@ -46,7 +47,7 @@ function snapshot(tick: number) {
         if (!scriptUrl && frame) delete frame.file;
         return frame;
       });
-      writeFileSync(file, JSON.stringify({ ...context, frames }));
+      writeFileSync(file, JSON.stringify({ ...context, at, frames }));
     } catch {
       // A failed snapshot must still release the main thread.
     } finally {

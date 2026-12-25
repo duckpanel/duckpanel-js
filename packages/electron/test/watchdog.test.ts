@@ -61,14 +61,14 @@ it('saves the last run context it was sent with the frames', async () => {
   vi.useFakeTimers();
   await import('../src/watchdog');
   parentPort.listener({ release: 'old' });
-  parentPort.listener({ release: 'r1', session_id: 's1', trail: [{ t: 1, kind: 'event', message: 'before' }] });
+  parentPort.listener({ environment: 'development', release: 'r1', session_id: 's1', trail: [{ t: 1, kind: 'event', message: 'before' }] });
   vi.advanceTimersByTime(300);
   const inspector = session.post.mock.contexts[0] as EventEmitter;
   inspector.emit('Debugger.paused', { params: { callFrames: [
     { functionName: 'busy', url: '', location: { lineNumber: 0 } },
   ] } });
   expect(JSON.parse(write.mock.calls[0]![1])).toEqual({
-    release: 'r1', session_id: 's1', trail: [{ t: 1, kind: 'event', message: 'before' }],
+    at: Date.now(), environment: 'development', release: 'r1', session_id: 's1', trail: [{ t: 1, kind: 'event', message: 'before' }],
     frames: [{ function: 'busy', line: 1, in_app: false }],
   });
 });

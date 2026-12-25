@@ -13,7 +13,7 @@ send({
     contract: '1.3',
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
-      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'network', 'logs', 'screenshot', 'masking',
+      'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'previous_run', 'network', 'logs', 'screenshot', 'masking',
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',

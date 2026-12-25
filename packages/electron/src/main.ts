@@ -73,9 +73,13 @@ class ElectronClient extends Client {
     super.track(event, props, options);
   }
 
+  recovering?: { at?: number };
+
   override sendError(...args: Parameters<Client['sendError']>) {
     Object.assign(this.auto, displayProps());
-    const queued = super.sendError(...args);
+    const queued = this.recovering
+      ? super.sendError(args[0], args[1], true, this.recovering.at)
+      : super.sendError(...args);
     if (queued) this.queuedErrors++;
     return queued;
   }
@@ -87,6 +91,7 @@ function previousRun(run: Record<string, unknown>) {
   const text = (value: unknown) =>
     typeof value === 'string' && value ? truncateBytes(wellFormed(value), MAX_REPORT_FIELD_BYTES) : undefined;
   return {
+    $environment: text(run.environment),
     $release: text(run.release),
     $app_version: text(run.app_version),
     $session_id: text(run.session_id),
@@ -185,22 +190,25 @@ export function init(options: InitOptions): Client {
   });
   client = instance;
 
+  const environment = options.environment ?? (app.isPackaged === false ? 'development' : 'production');
   let overrides: Record<string, unknown> | undefined;
   const capture = startCapture({
     ...options,
     client: instance,
     captureErrors: false,
-    environment: options.environment ?? (app.isPackaged === false ? 'development' : 'production'),
+    environment,
     beforeSend(report) {
       if (overrides) Object.assign(report, overrides);
       return options.beforeSend ? options.beforeSend(report) : report;
     },
   });
-  function report(error: unknown, fields: Record<string, unknown>) {
+  function report(error: unknown, fields: Record<string, unknown>, recovering?: { at?: number }) {
+    instance.recovering = recovering;
     overrides = fields;
     try {
       capture.captureError(error);
     } finally {
+      instance.recovering = undefined;
       overrides = undefined;
     }
   }
@@ -251,6 +259,7 @@ export function init(options: InitOptions): Client {
     }
     // What a report's trail is built from: the client's crumbs and the capture's, oldest first.
     const runContext = (own = instance.trailSnapshot(), caught = capture.trail.snapshot()) => ({
+      environment,
       release: options.release,
       app_version: instance['auto'].$app_version,
       session_id: instance['sessionId'],
@@ -258,7 +267,7 @@ export function init(options: InitOptions): Client {
       trail: [...own, ...caught].sort((a, b) => a.t - b.t).slice(-MAX_CRUMBS),
     });
     instance.saveHang = frames => {
-      try { writeFileSync(hangFile, JSON.stringify({ ...runContext(), frames })); } catch { /* Storage unavailable. */ }
+      try { writeFileSync(hangFile, JSON.stringify({ at: Date.now(), ...runContext(), frames })); } catch { /* Storage unavailable. */ }
     };
     // The watchdog writes while this thread is blocked, so it is told the context beforehand,
     // and only when it changed: nothing is written to disk until a hang is found. A change in the
@@ -286,7 +295,7 @@ export function init(options: InitOptions): Client {
           report(new Error('Main thread did not respond'), {
             $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: fatal, $frames: frames,
             ...(fatal && previousRun(run)),
-          });
+          }, fatal ? { at: run.at } : undefined);
         }
       } catch { /* Missing or incomplete stack. */ }
     }

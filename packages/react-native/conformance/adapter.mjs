@@ -91,7 +91,7 @@ const native = {
   save(fields) {
     if (!nativeOptions?.captureErrors) return;
     this.clearHang();
-    writeFileSync(recordFile, JSON.stringify({ id: 'record', fields: { ...context, ...fields } }));
+    writeFileSync(recordFile, JSON.stringify({ id: 'record', time: Date.now(), fields: { ...context, ...fields } }));
   },
   stop() { nativeOptions = undefined; },
   savedHang: () => existsSync(hangFile) ? readFileSync(hangFile, 'utf8') : null,
@@ -99,7 +99,7 @@ const native = {
   hang(ms, recovers) {
     if (!nativeOptions?.hangs) return;
     const error = ms >= nativeOptions.hangErrorMs
-      ? JSON.stringify({ $frames: [{ kind: 'text', function: 'main', file: '/app.js', in_app: true }] })
+      ? JSON.stringify({ ...context, time: Date.now(), $frames: [{ kind: 'text', function: 'main', file: '/app.js', in_app: true }] })
       : undefined;
     if (!recovers) return error && writeFileSync(hangFile, error);
     listeners.hang?.({ ms, ...(error && { error }) });
@@ -133,7 +133,7 @@ send({
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
       'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames',
-      'hang_errors', 'native_frames', 'exit_reasons', 'screenshot', 'masking'
+      'hang_errors', 'previous_run', 'native_frames', 'exit_reasons', 'screenshot', 'masking'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
