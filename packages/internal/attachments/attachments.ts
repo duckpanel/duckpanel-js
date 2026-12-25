@@ -1,5 +1,5 @@
 import { gzip } from './gzip';
-import { capLog } from './log';
+import { capLog, mergeLogs } from './log';
 import { screenBlocked } from './match';
 
 export interface Shot {
@@ -7,6 +7,8 @@ export interface Shot {
   encode(step: 0 | 1): Uint8Array | null;
 }
 export type ScreenshotSource = (request: { mask: boolean }) => Promise<Shot | null> | Shot | null;
+/** More recent lines the platform holds (a phone's own log), read when a report takes a log. */
+export type LogSource = () => Promise<string[]>;
 export type AttachOn = 'unhandled' | 'all';
 export interface AttachmentInfo {
   kind: 'screenshot' | 'log';
@@ -78,7 +80,7 @@ export class AttachmentCapture {
   }
 
   prepare(report: Record<string, unknown>, source: ScreenshotSource | undefined, lines: string[],
-    clock: () => number, newId: () => string, slots: number): Attachments | undefined {
+    clock: () => number, newId: () => string, slots: number, more?: LogSource): Attachments | undefined {
     const handled = report.$handled === true;
     const fatal = report.$fatal === true;
     if (report.$mechanism !== 'exception' || (!this.all && report.$handled !== false && !fatal)) return;
@@ -110,14 +112,29 @@ export class AttachmentCapture {
         else encode(shot);
       } catch { /* Still try the log. */ }
     }
-    if (this.logs && lines.length && ready.length + pending.length < slots) {
-      const info: AttachmentInfo = { ...fields, kind: 'log', lines: capLog(lines) };
+    const log = (all: string[]): Promise<void> | void => {
+      if (closed || !all.length) return;
+      const info: AttachmentInfo = { ...fields, kind: 'log', lines: capLog(all) };
       if (this.allows(info) && info.lines?.length) {
         try {
           const body = gzip(new TextEncoder().encode(capLog(info.lines).join('\n')));
-          if (body instanceof Promise) pending.push(body.then(bytes => keep('log', 'text/plain', bytes)));
-          else keep('log', 'text/plain', body);
+          if (body instanceof Promise) return body.then(bytes => keep('log', 'text/plain', bytes));
+          keep('log', 'text/plain', body);
         } catch { /* A missing log must not cost the report. */ }
+      }
+    };
+    if (this.logs && (lines.length || more) && ready.length + pending.length < slots) {
+      if (more) {
+        // The source's lines join the ring's; a source that fails or misses its deadline leaves the ring alone.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<string[]>(resolve => { timer = setTimeout(resolve, 1500, []); });
+        const read = new Promise<unknown>(resolve => resolve(more()));
+        pending.push(Promise.race([read, late])
+          .then(extra => Array.isArray(extra) ? extra.filter(line => typeof line === 'string') : [], () => [])
+          .then(extra => { clearTimeout(timer); return log(mergeLogs(extra, lines)); }));
+      } else {
+        const body = log(lines);
+        if (body) pending.push(body);
       }
     }
     if (!pending.length) return ready.length ? ready : undefined;

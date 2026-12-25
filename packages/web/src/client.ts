@@ -1,4 +1,4 @@
-import { AttachmentCapture, type AttachmentOptions, type Attachments, type Held, type ScreenshotSource } from '../../internal/attachments/attachments';
+import { AttachmentCapture, type AttachmentOptions, type Attachments, type Held, type LogSource, type ScreenshotSource } from '../../internal/attachments/attachments';
 import { batchAnswer, parseWanted, putAttachment } from '../../internal/attachments/upload';
 import { LogRing } from '../../internal/attachments/log';
 import { endpointName, locationPath, routeName } from '../../internal/route';
@@ -194,6 +194,7 @@ export class Client implements DuckpanelClient {
   private readonly held = new Map<string, Held>();
   private readonly pending = new Map<QueuedEvent, { done: Promise<void>; slots: number; finish?: () => Held[] }>();
   private screenshotSource?: ScreenshotSource;
+  private logSource?: LogSource;
   /** @internal */
   protected screenshotDefault?: ScreenshotSource;
   private queue: QueuedEvent[];
@@ -556,6 +557,11 @@ export class Client implements DuckpanelClient {
     this.screenshotSource = source;
   }
 
+  /** @internal More lines for a report's log, read only when it takes one, and merged with the console lines. */
+  setLogSource(source: LogSource | undefined): void {
+    this.logSource = source;
+  }
+
   /** @internal */
   attachFor(report: Record<string, unknown>): Attachments | undefined {
     if (this.optedOut || this.destroyed || (!this.capture.logs && !this.capture.screenshots)) return;
@@ -564,7 +570,7 @@ export class Client implements DuckpanelClient {
     if (slots <= 0) return;
     // Ten capped items (at most 300 KiB each) always fit within 5 MiB.
     return this.capture.prepare(report, this.screenshotSource ?? this.screenshotDefault,
-      this.logs.lines(), this.clock, this.newId, slots);
+      this.logs.lines(), this.clock, this.newId, slots, this.logSource);
   }
 
   private listAttachments(event: QueuedEvent, items: Held[]): void {
