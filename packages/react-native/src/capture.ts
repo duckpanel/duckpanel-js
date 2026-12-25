@@ -102,6 +102,8 @@ export function startCapture(opts: CaptureOptions): Capture {
         environment: opts.environment,
       });
       if (fields) {
+        // buildReport requires an environment. Only saved fields can supply it for a previous run.
+        if (previous) delete report.$environment;
         Object.assign(report, fields);
         // Native frames are not the JS bundle's: its source map does not apply.
         delete report.$debug_id;

@@ -55,7 +55,7 @@ function hangReport(json: unknown, hangErrorMs: number) {
 
 export function nativeHooks(
   client: NativeClient, capture: Capture, storage: KeyValueStorage, key: string,
-  release: unknown, appVersion: unknown,
+  release: unknown, appVersion: unknown, environment: 'production' | 'development',
 ) {
   const options = client.nativeOptions();
   let subscription: { remove(): void } | undefined;
@@ -73,7 +73,7 @@ export function nativeHooks(
     if (!active || !native) return;
     try {
       const context = {
-        $release: release, $app_version: appVersion, $session_id: client.currentSession(),
+        $environment: environment, $release: release, $app_version: appVersion, $session_id: client.currentSession(),
         $screen_name: client.currentScreen(), $trail: capture.snapshot(),
       };
       // Count each crumb once, including the separator between entries.

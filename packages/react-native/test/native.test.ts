@@ -309,7 +309,7 @@ it.each([
 });
 
 it('queues launch records with only saved context before acknowledging them', () => {
-  const previous = { $release: 'old', $app_version: '1', $session_id: 'old-session', $screen_name: 'Cart',
+  const previous = { $environment: 'production', $release: 'old', $app_version: '1', $session_id: 'old-session', $screen_name: 'Cart',
     $trail: [{ kind: 'event', t: 1, message: 'checkout' }] };
   const fields = { $error_type: 'ANR', $mechanism: 'anr', $frames: [] };
   const clearRecord = vi.fn();
@@ -321,12 +321,12 @@ it('queues launch records with only saved context before acknowledging them', ()
     clearRecord,
   }));
   const seen = vi.fn(report => report);
-  init({ ...options, release: 'new', appVersion: '2', beforeSend: seen });
+  init({ environment: 'development', ...options, release: 'new', appVersion: '2', beforeSend: seen });
   expect(seen).toHaveBeenCalledWith(expect.objectContaining(previous));
   expect(errors()[0]?.props).toMatchObject({ ...previous, $fatal: true, $handled: false });
   const missing = errors()[1]!.props;
   expect(missing.$trail).toEqual([]);
-  for (const key of Object.keys(previous).slice(0, 4)) expect(missing).not.toHaveProperty(key);
+  for (const key of Object.keys(previous).slice(0, -1)) expect(missing).not.toHaveProperty(key);
   expect(clearRecord.mock.calls).toEqual([['a'], ['b']]);
 });
 
@@ -336,7 +336,7 @@ it('retains rejected records and bounds throttled context to the newest crumbs',
     const setContext = vi.fn();
     const clearRecord = vi.fn();
     install(() => ({ start: () => [{ id: 'a', fields: { $error_type: 'ANR' } }], setContext, clearRecord }));
-    const client = init({ ...options, beforeSend: () => null, release: 'old', appVersion: '1' });
+    const client = init({ environment: 'development', ...options, beforeSend: () => null, release: 'old', appVersion: '1' });
     client.screen('Cart');
     for (let i = 0; i < 25; i++) client.track('step' + i, { text: '猫'.repeat(500) });
     vi.advanceTimersByTime(1000);
@@ -344,7 +344,7 @@ it('retains rejected records and bounds throttled context to the newest crumbs',
     const json = setContext.mock.calls.at(-1)![0];
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(12288);
     const context = JSON.parse(json);
-    expect(context).toMatchObject({ $release: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Cart' });
+    expect(context).toMatchObject({ $environment: 'development', $release: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Cart' });
     expect(context.$trail.at(-1).message).toBe('step24');
     expect(clearRecord).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
@@ -352,7 +352,7 @@ it('retains rejected records and bounds throttled context to the newest crumbs',
 
 it('recovers a killed watchdog with the prior session, version, screen and trail', () => {
   hangNative();
-  const first = init({ ...hangOptions, release: 'previous', appVersion: '1' });
+  const first = init({ environment: 'production', ...hangOptions, release: 'previous', appVersion: '1' });
   first.screen('Account');
   first.destroy();
   const { native } = hangNative(savedHang);
@@ -360,14 +360,15 @@ it('recovers a killed watchdog with the prior session, version, screen and trail
     addCrumb({ kind: 'custom', t: Date.now(), message: 'new launch' });
     return JSON.stringify({ ...JSON.parse(savedHang), time: 123456789 });
   });
-  const next = init({ ...hangOptions, release: 'current', appVersion: '2' });
+  const next = init({ environment: 'development', ...hangOptions, release: 'current', appVersion: '2' });
   next.captureError(new Error('current'));
   const [old, currentError] = errors();
   expect(old!.time).toBe(123456789);
   expect(old!.props).toMatchObject({
-    $release: 'previous', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
+    $environment: 'production', $release: 'previous', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
     $trail: [expect.objectContaining({ message: 'Account' })],
   });
+  expect(currentError!.props.$environment).toBe('development');
   expect(old!.props.$session_id).not.toEqual(currentError!.props.$session_id);
 });
 
@@ -383,12 +384,12 @@ it('drops an oversized screen before spending the remaining crash context budget
   try {
     const setContext = vi.fn();
     install(() => ({ start: vi.fn(), setContext }));
-    const client = init({ ...options, release: 'stable', appVersion: '3' });
+    const client = init({ environment: 'production', ...options, release: 'stable', appVersion: '3' });
     client.track('checkout');
     const json = setContext.mock.calls.at(-1)![0];
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(12288);
     expect(JSON.parse(json)).toEqual({
-      $release: 'stable', $app_version: '3', $session_id: expect.any(String),
+      $environment: 'production', $release: 'stable', $app_version: '3', $session_id: expect.any(String),
       $trail: [expect.objectContaining({ message: 'checkout' })],
     });
   } finally { screen.mockRestore(); }

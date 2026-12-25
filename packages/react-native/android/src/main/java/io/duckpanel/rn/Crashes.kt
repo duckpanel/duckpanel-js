@@ -24,7 +24,7 @@ import java.io.File
  * none of its records (ours, Android's crash record or its exit record) is sent.
  */
 internal object Crashes {
-  private val runKeys = listOf("\$release", "\$app_version", "\$session_id")
+  private val runKeys = listOf("\$environment", "\$release", "\$app_version", "\$session_id")
   private val contextKeys = runKeys + listOf("\$screen_name", "\$trail")
   private val recordKinds = setOf("crash", "jvm", "js")
   private var dir: File? = null
