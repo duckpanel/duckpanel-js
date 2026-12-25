@@ -153,6 +153,7 @@ test('accepts a short pg_map_id in trimmed leading comments', () => {
 test.each([
   'a.B -> c:', '# compiler: R8\ncom.x.Foo$1 -> a_b-2:  \r\n',
   'a.B -> c:\n# pg_map_id: abc', '# pg_map_id: ABC\na.B -> c:',
+  '# pg_map_id: ABC\n# pg_map_id: abc\na.B -> c:',
   '# pg_map_id: ' + 'a'.repeat(65) + '\na.B -> c:',
 ])('skips a mapping without a valid leading pg_map_id: %s', data => {
   const path = file('mapping.txt', data);

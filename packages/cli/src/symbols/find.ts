@@ -100,12 +100,11 @@ export function findSymbolFiles(paths: string[]): Found {
         const rest = read(fd, header.length, 8192 - header.length);
         for (const raw of Buffer.concat([header, rest]).toString().split('\n')) {
           const line = raw.trim();
+          const hasId = line.startsWith('# pg_map_id:');
+          if (!line || (!hasId && line.startsWith('#'))) continue;
           if (/^# pg_map_id:\s*[a-f0-9]{1,64}$/.test(line)) {
             result.files.push({ path, kind: 'proguard', bytes: stat.size });
-            return;
-          }
-          if (!line || line.startsWith('#')) continue;
-          if (/^[\w.$-]+ -> [\w.$-]+:$/.test(line)) {
+          } else if (hasId || /^[\w.$-]+ -> [\w.$-]+:$/.test(line)) {
             result.skipped.push({
               path,
               reason: 'an R8 or ProGuard mapping without a pg_map_id: plain ProGuard and very old R8 do not write one, so the server could not match it to reports; build with R8 from Android Gradle Plugin 8 or later',
