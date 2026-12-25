@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 /**
  * The Expo config plugin's own decisions, on plain data: what it puts in the app's `extra`, and
  * what it adds to the "Bundle React Native code and images" phase. The Xcode project itself is
@@ -72,4 +73,47 @@ test('plugin leaves a phase that already sets the map alone', () => {
 
   expect(setSourcemapFile(objects)).toBe(0);
   expect(phase.shellScript).toBe('"export SOURCEMAP_FILE=/tmp/kept.map\\nset -e\\n"');
+});
+
+test('prebuild appends one Release upload phase to the app target', () => {
+  const { objects } = project();
+  const scripts: string[] = [];
+  const modResults = {
+    hash: { project: { objects } },
+    getFirstTarget: () => ({ uuid: 'APP' }),
+    addBuildPhase(_: unknown, type: string, name: string, target: string, options: { shellScript: string }) {
+      expect([type, target]).toEqual(['PBXShellScriptBuildPhase', 'APP']);
+      Object.assign(objects.PBXShellScriptBuildPhase!, { upload: { name: JSON.stringify(name) } });
+      scripts.push(options.shellScript);
+    },
+  };
+  withDuckpanel(withDuckpanel({ modResults }));
+  expect(scripts).toHaveLength(1);
+  expect(scripts[0]).toContain('npx --no-install duckpanel symbols upload "$DWARF_DSYM_FOLDER_PATH"');
+  for (const key of ['CONFIGURATION', 'Release', 'DUCKPANEL_UPLOAD_TOKEN', 'DUCKPANEL_UPLOAD_SYMBOLS', 'exit 0'])
+    expect(scripts[0]).toContain(key);
+});
+
+test('prebuild adds one Gradle release step with only merged libraries and minified mapping', () => {
+  const modResults = { language: 'groovy', contents: 'android { }\n' };
+  withDuckpanel(withDuckpanel({ modResults }));
+  expect(modResults.contents.match(/assembleRelease/g)).toHaveLength(1);
+  for (const text of ['android { }', 'bundleRelease', 'merged_native_libs/release/mergeReleaseNativeLibs/out/lib',
+    'minifyEnabled', 'outputs/mapping/release/mapping.txt', 'DUCKPANEL_UPLOAD_TOKEN', 'DUCKPANEL_UPLOAD_SYMBOLS',
+    "'npx', '--no-install', 'duckpanel', 'symbols', 'upload'"])
+    expect(modResults.contents).toContain(text);
+});
+
+test('iOS skips disabled/debug builds and tolerates missing credentials, CLI and failed uploads', () => {
+  const upload = (env: Record<string, string>, stub = '') => execFileSync('/bin/sh', [
+    '-c', stub + '\n. ios/upload-symbols.sh',
+  ], {
+    encoding: 'utf8',
+    env: { PATH: '/nonexistent', CONFIGURATION: 'Release', DWARF_DSYM_FOLDER_PATH: '.', DUCKPANEL_UPLOAD_TOKEN: 'fixture', ...env },
+  });
+  expect(upload({ CONFIGURATION: 'Debug' })).toBe('');
+  expect(upload({ DUCKPANEL_UPLOAD_SYMBOLS: 'false' })).toBe('');
+  expect(upload({ DUCKPANEL_UPLOAD_TOKEN: '' })).toMatch(/^duckpanel: .*no upload token.*\n$/);
+  expect(upload({})).toMatch(/^duckpanel: .*CLI unavailable\n$/);
+  expect(upload({}, 'npx() { echo "$@"; return 1; }')).toContain('--no-install duckpanel symbols upload .');
 });

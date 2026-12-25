@@ -27,6 +27,24 @@ With just the project key, the SDK sends events to `https://ingest.duckpanel.io`
 
 In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set.
 
+## Native symbols
+
+Install the CLI with `npm install --save-dev duckpanel`. Set `DUCKPANEL_UPLOAD_TOKEN` in the build environment and `DUCKPANEL_URL` for self-hosting. With the Expo plugin enabled, run `npx expo prebuild` to add both upload steps. Release builds upload iOS dSYMs or Android merged native libraries for all built ABIs and, when minified, the R8 mapping file.
+
+A busy server can make a release build wait up to 10 minutes in the upload step. Set `DUCKPANEL_UPLOAD_SYMBOLS=false` to turn the step off. Missing credentials, an unavailable CLI and upload failures leave the build successful.
+
+For bare React Native without prebuild, add a final Run Script phase to the Xcode app target, disable “Based on dependency analysis”, and use this script with the Release debug information format set to DWARF with dSYM File.
+
+```sh
+/bin/sh "$SRCROOT/../node_modules/@duckpanel/react-native/ios/upload-symbols.sh" || true
+```
+
+Add this line at the end of `android/app/build.gradle` for `assembleRelease` and `bundleRelease`.
+
+```groovy
+apply from: "../../node_modules/@duckpanel/react-native/android/upload-symbols.gradle"
+```
+
 ## Self-hosting
 
 Pass `endpoint` explicitly. The SDK never reads `DUCKPANEL_ENDPOINT` implicitly.

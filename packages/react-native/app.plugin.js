@@ -10,7 +10,7 @@
  *    App Store build can never be mapped back. The phase gets two lines, so the map lands where
  *    the upload command looks for it (`.duckpanel` beside the app's sources is the id's home;
  *    this is the map's).
- * 2. **Android needs nothing.** A release build keeps
+ * 2. **Android keeps source maps automatically.** A release build keeps
  *    `android/app/build/generated/sourcemaps/react/release/index.android.bundle.map` by default,
  *    which is one of the two paths the upload command reads.
  *
@@ -21,8 +21,9 @@
  * `@expo/config-plugins` is the app's own copy (Expo installs it), so this file imports it
  * normally: the app has it, this package does not install it.
  */
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { createRunOncePlugin, withXcodeProject } from '@expo/config-plugins';
+import { createRunOncePlugin, withAppBuildGradle, withXcodeProject } from '@expo/config-plugins';
 
 /** React Native's own name for the phase, as the pbxproj stores it. */
 const PHASE_NAME = 'Bundle React Native code and images';
@@ -67,8 +68,26 @@ export function withDuckpanel(config, props = {}) {
   const extra = { ...(config.extra ?? {}) };
   extra.duckpanel = { ...(extra.duckpanel ?? {}), ...(props.url ? { url: props.url } : {}) };
 
-  return withXcodeProject({ ...config, extra }, (withProject) => {
-    setSourcemapFile(withProject.modResults?.hash?.project?.objects);
+  const android = withAppBuildGradle({ ...config, extra }, (mod) => {
+    const gradle = mod.modResults;
+    if (gradle?.language === 'groovy' && !gradle.contents.includes('// Duckpanel native symbols')) {
+      gradle.contents += '\n' + readFileSync(new URL('./android/upload-symbols.gradle', import.meta.url), 'utf8');
+    }
+    return mod;
+  });
+  return withXcodeProject(android, (withProject) => {
+    const project = withProject.modResults;
+    const objects = project?.hash?.project?.objects;
+    setSourcemapFile(objects);
+    const name = 'Upload Duckpanel symbols';
+    const phases = Object.values(objects?.PBXShellScriptBuildPhase ?? {});
+    if (objects && !phases.some(phase => phase.name === JSON.stringify(name))) {
+      project.addBuildPhase([], 'PBXShellScriptBuildPhase', name, project.getFirstTarget().uuid, {
+        shellPath: '/bin/sh',
+        shellScript: readFileSync(new URL('./ios/upload-symbols.sh', import.meta.url), 'utf8').replaceAll('\n', '\\n'),
+        alwaysOutOfDate: true,
+      });
+    }
     return withProject;
   });
 }

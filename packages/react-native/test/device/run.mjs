@@ -29,7 +29,7 @@
  * it started is killed at the end).
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { symlinkSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -327,7 +327,8 @@ const keep = args.includes('--keep');
 const platformAt = args.indexOf('--platform');
 const platforms = platformAt >= 0 ? [args[platformAt + 1]] : ['ios', 'android'];
 const picked = args.filter((a, i) => !a.startsWith('--') && (platformAt < 0 || i !== platformAt + 1));
-const names = picked.length ? picked : Object.keys(SCENARIOS);
+const symbols = picked.length === 1 && picked[0] === 'symbols';
+const names = symbols ? [] : picked.length ? picked : Object.keys(SCENARIOS);
 for (const name of names) if (!SCENARIOS[name]) throw new Error(`unknown scenario ${name}`);
 
 const env = {
@@ -338,6 +339,26 @@ const env = {
   ANDROID_ADB_SERVER_PORT: process.env.ANDROID_ADB_SERVER_PORT ?? '5199',
   LANG: 'en_US.UTF-8',
 };
+// Never use a developer's upload credentials in a fixture build.
+delete env.DUCKPANEL_UPLOAD_TOKEN;
+const uploads = new Set();
+async function build(cmd, args, cwd) {
+  // Keep the local HTTP server responsive while the build invokes the CLI.
+  await new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: 'inherit' });
+    child.on('error', reject);
+    child.on('close', code => code === 0 ? resolve() : reject(new Error(cmd + ' exited ' + code)));
+  });
+}
+
+function checkUploads(...expected) {
+  for (const name of expected) {
+    if (!uploads.has(name)) throw new Error('missing symbol upload: ' + name);
+    console.log('PASS symbols: ' + name);
+  }
+  uploads.clear();
+}
+
 const adbPath = join(env.ANDROID_HOME, 'platform-tools/adb');
 const adbPort = ['-P', env.ANDROID_ADB_SERVER_PORT];
 
@@ -357,6 +378,23 @@ let launchedAt = 0;
 const launched = name => launchedEvents(events, launchedAt, name);
 const batches = new Set();
 const server = createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (symbols && url.pathname.startsWith('/v1/symbols')) {
+    if (req.headers.authorization !== 'Bearer fixture') return res.writeHead(401).end();
+    if (req.method !== 'PUT') return res.writeHead(404).end();
+    const name = url.searchParams.get('name');
+    const data = [];
+    req.on('data', chunk => data.push(chunk));
+    req.on('end', () => {
+      const body = gunzipSync(Buffer.concat(data));
+      const magic = body.subarray(0, 4).toString('hex');
+      if (name === 'mapping.txt' ? body.includes('# pg_map_id:') :
+          name.endsWith('.so') ? magic === '7f454c46' :
+          ['cffaedfe', 'cafebabe', 'cafebabf'].includes(magic)) uploads.add(name);
+      res.writeHead(202).end('{"state":"waiting"}');
+    });
+    return;
+  }
   const chunks = [];
   req.on('data', c => chunks.push(c));
   req.on('end', () => {
@@ -553,15 +591,26 @@ try {
     'expo-sqlite@~58.0.18', 'expo-device@~58.0.5', 'expo-application@~58.1.2'], app);
   console.log(`capture server on ${port}`);
 
+  if (symbols) {
+    symlinkSync(join(pkg, '../cli/dist/duckpanel.js'), join(app, 'node_modules/.bin/duckpanel'));
+    env.DUCKPANEL_UPLOAD_TOKEN = 'fixture';
+    env.DUCKPANEL_URL = 'http://127.0.0.1:' + port;
+    env.DUCKPANEL_UPLOAD_SYMBOLS = 'true';
+  }
+
   for (const platform of platforms) {
     run('npx', ['expo', 'prebuild', '--no-install', '--platform', platform], app);
     if (platform === 'ios') {
       run('pod', ['install'], join(app, 'ios'));
       const workspace = readdirSync(join(app, 'ios')).find(f => f.endsWith('.xcworkspace'));
       const scheme = workspace.replace('.xcworkspace', '');
-      run('xcodebuild', ['-workspace', workspace, '-scheme', scheme, '-configuration', 'Release',
+      await build('xcodebuild', ['-workspace', workspace, '-scheme', scheme, '-configuration', 'Release',
         '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator',
         '-derivedDataPath', join(work, 'DerivedData'), '-quiet', 'build'], join(app, 'ios'));
+      if (symbols) {
+        checkUploads(scheme);
+        continue;
+      }
       const appPath = join(work, 'DerivedData/Build/Products/Release-iphonesimulator', `${scheme}.app`);
       target.platform = 'ios';
       target.binary = join(appPath, out('plutil', ['-extract', 'CFBundleExecutable', 'raw', join(appPath, 'Info.plist')]));
@@ -611,7 +660,11 @@ try {
       // A release build refuses cleartext HTTP; the capture server is plain HTTP on localhost.
       const manifest = join(app, 'android/app/src/main/AndroidManifest.xml');
       writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application ', '<application android:usesCleartextTraffic="true" '));
-      run('./gradlew', ['assembleRelease', '--no-daemon', '-PreactNativeArchitectures=arm64-v8a'], join(app, 'android'));
+      await build('./gradlew', ['assembleRelease', ...(symbols ? ['-Pandroid.enableMinifyInReleaseBuilds=true'] : []), '--no-daemon', '-PreactNativeArchitectures=arm64-v8a'], join(app, 'android'));
+      if (symbols) {
+        checkUploads(HOOKS_LIB, 'mapping.txt');
+        continue;
+      }
       const agp = /^agp\s*=\s*"([^"]+)"/m.exec(readFileSync(join(app,
         'node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml'), 'utf8'))?.[1];
       console.log(`AGP ${agp}`);

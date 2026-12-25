@@ -1,0 +1,30 @@
+// Duckpanel native symbols
+def uploadDuckpanelSymbols = tasks.register("uploadDuckpanelSymbols") {
+    def minified = android.buildTypes.release.minifyEnabled
+    def output = layout.buildDirectory
+    doLast {
+        if (System.getenv("DUCKPANEL_UPLOAD_SYMBOLS") == "false") return
+        if (!System.getenv("DUCKPANEL_UPLOAD_TOKEN")) {
+            println "duckpanel: skipping symbols (no upload token)"
+            return
+        }
+        def failure = "duckpanel: symbol upload failed or CLI unavailable"
+        try {
+            def libs = output.dir("intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib").get().asFile
+            def mapping = output.file("outputs/mapping/release/mapping.txt").get().asFile
+            def paths = []
+            if (libs.isDirectory()) paths.add(libs.absolutePath)
+            if (minified && mapping.isFile()) paths.add(mapping.absolutePath)
+            if (paths.empty) return
+            def command = ['npx', '--no-install', 'duckpanel', 'symbols', 'upload'] + paths
+            def process = new ProcessBuilder(command).directory(output.get().asFile)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).redirectOutput(ProcessBuilder.Redirect.INHERIT).start()
+            if (process.waitFor() != 0) println failure
+        } catch (Exception ignored) {
+            println failure
+        }
+    }
+}
+tasks.configureEach {
+    if (name == "assembleRelease" || name == "bundleRelease") finalizedBy(uploadDuckpanelSymbols)
+}

@@ -6,3 +6,4 @@ export function withXcodeProject<T>(config: T, action: (config: T) => T): T {
 export function createRunOncePlugin<T>(plugin: T): T {
   return plugin;
 }
+export const withAppBuildGradle = withXcodeProject;
