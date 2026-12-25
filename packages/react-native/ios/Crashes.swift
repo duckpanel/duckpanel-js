@@ -60,7 +60,8 @@ final class Crashes: @unchecked Sendable {
   func setContext(_ json: String) {
     lock.withLock {
       context = Data(json.utf8)
-      guard descriptor >= 0, let header = Self.header(context) else { return }
+      // Once an exception has started, its record is written: the file's time stays the crash's.
+      guard descriptor >= 0, !Self.crashed, let header = Self.header(context) else { return }
       // The handlers write after the region, at the descriptor's own offset.
       _ = header.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
     }

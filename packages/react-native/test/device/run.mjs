@@ -132,7 +132,7 @@ function crashTime(error) {
   const sid = relaunched.find(e => e.event === 'device scenario' && e.props?.scenario === 'report')?.props?.$session_id;
   const first = Math.min(...relaunched.filter(e => sid && e.props?.$session_id === sid).map(e => e.time));
   return [["the crash's time: after the crashed run's launch, before the relaunched run's first event",
-    Number.isFinite(error?.time) && error.time >= target.launchTime && error.time < first]];
+    Number.isFinite(error?.time) && Number.isFinite(first) && error.time >= target.launchTime && error.time < first]];
 }
 
 /** A signal on iOS: frames walked from the fault, through the fixture's code in the app binary. */
