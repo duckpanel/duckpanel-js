@@ -21,6 +21,8 @@ interface DuckpanelNative {
   setContext(json: string): void;
   /** Whether an uncaught crash has started in this process. */
   crashed?(): boolean;
+  /** A JS fatal's report is saved: marks this run, so the next launch drops its native, system and exit records. */
+  markFatal?(): void;
   stop(): void;
 }
 
@@ -107,6 +109,9 @@ export function nativeHooks(
   }
   return {
     changed, refresh,
+    fatalSaved() {
+      try { native?.markFatal?.(); } catch { /* The native record of this death is sent instead. */ }
+    },
     start() {
       retainHang = false;
       let saved;

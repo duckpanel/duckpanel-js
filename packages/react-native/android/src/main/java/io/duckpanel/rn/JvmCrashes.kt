@@ -38,6 +38,11 @@ internal object JvmCrashes {
     Thread.setDefaultUncaughtExceptionHandler(handler)
   }
 
+  /** A crash JavaScript saw started: from now on JavaScript builds and sends nothing. */
+  fun crashing() {
+    crashed = true
+  }
+
   fun setContext(bytes: ByteArray?) {
     context = bytes
   }

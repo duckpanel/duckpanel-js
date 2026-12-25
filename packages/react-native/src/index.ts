@@ -91,6 +91,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
   let changed: (() => void) | undefined;
+  let fatalSaved: (() => void) | undefined;
   const capture = startCapture({
     changed: () => changed?.(),
     client,
@@ -99,9 +100,12 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
     refuse: url => (url === endpoint || url.startsWith(endpoint + '/')) && client.crashed(),
+    crashing: () => { client.fatalStarted = true; },
+    fatalSaved: () => fatalSaved?.(),
   });
   const native = nativeHooks(client, capture, storage, opts.key, opts.release ?? device.$release, device.$app_version);
   changed = native.changed;
+  fatalSaved = native.fatalSaved;
   if (!client.hasOptedOut()) native.start();
   const stopMeasuring = startMeasuring(client);
 

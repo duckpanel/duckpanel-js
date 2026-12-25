@@ -14,6 +14,7 @@ public class DuckpanelNativeModule: Module {
     Function("clearHang") { Hangs.clear() }
     Function("setContext") { (json: String) in Crashes.shared.setContext(json) }
     Function("crashed") { Crashes.crashed }
+    Function("markFatal") { Crashes.shared.markFatal() }
     Function("clearRecord") { (id: String) in Crashes.shared.clear(id) }
     Function("clearRecords") { Crashes.shared.clearAll() }
     Function("start") { (options: [String: Any]) -> [[String: Any]] in

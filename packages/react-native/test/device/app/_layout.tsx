@@ -36,6 +36,9 @@ const scenarios: Record<string, () => void> = {
   jvmcrash: () => crash('jvmcrash'),
   // iOS: an uncaught NSException on the main thread, with the same after-crash tracking.
   nsexception: () => crash('nsexception'),
+  // An uncaught JS throw outside any promise: React Native's fatal path, which a Release build turns into a native
+  // crash. The next launch sends only the JS report.
+  jsfatal: () => crash('jsfatal'),
   report: () => {},
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
@@ -58,7 +61,7 @@ const scenarios: Record<string, () => void> = {
   },
 };
 
-const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcrash', 'nsexception']);
+const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcrash', 'nsexception', 'jsfatal']);
 
 async function crash(name: string): Promise<never> {
   const native = requireOptionalNativeModule<{ crashForTest(kind: string): void; exitForTest(): void; throwForTest(): void }>('DuckpanelTestHooks');
@@ -68,9 +71,13 @@ async function crash(name: string): Promise<never> {
   // The context push is throttled to 250 ms.
   await new Promise(resolve => setTimeout(resolve, 1000));
   if (name === 'exitcrash') native?.exitForTest();
-  else if (name !== 'jvmcrash' && name !== 'nsexception') native?.crashForTest(name);
+  else if (name !== 'jvmcrash' && name !== 'nsexception' && name !== 'jsfatal') native?.crashForTest(name);
   else {
-    native?.throwForTest();
+    if (name === 'jsfatal') {
+      setTimeout(() => { throw new Error('duckpanel test JS fatal'); }, 0);
+      // The throw goes first: everything below is tracked after the crash started.
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } else native?.throwForTest();
     for (let i = 0; i < 10; i++) {
       duckpanel.track('after crash', { i });
       void duckpanel.flush();

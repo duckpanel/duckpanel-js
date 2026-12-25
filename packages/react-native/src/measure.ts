@@ -24,10 +24,14 @@ export class NativeClient extends Client {
   /** Asks native whether an uncaught crash has started in this process. Set by the native hooks. */
   crashCheck?: () => boolean;
 
+  /** Set when a JS fatal starts, before its report is built. */
+  fatalStarted = false;
+
   currentSession() { return this.sessionId; }
 
   /** Once an uncaught crash has started, the process builds and sends nothing more. */
   crashed(): boolean {
+    if (this.fatalStarted) return true;
     try { return this.crashCheck?.() === true; } catch { return false; }
   }
 

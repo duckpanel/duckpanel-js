@@ -20,10 +20,13 @@ import java.io.File
  * Android's own record of the same death (pid, tid and signal match) gives the frames and modules;
  * when only Android has a record, it is reported with the run file's context. An uncaught JVM
  * exception leaves `<pid>.jvm` ([JvmCrashes]), reported when there is no native record of the run.
+ * A JS fatal whose report JavaScript saved leaves `<pid>.js`: that run's death is already reported, so
+ * none of its records (ours, Android's crash record or its exit record) is sent.
  */
 internal object Crashes {
   private val runKeys = listOf("\$release", "\$app_version", "\$session_id")
   private val contextKeys = runKeys + listOf("\$screen_name", "\$trail")
+  private val recordKinds = setOf("crash", "jvm", "js")
   private var dir: File? = null
   private var started = 0L
   private var debugger = false
@@ -43,11 +46,12 @@ internal object Crashes {
     started = System.currentTimeMillis()
     debugger = Debug.isDebuggerConnected()
     write(dir, JSONObject())
-    val kept = previous?.takeIf { capture }?.let { listOf(File(dir, "${it.pid}.crash"), File(dir, "${it.pid}.jvm")) }.orEmpty()
+    val reported = previous != null && File(dir, "${previous.pid}.js").exists()
+    val kept = previous?.takeIf { capture && !reported }?.let { listOf(File(dir, "${it.pid}.crash"), File(dir, "${it.pid}.jvm")) }.orEmpty()
     val keep = setOf(current, currentJvm) + kept
-    dir.listFiles()?.forEach { if ((it.extension == "crash" || it.extension == "jvm") && it !in keep) it.delete() }
+    dir.listFiles()?.forEach { if (it.extension in recordKinds && it !in keep) it.delete() }
     val records = mutableListOf<Map<String, Any?>>()
-    if (capture && previous != null) {
+    if (capture && previous != null && !reported) {
       val crash = runCatching { nativeCrash(context, File(dir, "${previous.pid}.crash"), previous.pid) }.getOrNull()
         ?: if (previous.debugger) null else runCatching { systemCrash(context, previous) }.getOrNull()
       val report = crash?.let { fields(it) to it.time } ?: runCatching {
@@ -78,6 +82,12 @@ internal object Crashes {
       for (key in runKeys) (context.opt(key) as? String)?.let { fields.put(key, it) }
       if (fields.toString() != written) write(dir, fields)
     }
+  }
+
+  /** JavaScript saved a JS fatal's report: nothing more is sent from this process, and the next start drops this run's records. */
+  fun markFatal() {
+    JvmCrashes.crashing()
+    runCatching { dir?.let { File(it, "${Process.myPid()}.js").createNewFile() } }
   }
 
   @Synchronized fun stop() {

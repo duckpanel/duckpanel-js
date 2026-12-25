@@ -70,6 +70,10 @@ it('chains fatal errors to the previous handler without listing a log', async ()
   handler(error, true);
   expect(previous).toHaveBeenCalledWith(error, true);
   await client.flush();
+  // Nothing is sent from a crashing process: the report goes at the next launch.
+  expect(reports).toHaveLength(0);
+  client.destroy();
+  await init({ key: 'test' }).flush();
   expect(reports[0]).toMatchObject({ $fatal: true });
   expect(reports[0]).not.toHaveProperty('$attachments');
 });

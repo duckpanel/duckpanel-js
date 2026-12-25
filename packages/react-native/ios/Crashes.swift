@@ -6,7 +6,8 @@ import UIKit
  region holding the crash context JavaScript last pushed (that run's release, app version, session,
  screen and trail), then whatever the handlers write when the run crashes. At the next start a record
  with a crash takes precedence over a probable memory kill inferred from the run state.
- A record stays until JavaScript has queued its report.
+ A record stays until JavaScript has queued its report. A JS fatal whose report JavaScript saved leaves
+ `<id>.js`: that run's death is already reported, so its record is dropped, crash or probable memory kill.
  */
 final class Crashes: @unchecked Sendable {
   static let shared = Crashes()
@@ -19,6 +20,9 @@ final class Crashes: @unchecked Sendable {
   private var writer: OpaquePointer?
   private var descriptor: Int32 = -1
   private var context = Data("{}".utf8)
+  private var record: URL?
+  private static let fatalLock = NSLock()
+  private static var fatalMarked = false
 
   private static let dir: URL? = FileManager.default.urls(
     for: .applicationSupportDirectory, in: .userDomainMask
@@ -34,7 +38,14 @@ final class Crashes: @unchecked Sendable {
   }
 
   /** Whether an uncaught NSException has started in this process. */
-  static var crashed: Bool { DPExceptionStarted() != 0 }
+  static var crashed: Bool { DPExceptionStarted() != 0 || fatalLock.withLock { fatalMarked } }
+
+  /** JavaScript saved a JS fatal's report: nothing more is sent from this process, and the next start drops this run's record. */
+  func markFatal() {
+    Self.fatalLock.withLock { Self.fatalMarked = true }
+    guard let url = lock.withLock({ record }) else { return }
+    FileManager.default.createFile(atPath: url.deletingPathExtension().appendingPathExtension("js").path, contents: nil)
+  }
 
   /** Starts this run and returns earlier runs' crashes as `{ id, fields, time }`. */
   func start(capture: Bool) -> [[String: Any]] {
@@ -49,7 +60,11 @@ final class Crashes: @unchecked Sendable {
       var records: [[String: Any]] = []
       let files = (try? FileManager.default.contentsOfDirectory(
         at: dir, includingPropertiesForKeys: nil)) ?? []
-      for url in files where url.pathExtension == "fatal" {
+      for url in files where url.pathExtension == "js" {
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: url.deletingPathExtension().appendingPathExtension("fatal"))
+      }
+      for url in files where url.pathExtension == "fatal" && FileManager.default.fileExists(atPath: url.path) {
         if let run, let record = Self.recover(url, current: run) {
           records.append(record)
         } else {
@@ -114,7 +129,7 @@ final class Crashes: @unchecked Sendable {
       guard let dir = Self.dir else { return }
       let files = (try? FileManager.default.contentsOfDirectory(
         at: dir, includingPropertiesForKeys: nil)) ?? []
-      for url in files where url.pathExtension == "fatal" {
+      for url in files where url.pathExtension == "fatal" || url.pathExtension == "js" {
         try? FileManager.default.removeItem(at: url)
       }
     }
@@ -134,6 +149,7 @@ final class Crashes: @unchecked Sendable {
     }
     descriptor = fd
     writer = handle
+    record = url
     observeLifecycle()
   }
 
@@ -147,6 +163,7 @@ final class Crashes: @unchecked Sendable {
     DPRemove(writer)
     self.writer = nil
     descriptor = -1
+    record = nil
   }
 
   private static func recover(_ url: URL, current: CrashRun) -> [String: Any]? {

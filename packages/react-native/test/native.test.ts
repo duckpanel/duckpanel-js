@@ -431,3 +431,52 @@ it.each(['anr', 'oom', 'exit', 'signal', 'exception'])('prefers a %s record to a
   expect(errors().map(e => e.props.$mechanism)).toEqual([mechanism]);
   expect(clearHang).toHaveBeenCalledOnce();
 });
+
+it('marks a JS fatal natively once its report is saved, and sends nothing after it started', async () => {
+  const urls: string[] = [];
+  vi.stubGlobal('CompressionStream', undefined);
+  vi.stubGlobal('fetch', async (url: string) => {
+    urls.push(String(url));
+    return { ok: true, status: 200 };
+  });
+  let handler: (error: unknown, isFatal?: boolean) => void = () => {};
+  const order: string[] = [];
+  const platform = vi.fn(() => { order.push('platform'); });
+  handler = platform;
+  vi.stubGlobal('ErrorUtils', { getGlobalHandler: () => handler, setGlobalHandler: (next: typeof handler) => { handler = next; } });
+  const markFatal = vi.fn(() => {
+    order.push('mark');
+    expect(kvStore.get('dp_test_key_queue')).toContain('js fatal');
+  });
+  install(() => ({ start: vi.fn(), stop: vi.fn(), crashed: () => false, markFatal }));
+  const client = init({ ...options, endpoint: 'https://dp.test', flushIntervalMs: 60_000 });
+  await client.flush();
+  const before = urls.length;
+  handler(new Error('js handled'), false);
+  expect(markFatal).not.toHaveBeenCalled();
+  handler(new Error('js fatal'), true);
+  expect(order).toStrictEqual(['platform', 'mark', 'platform']);
+  client.track('after_crash');
+  await client.flush();
+  vi.unstubAllGlobals();
+  // The handled report may have gone before the crash; nothing after it did. The fatal report waits for the next launch.
+  expect(errors().map(e => e.props.$error_message)).toContain('js fatal');
+  expect(kvStore.get('dp_test_key_queue')).toContain('after_crash');
+  expect(urls.length - before).toBeLessThanOrEqual(1);
+});
+
+it('sets the crash flag for a JS fatal whose report is dropped, without marking the run', async () => {
+  let handler: (error: unknown, isFatal?: boolean) => void = () => {};
+  vi.stubGlobal('ErrorUtils', { getGlobalHandler: () => handler, setGlobalHandler: (next: typeof handler) => { handler = next; } });
+  const fetch = vi.fn(async () => ({ ok: true, status: 200 }));
+  vi.stubGlobal('fetch', fetch);
+  const markFatal = vi.fn();
+  install(() => ({ start: vi.fn(), stop: vi.fn(), markFatal }));
+  const client = init({ ...options, endpoint: 'https://dp.test', beforeSend: () => null });
+  handler(new Error('js fatal'), true);
+  client.track('after_crash');
+  await client.flush();
+  vi.unstubAllGlobals();
+  expect(markFatal).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});

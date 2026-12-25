@@ -35,6 +35,7 @@ class DuckpanelNativeModule : Module() {
     }
     Function("setContext") { json: String -> runCatching { Crashes.setContext(json) }; Unit }
     Function("crashed") { -> JvmCrashes.crashed }
+    Function("markFatal") { -> runCatching { Crashes.markFatal() }; Unit }
     Function("clearRecord") { id: String -> runCatching { Crashes.clear(id) }; Unit }
     Function("clearRecords") { -> runCatching { appContext.reactContext?.let(Crashes::clearAll) }; Unit }
     Function("stop") { -> stop() }

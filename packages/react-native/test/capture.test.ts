@@ -91,24 +91,21 @@ afterEach(() => {
 });
 
 it('fatal_error_survives_restart_and_sends_once', async () => {
-  // The phone has no network when it dies.
-  installFetch(() => {
-    throw new Error('no network');
-  });
+  const crashing = installFetch(() => ({ ok: true, status: 200 }));
   const utils = installErrorUtils();
   const first = init({ key: KEY, endpoint: ENDPOINT });
 
   utils.handler(new Error('boom'), true);
 
   // The requirement: on disk before the crash handler returns, without awaiting anything.
-  const stored = JSON.parse(kvStore.get(`dp_${KEY}_outbox`) ?? '[]') as { body: string }[];
-  expect(stored).toHaveLength(1);
-  expect(stored[0]!.body).toContain('"$fatal":true');
-  expect(stored[0]!.body).toContain('"$error"');
-  // The POST was attempted and failed: the report is still on disk, not in flight.
+  const stored = kvStore.get(`dp_${KEY}_queue`) ?? '';
+  expect(stored).toContain('"$fatal":true');
+  expect(stored).toContain('"$error"');
+  // Nothing is built or sent from the crashing process: the report waits on disk for the next launch.
+  await first.flush();
   await new Promise((done) => setTimeout(done, 10));
-  const afterFailure = JSON.parse(kvStore.get(`dp_${KEY}_outbox`) ?? '[]') as { attempts: number }[];
-  expect(afterFailure[0]!.attempts).toBe(1);
+  expect(crashing).toHaveLength(0);
+  expect(JSON.parse(kvStore.get(`dp_${KEY}_outbox`) ?? '[]')).toHaveLength(0);
   first.destroy();
 
   // The next launch, with a network this time, sends what the crash left behind…
@@ -409,10 +406,12 @@ it('error inside capture never throws', async () => {
   expect(() => utils.handler(new Error('first'), true)).not.toThrow();
   expect(utils.previous).toHaveBeenCalledTimes(1);
 
-  // The next report still goes: the broken one cost only itself.
+  // The next report is still saved: the broken one cost only itself. It goes at the next launch.
   utils.handler(new Error('second'), true);
-  await client.flush();
   client.destroy();
+  const next = init({ key: KEY, endpoint: ENDPOINT });
+  await next.flush();
+  next.destroy();
 
   const sent = reports(calls);
   expect(sent).toHaveLength(1);

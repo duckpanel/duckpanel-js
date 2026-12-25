@@ -8,9 +8,9 @@
  *   node test/device/run.mjs [--platform ios|android] [--keep] [scenario …]
  *
  * The crash scenarios (`sigsegv` and `abort` on both platforms; `nsexception` on iOS; `systemcrash`, `jvmcrash`
- * and `exitcrash` on Android) crash the app from the fixture's own native code, Kotlin or Swift, relaunch it and
+ * and `exitcrash` on Android; `jsfatal`, an uncaught JS throw, on both) crash the app from the fixture's own native code, Kotlin or Swift, relaunch it and
  * check the report it sends about the crashed run, including that its time lies between the crashed run's
- * launch and the relaunched run's first event. The Expo template's Release build runs R8
+ * launch and the relaunched run's first event. A second relaunch must then send no error: one death, one report. The Expo template's Release build runs R8
  * (`android.enableMinifyInReleaseBuilds`): the JVM crash's frames then carry R8's map id, and its mapping file
  * names the fixture's hook. On iOS each crash leaves a system crash report (`.ips`) in
  * ~/Library/Logs/DiagnosticReports: the runner lists that folder before and after and deletes only the app's
@@ -64,6 +64,7 @@ const CRASHES = {
   exitcrash: { type: 'CRASH', system: true, exit: true, platforms: ['android'] },
   jvmcrash: { type: 'IllegalStateException', message: 'duckpanel test JVM crash', jvm: true, platforms: ['android'] },
   nsexception: { type: 'DuckpanelTestException', message: 'duckpanel test NSException', objc: true, platforms: ['ios'] },
+  jsfatal: { type: 'Error', message: 'duckpanel test JS fatal', js: true, platforms: ['ios', 'android'] },
 };
 const HOOKS_LIB = 'libduckpanel_test_hooks.so';
 const hex = value => { try { return BigInt(value); } catch { return undefined; } };
@@ -93,6 +94,7 @@ function crashChecks(events, name) {
     ['fatal unhandled exit', p.$mechanism === 'exit' && p.$fatal === true && p.$handled === false],
     ['no duplicate report', events.filter(e => e.event === '$error').length === 1],
   ];
+  if (crash.js) return [...context, ...jsChecks(errors[0])];
   if (crash.jvm) return [...context, ...jvmChecks(events, p, frames)];
   if (crash.objc) return [...context, ...objcChecks(events, p, frames)];
   if (target.platform === 'ios') return [...context, ...iosSignalChecks(p, frames, modules, name)];
@@ -164,6 +166,37 @@ function objcChecks(events, p, frames) {
     ['what JS tracked meanwhile went at the next launch',
       events.filter(e => e.event === 'after crash').length > target.sentAfterCrash],
   ];
+}
+
+/**
+ * A JS fatal: its own report and nothing else, though React Native turned it into a native crash (an NSException,
+ * or a JVM exception and an exit record), and it went only from the relaunched process.
+ */
+function jsChecks(error) {
+  const p = error?.props ?? {};
+  const all = events.slice(launchedAt).filter(e => e.event === '$error');
+  return [
+    ['fatal unhandled JS report', p.$fatal === true && p.$handled === false && p.$mechanism === 'exception' &&
+      p.$error_message === CRASHES.jsfatal.message && Array.isArray(p.$frames) && p.$frames.length > 0],
+    ['no other report: no native, system or exit record', all.length === 1 && all[0] === error],
+    ['sent by the relaunched process, not the crashing one', !!error && events.indexOf(error) >= target.relaunchedAt],
+    ['nothing sent after the crash started', target.sentAfterCrash === 0],
+  ];
+}
+
+/** One death, one report: once the report is in, a second relaunch sends no error. */
+async function relaunchAgain(name, launch) {
+  const from = events.length;
+  launch();
+  const ran = () => events.slice(from).some(e => e.event === 'device scenario' && e.props?.scenario === 'report');
+  const deadline = Date.now() + WAIT_MS;
+  while (!ran() && Date.now() < deadline) await sleep(250);
+  await sleep(3000);
+  const errors = events.slice(from).filter(e => e.event === '$error');
+  const ok = ran() && errors.length === 0;
+  console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: a second relaunch sends no error (${ran() ? 'ran' : 'did not run'}, ${errors.length} errors${
+    errors.length ? `: ${errors.map(e => `${e.props?.$error_type} ${e.props?.$mechanism}`).join(', ')}` : ''})`);
+  return ok;
 }
 
 /** An uncaught Kotlin exception: text frames from the fixture's hook, and nothing sent once it started. */
@@ -264,6 +297,7 @@ const SCENARIOS = {
   jvmcrash: crashChecks,
   exitcrash: crashChecks,
   nsexception: crashChecks,
+  jsfatal: crashChecks,
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -272,8 +306,11 @@ const SCENARIOS = {
       e.event === 'native version' && typeof e.props?.version === 'string' && e.props.version.length > 0)],
   ],
   // The app starts with the package installed and no native feature: it identifies and tracks.
+  // Run twice in a row, the second run is already identified: its identify() is a no-op and sends nothing.
   start: (events, name) => [
-    ['$identify sent', events.some(e => e.event === '$identify' && e.distinct_id === 'device-user')],
+    ['identified as device-user ($identify sent, or already identified)',
+      events.some(e => e.event === 'device scenario' && e.props?.scenario === name && e.distinct_id === 'device-user') &&
+      events.filter(e => e.event === '$identify').every(e => e.distinct_id === 'device-user')],
     ['scenario track sent', events.some(e => e.event === 'device scenario' && e.props?.scenario === name)],
   ],
 };
@@ -564,6 +601,8 @@ try {
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
         if (CRASHES[name]) await relaunchAfterIosCrash(name, udid, Number(/:\s*(\d+)/.exec(launch)?.[1]));
         if (!(await waitFor(name))) failed++;
+        if (CRASHES[name] && !(await relaunchAgain(name, () => run('xcrun',
+          ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', 'report'])))) failed++;
       }
       // A running app would keep retrying into the next platform's scenarios.
       run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID]);
@@ -612,6 +651,8 @@ try {
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
         if (CRASHES[name]) await relaunchAfterCrash(name);
         if (!(await waitFor(name))) failed++;
+        if (CRASHES[name] && !(await relaunchAgain(name, () => run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start',
+          '-W', '-S', '-a', 'android.intent.action.VIEW', '-d', `'duckpanel-fixture://?scenario=report'`, '-n', `${BUNDLE_ID}/.MainActivity`])))) failed++;
       }
     }
   }

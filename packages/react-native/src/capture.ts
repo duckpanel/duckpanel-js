@@ -20,6 +20,10 @@ export interface CaptureOptions {
   changed?: () => void;
   /** A request the SDK must not make: its own, once an uncaught crash has started. */
   refuse?: (url: string) => boolean;
+  /** A JS fatal has started: from now on nothing is sent from this process. */
+  crashing?: () => void;
+  /** The JS fatal's report is saved for the next launch: the run's other records of this death are dropped. */
+  fatalSaved?: () => void;
 }
 
 export interface Capture {
@@ -131,7 +135,9 @@ export function startCapture(opts: CaptureOptions): Capture {
   const previous =
     typeof errorUtils?.getGlobalHandler === 'function' ? errorUtils.getGlobalHandler() : undefined;
   const handler: GlobalHandler = (err, isFatal) => {
-    capture(err, false, isFatal === true);
+    const fatal = isFatal === true;
+    if (fatal) safely(opts.crashing);
+    if (capture(err, false, fatal) && fatal) safely(opts.fatalSaved);
     try {
       previous?.(err, isFatal);
     } catch {
@@ -267,6 +273,10 @@ export function startCapture(opts: CaptureOptions): Capture {
     },
   };
   return captureHandle;
+}
+
+function safely(run?: () => void) {
+  try { run?.(); } catch { /* The platform's handler still runs. */ }
 }
 
 /** A device prop the report can carry, or nothing. */
