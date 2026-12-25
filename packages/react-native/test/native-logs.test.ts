@@ -174,3 +174,14 @@ it('asks native once, at init, to get its log ready, only with attachLogs', () =
   install({ ...native, prepareLogs: () => { throw new Error('no'); } });
   expect(() => init(options)).not.toThrow();
 });
+
+it('does not get the log ready when init starts opted out', () => {
+  const native = { ...nativeWith(async () => []), prepareLogs: vi.fn() };
+  install(native);
+  const client = init({ ...options, optOutByDefault: true });
+  expect(client.hasOptedOut()).toBe(true);
+  expect(native.prepareLogs).not.toHaveBeenCalled();
+  client.destroy();
+  install(null);
+  expect(() => init(options)).not.toThrow();
+});

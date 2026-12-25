@@ -95,7 +95,8 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   }
   // The phone's own log joins the console lines in a report's log attachment, from the last reset or opt-in on.
   let logsSince = -Infinity;
-  const logs = nativeLogs(() => logsSince, opts.attachLogs === true);
+  // An opted-out start reads nothing, not even the one-time query that makes the first read quick.
+  const logs = nativeLogs(() => logsSince, opts.attachLogs === true && !client.hasOptedOut());
   if (logs) client.setLogSource(logs);
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
   let changed: (() => void) | undefined;
