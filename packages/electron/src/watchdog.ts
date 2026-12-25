@@ -1,11 +1,14 @@
 import { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
-import { workerData } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { MAX_FRAMES, parseStack } from '../../internal/errors/stack';
 
 const { counter, file, hangErrorMs }: { counter: Int32Array; file: string; hangErrorMs: number } = workerData;
 let last = Atomics.load(counter, 0);
 let changed = performance.now();
+// The run's identity and trail, sent by the main thread whenever they change: it cannot be read once blocked.
+let context: Record<string, unknown> = {};
+parentPort?.on('message', value => { context = value; });
 
 setInterval(() => {
   const tick = Atomics.load(counter, 0);
@@ -43,7 +46,7 @@ function snapshot(tick: number) {
         if (!scriptUrl && frame) delete frame.file;
         return frame;
       });
-      writeFileSync(file, JSON.stringify(frames));
+      writeFileSync(file, JSON.stringify({ ...context, frames }));
     } catch {
       // A failed snapshot must still release the main thread.
     } finally {

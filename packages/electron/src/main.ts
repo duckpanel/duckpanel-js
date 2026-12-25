@@ -1,6 +1,8 @@
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
+import { MAX_REPORT_FIELD_BYTES } from '../../internal/errors/report';
 import type { Frame } from '../../internal/errors/stack';
+import { type Crumb, fit, MAX_CRUMBS, truncateBytes, wellFormed } from '../../internal/errors/trail';
 import { release } from 'node:os';
 import { join } from 'node:path';
 import { app, BrowserWindow, ipcMain, screen } from 'electron';
@@ -77,6 +79,26 @@ class ElectronClient extends Client {
     super.sendError(props, attachments);
     this.queuedErrors++;
   }
+}
+
+// A saved hang reported at the next start describes the run it came from (C-ERR-6): what the
+// file did not keep, an older file included, is left out, never filled from the new run.
+function previousRun(run: Record<string, unknown>) {
+  const text = (value: unknown) =>
+    typeof value === 'string' && value ? truncateBytes(wellFormed(value), MAX_REPORT_FIELD_BYTES) : undefined;
+  return {
+    $release: text(run.release),
+    $app_version: text(run.app_version),
+    $session_id: text(run.session_id),
+    $screen_name: text(run.screen_name),
+    $trail: Array.isArray(run.trail) ? run.trail.filter(isCrumb).slice(-MAX_CRUMBS).map(fit) : [],
+  };
+}
+
+function isCrumb(value: unknown): value is Crumb {
+  const crumb = value as Partial<Crumb> | null;
+  return typeof crumb?.t === 'number' && typeof crumb.message === 'string'
+    && ['event', 'screen', 'log', 'network', 'custom'].includes(crumb.kind as string);
 }
 
 let started = false;
@@ -227,18 +249,43 @@ export function init(options: InitOptions): Client {
       console.warn('duckpanel: raising hangErrorMs to hangThresholdMs');
       hangErrorMs = threshold;
     }
+    // What a report's trail is built from: the client's crumbs and the capture's, oldest first.
+    const runContext = (own = instance.trailSnapshot(), caught = capture.trail.snapshot()) => ({
+      release: options.release,
+      app_version: instance['auto'].$app_version,
+      session_id: instance['sessionId'],
+      screen_name: instance.currentScreen(),
+      trail: [...own, ...caught].sort((a, b) => a.t - b.t).slice(-MAX_CRUMBS),
+    });
     instance.saveHang = frames => {
-      try { writeFileSync(hangFile, JSON.stringify(frames)); } catch { /* Storage unavailable. */ }
+      try { writeFileSync(hangFile, JSON.stringify({ ...runContext(), frames })); } catch { /* Storage unavailable. */ }
+    };
+    // The watchdog writes while this thread is blocked, so it is told the context beforehand,
+    // and only when it changed: nothing is written to disk until a hang is found. A change in the
+    // last tick (under 100 ms) before the hang is not seen.
+    let sentKey: unknown[] = [];
+    const sendContext = () => {
+      if (!worker) return;
+      const own = instance.trailSnapshot();
+      const caught = capture.trail.snapshot();
+      const key = [instance['sessionId'], instance.currentScreen(), own.length, own.at(-1), caught.length, caught.at(-1)];
+      if (key.every((value, index) => value === sentKey[index])) return;
+      sentKey = key;
+      worker.postMessage(runContext(own, caught));
     };
     function consume(fatal: boolean, ms: number) {
       try {
         const raw = readFileSync(hangFile, 'utf8');
         unlinkSync(hangFile);
         if (ms < hangErrorMs) return;
-        const frames = JSON.parse(raw);
+        const saved = JSON.parse(raw);
+        // An older SDK saved the frames alone.
+        const { frames, ...run } = Array.isArray(saved) ? { frames: saved } : saved;
         if (Array.isArray(frames) && frames.length) {
+          // A hang ended in this run is about this run; one saved by the last run is about that run.
           report(new Error('Main thread did not respond'), {
             $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: fatal, $frames: frames,
+            ...(fatal && previousRun(run)),
           });
         }
       } catch { /* Missing or incomplete stack. */ }
@@ -250,6 +297,7 @@ export function init(options: InitOptions): Client {
     let previous = performance.now();
     heartbeat = setInterval(() => {
       Atomics.add(counter, 0, 1);
+      try { sendContext(); } catch { /* Keep the heartbeat alive. */ }
       const now = performance.now();
       const late = now - previous - 100;
       previous = now;
@@ -265,6 +313,7 @@ export function init(options: InitOptions): Client {
       });
       worker.on('error', () => console.warn('duckpanel: hang watchdog unavailable'));
       worker.unref();
+      sendContext();
     } catch {
       console.warn('duckpanel: hang watchdog unavailable');
     }
