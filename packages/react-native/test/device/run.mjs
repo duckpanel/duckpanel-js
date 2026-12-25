@@ -400,8 +400,11 @@ function logChecks(events) {
     ['native line present, from the OS log', native.length === 1 && shape.test(native[0])],
     ['JS console line present exactly once, from the console wrapper', js.length === 1 &&
       /^\S+Z log duckpanel fixture js line$/.test(js[0])],
-    ['native line before the JS line (time order)', native.length === 1 && js.length === 1 &&
-      lines.indexOf(native[0]) < lines.indexOf(js[0])],
+    // The fixture logs the native line first, but that call is dispatched through the module bridge, so the
+    // system can stamp it a few ms after the console line: it passes when it is before the JS line or at most
+    // 50 ms after it.
+    ['native line before the JS line, or at most 50 ms after it (time order)', native.length === 1 && js.length === 1 &&
+      Date.parse(native[0].slice(0, native[0].indexOf(' '))) <= Date.parse(js[0].slice(0, js[0].indexOf(' '))) + 50],
     ["React Native's echo of the console left out", lines.length > 0 &&
       !lines.some(l => l.includes('com.facebook.react.log') || / ReactNativeJS: /.test(l))],
     ['at most 500 lines of at most 2 KiB', lines.length > 0 && lines.length <= 500 &&
