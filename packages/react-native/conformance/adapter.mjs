@@ -64,7 +64,18 @@ const hangFile = join(process.env.DUCKPANEL_CONFORMANCE_STATE_DIR, 'hang');
 const recordFile = join(process.env.DUCKPANEL_CONFORMANCE_STATE_DIR, 'record');
 let context = {};
 let nativeOptions;
+let source = {};
+let marker;
 const native = {
+  async logs() { return source.log ?? []; },
+  async screenshot(mask) {
+    const shot = source.screenshot;
+    if (!shot || marker?.props.nativeID === 'duckpanel-no-capture') return null;
+    if (mask && source.masking !== 'ok') return null;
+    const images = [new Uint8Array(shot.bytes)];
+    if (shot.reencoded_bytes != null) images.push(new Uint8Array(shot.reencoded_bytes));
+    return images;
+  },
   addListener(name, receive) {
     listeners[name] = receive;
     return { remove() { if (listeners[name] === receive) delete listeners[name]; } };
@@ -102,6 +113,16 @@ globalThis.require = id => {
 register('./loader.mjs', import.meta.url);
 const sdk = await import('../dist/index.js');
 
+// Phones always encode JPEG. Let the fake encoder supply the fixture's format
+// alongside the bytes, keeping the native bridge's mask and encoding steps.
+const { setScreenshotSource } = sdk.NativeClient.prototype;
+sdk.NativeClient.prototype.setScreenshotSource = function (capture) {
+  setScreenshotSource.call(this, async request => {
+    const shot = await capture(request);
+    return shot && { ...shot, type: 'image/' + source.screenshot.format };
+  });
+};
+
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 send({
   hello: {
@@ -112,7 +133,7 @@ send({
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
       'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames',
-      'hang_errors', 'native_frames', 'exit_reasons'
+      'hang_errors', 'native_frames', 'exit_reasons', 'screenshot', 'masking'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -178,7 +199,10 @@ async function execute(command) {
       return;
     }
     case 'attachment_source':
-      for (const line of command.log ?? []) client.recordLog(line);
+      source = command;
+      return;
+    case 'mark_no_capture':
+      marker = command.on ? sdk.DuckpanelNoCapture({}) : undefined;
       return;
     case 'clock':
       now += command.advance_ms;

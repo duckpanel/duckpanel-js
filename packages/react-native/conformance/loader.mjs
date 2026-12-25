@@ -17,5 +17,5 @@ export async function load(url, context, nextLoad) {
   const module = await nextLoad(url, context);
   // Expose private helpers in memory while preserving relative chunk imports.
   if (url !== new URL('../dist/index.js', import.meta.url).href) return module;
-  return { ...module, source: module.source + '\nexport { resolveEndpoint, endpointName, ttlDays };' };
+  return { ...module, source: module.source + '\nexport { NativeClient, resolveEndpoint, endpointName, ttlDays };' };
 }

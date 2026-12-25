@@ -80,19 +80,55 @@ after this warning.
 duckpanel: invalid endpoint; expected an http(s) base URL without query or fragment
 ```
 
-## Logs on error reports
+## Error attachments
 
-When you enable logs, your app's own console text leaves the device as written, so use `beforeAttachment` to edit personal data before upload even though the server makes a best-effort attempt to remove secrets. Edit `info.lines` and return `true` synchronously to keep the edited log, or return `false` to drop it.
+Screenshots and logs are off by default. Enable either in `init`. By default only unhandled, non-fatal JavaScript exceptions get attachments. Set `attachOn: 'all'` to include handled exceptions. Native crashes, hangs, exits, out-of-memory reports and fatal JavaScript errors never carry screenshots or logs.
 
-Both switches are off by default. Set `attachLogs: true` in `init` and enable **Accept device logs** in the project. Logs accompany unhandled non-fatal exceptions by default. Set `attachOn: 'all'` to include handled exceptions. Fatal reports (`$fatal: true`) carry no attachments.
+The SDK lists available items in `$attachments` with their ID, kind and byte count. It uploads only the items the server requests in its batch response and deletes the rest. It holds up to ten attachments and 5 MiB, skipping new items beyond those limits. Reset and opt-out delete held items.
 
-The SDK wraps JavaScript's `console.log`, `info`, `warn`, `error` and `debug`, including SDK warnings. It skips `table`, `dir`, `trace`, `group` and native device logs. DevTools may show the SDK wrapper as the source line.
+Use `beforeAttachment(info)` to review each item before capture. Return `true` synchronously to keep it. Returning `false`, throwing or returning anything other than a boolean drops that item.
 
-Each call produces one line with an ISO timestamp, level and space-separated arguments. Newlines become literal `\n`. The SDK keeps the latest 500 lines in memory, up to 2,048 UTF-8 bytes each, and drops the oldest lines to fit 256 KiB before gzip. Reset and opt-out clear the log.
+### Screenshots
 
-## Screenshots
+Set `attachScreenshot: true` to capture screenshots. This requires `DuckpanelNative`. Without it, including in Expo Go, the SDK warns once and takes no screenshot.
 
-This version does not include screenshot capture. Setting `attachScreenshot: true` warns once and attaches no screenshot.
+Masking is on by default. The SDK covers text, text fields, images and web views with solid black blocks before encoding. Set `mask: false` to disable masking, which can expose sensitive content.
+
+- **iOS** covers layers with contents, `CATextLayer`, `UITextField`, `UITextView`, `UISearchBar`, `WKWebView` and unknown leaf layers.
+- **Android** covers `TextView`, `ImageView`, `WebView`, `SurfaceView`, `TextureView` and every leaf view except known plain containers.
+
+Masking errs on the side of covering unknown leaves. Even small invisible views can appear as extra black blocks.
+
+The package exports three components that simply set a reserved `nativeID` on a React Native `View`. You can also set these IDs directly.
+
+| Component | Reserved `nativeID` | Effect |
+| --- | --- | --- |
+| `<DuckpanelNoCapture>` | `duckpanel-no-capture` | Skip the entire screenshot while this view is shown, even with masking off. |
+| `<DuckpanelMask>` | `duckpanel-mask` | Cover this region when masking is on. |
+| `<DuckpanelUnmask>` | `duckpanel-unmask` | Leave this region visible. Use only for content you know is safe. |
+
+The SDK also skips screenshots in these cases. Logs are unaffected.
+
+- The current screen matches `noScreenshotOn`, for example `['Checkout', '/settings/*']`. Matching is case-sensitive over the whole name. `*` matches any number of characters, including slashes and the empty string. A nonempty list blocks capture until the screen is known. An invalid list disables screenshots.
+- There is no window, Android sets `FLAG_SECURE`, the device runs below Android 8.0 (API 26), or capture fails or misses its deadline.
+- Masking is on and the SDK cannot verify coverage, for example because it cannot safely cover an unknown view, an animation is in progress, a rectangle is invalid, or there are more than 20,000 layers on iOS or 20,000 views on Android.
+
+The SDK takes at most one screenshot every two seconds. It encodes a JPEG up to 1,280 pixels on the longest side. Above 300 KiB it tries once more at lower quality and drops the image if it still exceeds the limit.
+
+### Logs on error reports
+
+Set `attachLogs: true` and enable **Accept device logs** in the project. Your app's recent output can leave the device as written. Edit `info.lines` in `beforeAttachment` to remove personal data before upload, even though the server also tries to remove secrets.
+
+The SDK wraps JavaScript's `console.log`, `info`, `warn`, `error` and `debug`, including SDK warnings. It skips `table`, `dir`, `trace` and `group`. Each call produces one line with an ISO timestamp, level and space-separated arguments. Newlines become literal `\n`. DevTools may show the wrapper as the source line.
+
+With the native module, the SDK also reads the app's own recent output. It excludes React Native's console echoes so JavaScript lines appear only once.
+
+- **iOS** reads this process's unified log from the last ten minutes, keeping the newest 500 lines and excluding `com.apple.*` and `com.facebook.react.log` subsystems. The SDK runs one warm-up query at initialization only when `attachLogs: true` and the client is opted in. Reading entries has a one-second limit and the whole read can take up to 1.5 seconds.
+- **Android** reads the newest 500 lines from `logcat` for this process ID, excluding the `ReactNativeJS` tag. The deadline is one second.
+
+If the native read is late, empty or fails, the report still goes with the JavaScript console lines alone. Reset and opt-out clear the console buffer. Native lines from before the last `reset()` or return to tracking with `optIn()` are excluded.
+
+The SDK merges both sources in time order and keeps the last 500 lines. It cuts each line to 2 KiB of valid UTF-8 and drops the oldest lines to fit 256 KiB before sending the log as gzip-compressed `text/plain`.
 
 ## Performance
 
@@ -114,12 +150,12 @@ When the app enters the background, the SDK closes the one-minute summary window
 
 ## Native measurements
 
-The package ships its own Expo module, `DuckpanelNative`. App starts, frame stats and UI-thread hang detection require a build that includes it. Expo Go cannot load the module. JavaScript features keep working without it, with no exception or repeated warning. You can use the package without enabling any native features.
+The package ships its own Expo module, `DuckpanelNative`. Screenshots, native logs, app starts, frame stats and UI-thread hang detection require a build that includes it. Expo Go cannot load the module. JavaScript features keep working without it, with no exception or repeated warning. You can use the package without enabling any native features.
 
 - **Expo** — Rebuild your development client with Expo prebuild (`npx expo prebuild` followed by a native build) or EAS Build. Expo autolinking includes the module. Keep the existing Expo plugin entry unchanged.
 - **Bare React Native** — With Expo modules set up, run `pod install` in the iOS directory after updating and rebuild. Android autolinks the module. The Android NDK must be installed at build time, as already required by React Native 0.76 and later.
 
-Neither platform needs new permissions or manifest changes. Call `init()` at the top of your app entry file so the watchdog starts as early as possible.
+Neither platform needs new permissions, entitlements or manifest changes. Call `init()` at the top of your app entry file so the watchdog starts as early as possible.
 
 ### App starts
 
@@ -138,7 +174,3 @@ The JavaScript heartbeat and the native UI-thread watchdog share a limit of one 
 Only the UI thread produces hang errors. When a stall reaches the `init` option `hangErrorMs` (default 2,000 ms, never below `hangThresholdMs`), the watchdog saves the main thread’s stack. Android reports Java text frames. iOS reports sampled native frames with `$modules`. The SDK sends the saved report as non-fatal on recovery or as fatal on the next launch if the process was killed during the hang.
 
 Set `performance: { hangs: false }` to stop both sources of `$hang` events and disable hang errors.
-
-### Planned features
-
-Screenshots and native device logs are planned for later releases.
