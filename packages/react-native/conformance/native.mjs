@@ -14,3 +14,6 @@ export const osVersion = '14';
 export const modelName = 'Pixel 7';
 export default { expoConfig: { version: nativeApplicationVersion } };
 export function useEffect() {}
+export const View = 'View';
+export const forwardRef = render => render;
+export const createElement = (type, props) => ({ type, props });
