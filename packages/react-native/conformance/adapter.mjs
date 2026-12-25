@@ -76,6 +76,7 @@ const native = {
   },
   setContext(json) { context = JSON.parse(json); },
   clearRecord() { unlinkSync(recordFile); },
+  clearRecords() { if (existsSync(recordFile)) unlinkSync(recordFile); },
   save(fields) {
     if (!nativeOptions?.captureErrors) return;
     this.clearHang();

@@ -16,6 +16,8 @@ interface DuckpanelNative {
   started(): boolean;
   start(options: NativeOptions): { id: string; fields: Record<string, unknown> }[] | void;
   clearRecord(id: string): void;
+  /** Deletes every saved crash record and the run file: the person opted out. */
+  clearRecords?(): void;
   setContext(json: string): void;
   stop(): void;
 }
@@ -159,6 +161,7 @@ export function nativeHooks(
       if (optOut) {
         try { storage.set(hangKey, '{}'); } catch { /* Storage unavailable. */ }
         try { native?.clearHang(); } catch { /* No watchdog. */ }
+        try { native?.clearRecords?.(); } catch { /* No crash records. */ }
       }
       active = pending = false;
       clearTimeout(timer);

@@ -7,6 +7,9 @@
  *
  *   node test/device/run.mjs [--platform ios|android] [--keep] [scenario …]
  *
+ * The crash scenarios (`sigsegv`, `abort`, `systemcrash`; Android only for now) crash the app from the
+ * fixture's own native library, relaunch it and check the report it sends about the crashed run.
+ *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
  * deleted at the end) and its own headless emulator (`-read-only -no-snapshot`), and stops only
@@ -36,12 +39,74 @@ const appStarts = (events) => {
 };
 
 /** The platform being run, and on iOS the built app binary, for the hang checks. */
-const target = { platform: undefined, binary: undefined };
+const target = { platform: undefined, binary: undefined, api: 0, buildId: undefined, logcatPcs: undefined };
 
 /** The Mach-O UUID `dwarfdump --uuid` reads from the built binary for an arch, lower-case. */
 function dwarfUuid(arch) {
   const line = out('xcrun', ['dwarfdump', '--uuid', target.binary]).split('\n').find(l => l.includes(`(${arch})`));
   return /UUID: ([0-9A-F-]+)/i.exec(line ?? '')?.[1].toLowerCase();
+}
+
+/** The fixture's crash scenarios: the run crashes, and the next launch (`report`) sends the report. */
+const CRASHES = {
+  sigsegv: { type: 'SIGSEGV', message: 'Invalid memory access' },
+  abort: { type: 'SIGABRT', message: 'Abort', abortMessage: 'duckpanel test abort' },
+  // API 31+ only: no record of ours, so Android's record alone, with the run file's context.
+  systemcrash: { type: 'SIGSEGV', message: 'Invalid memory access', system: true },
+};
+const HOOKS_LIB = 'libduckpanel_test_hooks.so';
+const hex = value => { try { return BigInt(value); } catch { return undefined; } };
+
+/** A crash report sent at the next launch: that run's context, Android's or our frames, the build id. */
+function crashChecks(events, name) {
+  const crash = CRASHES[name];
+  const sid = events.find(e => e.event === 'device scenario' && e.props?.scenario === name)?.props?.$session_id;
+  const errors = events.filter(e => e.event === '$error' && e.props?.$error_type === crash.type);
+  const p = errors[0]?.props ?? {};
+  const frames = Array.isArray(p.$frames) ? p.$frames : [];
+  const modules = Array.isArray(p.$modules) ? p.$modules : [];
+  const hooks = modules.findIndex(m => m.name === HOOKS_LIB);
+  const ours = frames.map((f, i) => ({ f, i })).filter(({ f }) => f.module === hooks && hooks >= 0);
+  const tombstone = target.api >= 31;
+  const checks = [
+    ['exactly one report of the crash', errors.length === 1],
+    ["the crashed run's release, app version and session", p.$release === 'crash-run' &&
+      p.$app_version === '9.9.9-crash' && !!sid && p.$session_id === sid],
+    crash.system
+      ? ['no screen or trail saved: none sent', p.$screen_name === undefined && Array.isArray(p.$trail) && p.$trail.length === 0]
+      : ["the crashed run's screen and trail", p.$screen_name === 'Crash test' &&
+        Array.isArray(p.$trail) && JSON.stringify(p.$trail).includes('device scenario')],
+    ['fatal signal report', p.$fatal === true && p.$handled === false && p.$mechanism === 'signal'],
+    ['frames reach the fixture library, in_app only there', ours.length >= 2 && ours.every(({ f }) => f.in_app === true) &&
+      frames.filter(f => f.in_app).every(f => f.module === hooks)],
+    ['fixture library debug_id equals readelf -n', hooks >= 0 && modules[hooks].debug_id === target.buildId],
+  ];
+  if (tombstone) {
+    const pcs = new Set(target.logcatPcs ?? []);
+    checks.push(
+      ["Android's frames (named)", frames.some(f => typeof f.function === 'string' && f.function.length > 0)],
+      ['message', p.$error_message === (crash.abortMessage ?? crash.message)],
+      ['top frame as Android has it, callers +4', ours.length > 0 && ours.every(({ f, i }) => {
+        const rel = hex(f.addr) - hex(modules[hooks].base);
+        return pcs.has(i === 0 ? rel : rel - 4n);
+      }) && ours.some(({ i }) => i > 0)],
+    );
+  } else {
+    checks.push(
+      ['our frames (unnamed)', frames.length > 0 && frames.every(f => f.function === undefined)],
+      ['message', p.$error_message === crash.message],
+    );
+  }
+  if (name !== 'abort') checks.push(['top frame in the fixture library', frames[0]?.module === hooks && hooks >= 0]);
+  return checks;
+}
+
+/** The GNU build id `llvm-readelf -n` prints for the fixture library as built for arm64. */
+function readelfBuildId(dir) {
+  const lib = out('find', [dir, '-path', `*arm64-v8a/${HOOKS_LIB}`]).split('\n')[0];
+  const ndk = join(env.ANDROID_HOME, 'ndk');
+  const readelf = out('find', [ndk, '-name', 'llvm-readelf', '-path', '*prebuilt*']).split('\n')[0];
+  return /Build ID: ([0-9a-f]+)/.exec(out(readelf, ['-n', lib]))?.[1];
 }
 
 const hangErrors = events => events.filter(e => e.event === '$error' && e.props?.$error_type === 'Hang');
@@ -82,6 +147,9 @@ const SCENARIOS = {
     }
     return checks;
   },
+  sigsegv: crashChecks,
+  abort: crashChecks,
+  systemcrash: crashChecks,
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -197,6 +265,27 @@ async function returnToApp(name, udid) {
   }
 }
 
+/** Waits for the crashed process to be gone, keeps Android's crash log, then launches `report`. */
+async function relaunchAfterCrash(name) {
+  const deadline = Date.now() + WAIT_MS;
+  while (!launched(name).some(e => e.event === 'device scenario')) {
+    if (Date.now() >= deadline) throw new Error(`${name} launch timed out`);
+    await sleep(250);
+  }
+  const goneBy = Date.now() + 30_000;
+  while (adb('shell', `pidof ${BUNDLE_ID} || true`) !== '') {
+    if (Date.now() >= goneBy) throw new Error(`${name}: the app did not crash`);
+    await sleep(500);
+  }
+  await sleep(2000);
+  const log = adb('logcat', '-d', '-b', 'crash');
+  target.logcatPcs = [...log.matchAll(new RegExp(`#\\d+ pc ([0-9a-f]+)\\s+\\S*${HOOKS_LIB.replace('.', '\\.')}`, 'g'))]
+    .map(m => BigInt('0x' + m[1]));
+  console.log(`  crashed; ${log.split('\n').filter(l => /#\d+ pc /.test(l)).length} backtrace lines in the crash log`);
+  run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
+    '-d', `'duckpanel-fixture://?scenario=report'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
+}
+
 async function stoppedWithin(ms) {
   const stopBy = Date.now() + ms;
   while (!adb('logcat', '-d', '-b', 'events', '-s', 'wm_on_stop_called').includes(`${BUNDLE_ID}.MainActivity`)) {
@@ -221,6 +310,15 @@ async function waitFor(name) {
     checks = SCENARIOS[name](launched(name), name);
   } while (checks.some(([, ok]) => !ok) && Date.now() < deadline);
   for (const [what, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: ${what}`);
+  if (CRASHES[name]) {
+    const p = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type)?.props;
+    const hooks = p?.$modules?.find(m => m.name === HOOKS_LIB);
+    console.log(`  ${name} (API ${target.api}): ${p?.$error_type} "${p?.$error_message}"; release ${p?.$release},`,
+      `app ${p?.$app_version}, session ${p?.$session_id}, screen ${p?.$screen_name}, ${p?.$trail?.length ?? 0} crumbs;`,
+      `${p?.$frames?.length ?? 0} frames: ${(p?.$frames ?? []).slice(0, 8).map(f =>
+        `${p.$modules?.[f.module]?.name ?? '?'}${f.function ? `(${f.function})` : ''} ${f.addr}${f.in_app ? ' in_app' : ''}`).join(' < ')};`,
+      `fixture debug_id ${hooks?.debug_id}, readelf ${target.buildId}; logcat pcs ${(target.logcatPcs ?? []).map(n => '0x' + n.toString(16)).join(' ')}`);
+  }
   if (name === 'hang') {
     const events = launched(name);
     const p = hangErrors(events)[0]?.props;
@@ -281,6 +379,7 @@ try {
       run('xcrun', ['simctl', 'install', udid, appPath]);
       for (const name of names) {
         console.log(`ios ${name}`);
+        if (CRASHES[name]) { console.log('  skipped: Android only'); continue; }
         launchedAt = events.length;
         run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
@@ -295,6 +394,8 @@ try {
       writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application ', '<application android:usesCleartextTraffic="true" '));
       run('./gradlew', ['assembleRelease', '--no-daemon', '-PreactNativeArchitectures=arm64-v8a'], join(app, 'android'));
       const apk = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
+      target.buildId = readelfBuildId(join(app, 'android/app/build/intermediates'));
+      console.log(`${HOOKS_LIB} build id (readelf -n): ${target.buildId}`);
 
       if (!process.env.ANDROID_ADB_SERVER_PORT) {
         cleanups.push(() => execFileSync(adbPath, [...adbPort, 'kill-server'], { env, stdio: 'ignore' }));
@@ -308,12 +409,16 @@ try {
       while (adb('shell', 'getprop', 'sys.boot_completed') !== '1') await sleep(2000);
       adb('reverse', `tcp:${port}`, `tcp:${port}`);
       run(adbPath, [...adbPort, '-s', SERIAL, 'install', '-r', apk]);
+      target.api = Number(adb('shell', 'getprop', 'ro.build.version.sdk'));
       for (const name of names) {
         console.log(`android ${name}`);
         launchedAt = events.length;
+        if (CRASHES[name]?.system && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
+        if (CRASHES[name]) adb('logcat', '-b', 'crash', '-c');
         run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
+        if (CRASHES[name]) await relaunchAfterCrash(name);
         if (!(await waitFor(name))) failed++;
       }
     }

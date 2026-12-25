@@ -24,6 +24,13 @@ const scenarios: Record<string, () => void> = {
     native?.hangForTest();
     await new Promise(resolve => setTimeout(resolve, 5000));
   },
+  // A native crash from the fixture's own library, once this run's track is on the server and its
+  // context is with native. The next launch (`report`) sends it with this run's context.
+  sigsegv: () => crash('sigsegv'),
+  abort: () => crash('abort'),
+  // The crashing run has error capture off, so no handler of ours: only Android records the death.
+  systemcrash: () => crash('systemcrash'),
+  report: () => {},
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
   latestart: () => {},
@@ -45,6 +52,19 @@ const scenarios: Record<string, () => void> = {
   },
 };
 
+const crashes = new Set(['sigsegv', 'abort', 'systemcrash']);
+
+async function crash(name: string): Promise<never> {
+  const native = requireOptionalNativeModule<{ crashForTest(kind: string): void }>('DuckpanelTestHooks');
+  duckpanel.screen('Crash test');
+  duckpanel.track('device scenario', { scenario: name, known: true });
+  await duckpanel.flush();
+  // The context push is throttled to 250 ms.
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  native?.crashForTest(name);
+  return new Promise(() => {});
+}
+
 /** iOS: `-scenario <name>` lands in the user defaults. Android: the launch URL's `?scenario=<name>`. */
 async function scenarioName(): Promise<string | undefined> {
   if (Platform.OS === 'ios') return Settings.get('scenario') ?? undefined;
@@ -55,7 +75,12 @@ async function scenarioName(): Promise<string | undefined> {
 void scenarioName().then(async (name) => {
   // `latestart` starts the SDK 3 s after launch, long after the first native frame.
   if (name === 'latestart') await new Promise(resolve => setTimeout(resolve, 3000));
-  duckpanel.init({ key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT });
+  duckpanel.init({
+    key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT,
+    // A crashing run has its own release and version: the report must carry these, not the next run's.
+    ...(name && crashes.has(name) && { release: 'crash-run', appVersion: '9.9.9-crash' }),
+    ...(name === 'systemcrash' && { captureErrors: false }),
+  });
   if (!name) return;
   await scenarios[name]?.();
   duckpanel.track('device scenario', { scenario: name, known: name in scenarios });

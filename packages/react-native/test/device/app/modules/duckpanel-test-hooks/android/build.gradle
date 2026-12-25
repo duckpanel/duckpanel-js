@@ -8,4 +8,12 @@ version = '1.0.0'
 
 android {
   namespace 'io.duckpanel.testhooks'
+  ndkVersion rootProject.ext.ndkVersion
+
+  externalNativeBuild {
+    cmake {
+      path file('CMakeLists.txt')
+      version '3.22.1'
+    }
+  }
 }

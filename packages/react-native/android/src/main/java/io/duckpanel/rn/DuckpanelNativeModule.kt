@@ -30,13 +30,19 @@ class DuckpanelNativeModule : Module() {
       isStarted = true
       measure(options["appStart"] == true, options["frames"] == true)
       hangs(options["hangs"] == true, (options["hangErrorMs"] as? Number)?.toLong() ?: 2000L)
+      val context = appContext.reactContext
+      if (context == null) emptyList<Map<String, Any?>>() else runCatching { Crashes.start(context, options["captureErrors"] == true) }.getOrElse { emptyList() }
     }
+    Function("setContext") { json: String -> runCatching { Crashes.setContext(json) }; Unit }
+    Function("clearRecord") { id: String -> runCatching { Crashes.clear(id) }; Unit }
+    Function("clearRecords") { -> runCatching { appContext.reactContext?.let(Crashes::clearAll) }; Unit }
     Function("stop") { -> stop() }
     OnDestroy { stop() }
   }
 
   private fun stop() {
     isStarted = false
+    runCatching { Crashes.stop() }
     measure(false, false)
     hangs(false, 0)
   }

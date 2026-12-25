@@ -46,6 +46,17 @@ it('starts DuckpanelNative once per opted-in period and stops on destroy', () =>
   expect(native.stop).toHaveBeenCalledTimes(2);
 });
 
+it('deletes the native crash records on opt-out, never on destroy', () => {
+  const native = { start: vi.fn(), stop: vi.fn(), clearHang: vi.fn(), clearRecords: vi.fn() };
+  install(() => native);
+  const client = init(options);
+  client.optOut();
+  expect(native.clearRecords).toHaveBeenCalledOnce();
+  client.optIn();
+  client.destroy();
+  expect(native.clearRecords).toHaveBeenCalledOnce();
+});
+
 it('waits for consent and ignores a destroyed client', () => {
   const native = { start: vi.fn(), stop: vi.fn() };
   install(() => native);
