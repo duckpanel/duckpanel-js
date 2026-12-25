@@ -29,9 +29,6 @@ static struct context {
 } contexts[2];
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_CHAR_LOCK_FREE == 2, "lock-free handler");
 static char record[32 * 1024], maps[4096];
-#ifdef DUCKPANEL_TESTING
-int duckpanel_test_fault_after_first_write;
-#endif
 
 // Removes arm64 pointer authentication bits. xpaclri is a NOP on CPUs without them and keeps
 // the top byte, which can carry a tag. User code addresses never set it, so it is cleared.
@@ -44,12 +41,6 @@ static inline uintptr_t strip(uintptr_t value) {
     return value;
 #endif
 }
-
-#ifdef DUCKPANEL_TESTING
-uintptr_t duckpanel_test_strip(uintptr_t value) {
-    return strip(value);
-}
-#endif
 
 static char *literal(char *p, const char *s) {
     while (*s) *p++ = *s++;
@@ -140,9 +131,6 @@ static void capture(int pid, int tid, int sig, siginfo_t *info, ucontext_t *uc) 
     p = frames(context(p), &uc->uc_mcontext);
     p = literal(p, "frames-end\n");
     write(fd, record, p - record);
-#ifdef DUCKPANEL_TESTING
-    if (duckpanel_test_fault_after_first_write) *(volatile int *)0 = 1;
-#endif
     int input = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     if (input < 0) return;
     write(fd, "maps\n", 5);
@@ -224,7 +212,6 @@ fail:
     return 0;
 }
 
-#ifndef DUCKPANEL_TESTING
 static jboolean install(JNIEnv *env, jobject self, jstring file) {
     const char *name = (*env)->GetStringUTFChars(env, file, NULL);
     if (!name) return JNI_FALSE;
@@ -263,4 +250,3 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (!cls || (*env)->RegisterNatives(env, cls, methods, 3)) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
-#endif
