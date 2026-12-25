@@ -180,7 +180,7 @@ test('counts objects and build folders below the search root', () => {
     file('x/' + folder + '/lib.so', elf('.symtab'));
     file('x/' + folder + '/probe.bin', 'BSJB');
   }
-  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [], ignored: { build: 5, copies: 0 } });
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [], ignored: { build: 3, copies: 0 } });
   expect(findSymbolFiles([join(dir, 'x/CMakeFiles')]).files.map(f => f.kind)).toEqual(['elf', 'portablepdb']);
   expect(findSymbolFiles([dir, join(dir, 'x/CMakeFiles')]).files).toHaveLength(2);
 });
@@ -201,4 +201,29 @@ test.each([
   const found = findSymbolFiles([b, a]);
   expect(found.files.map(f => f.path)).toEqual([join(dir, winner)]);
   expect(found.ignored.copies).toBe(1);
+});
+
+test('keeps Dart symbols ahead of larger debug files', () => {
+  file('libapp.so.dbg', elf('.debug_info', true, true, 'ab'));
+  const path = file('x.symbols', elf('.symtab', true, true, 'ab'));
+  const found = findSymbolFiles([dir]);
+  expect(found.files).toMatchObject([{ path, buildId: 'ab' }]);
+  expect(found.ignored.copies).toBe(1);
+});
+
+test('counts only ELF files in CMake build folders', () => {
+  file('CMakeFiles/probe.bin', elf('.symtab'));
+  file('CMakeFiles/CMakeCache.txt', 'cache');
+  expect(findSymbolFiles([dir]).ignored.build).toBe(1);
+});
+
+test('counts a stripped copy only when a matching library has symbols', () => {
+  const path = file('stripped.so', elf('.text', true, true, 'ab'));
+  expect(findSymbolFiles([dir])).toEqual({
+    files: [], skipped: [{ path, reason: 'stripped: no symbols' }], ignored: { build: 0, copies: 0 },
+  });
+  const kept = file('merged.so', elf('.symtab', true, true, 'ab'));
+  expect(findSymbolFiles([path, kept])).toMatchObject({
+    files: [{ path: kept }], skipped: [], ignored: { copies: 1 },
+  });
 });

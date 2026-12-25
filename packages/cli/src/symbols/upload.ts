@@ -168,11 +168,13 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
 
   for (const { path, reason } of found.skipped) say(`skipped ${path} (${reason})`);
   const { build, copies } = found.ignored;
-  if (build || copies) {
+  const total = build + copies;
+  if (total) {
+    const noun = (n: number) => n === 1 ? 'file' : 'files';
     const parts = [];
-    if (build) parts.push(`${build} object or CMake build files`);
-    if (copies) parts.push(`${copies} extra copies of a library`);
-    say(`skipped ${build + copies} files not worth sending (${parts.join(', ')})`);
+    if (build) parts.push(`${build} object or CMake build ${noun(build)}`);
+    if (copies) parts.push(`${copies} extra ${copies === 1 ? 'copy' : 'copies'} of a library`);
+    say(`skipped ${total} ${noun(total)} not worth sending (${parts.join(', ')})`);
   }
   if (!files.length) {
     say(`no symbol files under ${paths.join(', ')}, nothing uploaded`);

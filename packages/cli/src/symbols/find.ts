@@ -36,11 +36,11 @@ function machUuid(fd: number, header: Buffer, bytes: number) {
   }
 }
 
+const stripped = 'stripped: no symbols';
 interface ElfInfo { id?: string; debug: boolean }
 
 function elfReason(fd: number, header: Buffer, bytes: number, elf: ElfInfo): string | undefined {
   const invalid = 'not a readable ELF';
-  const stripped = 'stripped: no symbols';
   const wide = header[4] === 2;
   const little = header[5] === 1;
   if ((!wide && header[4] !== 1) || (!little && header[5] !== 2) ||
@@ -106,6 +106,7 @@ function elfReason(fd: number, header: Buffer, bytes: number, elf: ElfInfo): str
 }
 
 export function findSymbolFiles(paths: string[]): Found {
+  const strippedIds = new Map<string, string>();
   const best = new Map<string, { file: SymbolFile; debug: boolean }>();
   const result: Found = { ignored: { build: 0, copies: 0 }, files: [], skipped: [] };
   const roots = new Set(paths.map(path => resolve(path)));
@@ -133,12 +134,12 @@ export function findSymbolFiles(paths: string[]): Found {
     }
     if (!stat.isFile()) return;
 
-    if (build && !topLevel) {
-      result.ignored.build++;
-      return;
-    }
     const fd = openSync(path, 'r');
     try {
+      if (build && !topLevel) {
+        if (read(fd, 0, 4).toString('latin1') === '\x7fELF') result.ignored.build++;
+        return;
+      }
       const header = read(fd, 0, 64);
       const magic = header.toString('latin1', 0, 4);
       let kind: SymbolKind;
@@ -151,6 +152,7 @@ export function findSymbolFiles(paths: string[]): Found {
           return;
         }
         if (reason) {
+          if (reason === stripped && elf.id) strippedIds.set(path, elf.id);
           result.skipped.push({ path, reason });
           return;
         }
@@ -164,7 +166,8 @@ export function findSymbolFiles(paths: string[]): Found {
         if (previous) {
           result.ignored.copies++;
           const old = previous.file;
-          const rank = Number(debug) - Number(previous.debug) || file.bytes - old.bytes;
+          const rank = Number(!!file.buildId) - Number(!!old.buildId) ||
+            Number(debug) - Number(previous.debug) || file.bytes - old.bytes;
           if (rank < 0 || (rank === 0 && path > old.path)) return;
         }
         best.set(id, { file, debug });
@@ -205,6 +208,12 @@ export function findSymbolFiles(paths: string[]): Found {
   for (const { file } of best.values()) result.files.push(file);
   const byPath = (a: { path: string }, b: { path: string }) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   result.files.sort(byPath);
+  result.skipped = result.skipped.filter(({ path }) => {
+    const id = strippedIds.get(path);
+    if (!id || !best.has(id)) return true;
+    result.ignored.copies++;
+    return false;
+  });
   result.skipped.sort(byPath);
   return result;
 }

@@ -368,13 +368,13 @@ test('the token is never printed on the Dart map path', async () => {
 test('summarizes build files and copies once before uploading', async () => {
   writeFileSync(join(dir, 'demo.o'), elf('.symtab', true, true, '', 1));
   mkdirSync(join(dir, 'CMakeFiles'));
-  writeFileSync(join(dir, 'CMakeFiles/probe.bin'), 'BSJB2');
+  writeFileSync(join(dir, 'CMakeFiles/probe.bin'), elf('.symtab'));
   writeFileSync(join(dir, 'weak.so'), elf('.symtab', true, true, id));
   const data = elf('.debug_info', true, true, id);
   const lib = join(dir, 'lib.so');
   writeFileSync(lib, data);
   const result = await upload(dir);
-  expect(result.stdout).toBe('skipped 3 files not worth sending (2 object or CMake build files, 1 extra copies of a library)\n' +
+  expect(result.stdout).toBe('skipped 3 files not worth sending (2 object or CMake build files, 1 extra copy of a library)\n' +
     'uploaded ' + app + ' (4 bytes)\nuploaded ' + lib + ' (' + data.length + ' bytes)\n');
   expect(fake.requests.filter(r => r.method === 'PUT').map(r => r.url)).toEqual([
     '/v1/symbols?name=App&fingerprint=' + hash,
@@ -384,6 +384,6 @@ test('summarizes build files and copies once before uploading', async () => {
 
 test('summarizes objects even when nothing remains', async () => {
   writeFileSync(app, elf('.symtab', true, true, '', 1));
-  expect((await upload(dir)).stdout).toBe('skipped 1 files not worth sending (1 object or CMake build files)\n' +
+  expect((await upload(dir)).stdout).toBe('skipped 1 file not worth sending (1 object or CMake build file)\n' +
     'no symbol files under ' + dir + ', nothing uploaded\n');
 });
