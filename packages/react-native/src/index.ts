@@ -84,9 +84,6 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
-  const native = nativeHooks(client);
-  if (!client.hasOptedOut()) native.start();
-  const stopMeasuring = startMeasuring(client);
   const capture = startCapture({
     client,
     release: opts.release,
@@ -94,6 +91,9 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
   });
+  const native = nativeHooks(client, capture.reportHang);
+  if (!client.hasOptedOut()) native.start();
+  const stopMeasuring = startMeasuring(client);
 
   // Whatever a previous launch left queued — a crash before its first flush — goes now.
   void client.flush();

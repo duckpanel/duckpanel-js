@@ -32,5 +32,10 @@ class DuckpanelTestHooksModule : Module() {
       }
       Unit
     }
+
+    Function("hangForTest") { ->
+      runCatching { Handler(Looper.getMainLooper()).post { Thread.sleep(3000) } }
+      Unit
+    }
   }
 }

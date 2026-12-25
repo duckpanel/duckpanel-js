@@ -6,16 +6,28 @@ public class DuckpanelNativeModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("DuckpanelNative")
-    Events("start", "frames")
+    Events("start", "frames", "hang")
 
     Function("version") { "1" }
     Function("started") { self.isStarted }
+    Function("savedHang") { Hangs.saved() }
+    Function("clearHang") { Hangs.clear() }
     Function("start") { (options: [String: Any]) in
       self.isStarted = true
       let frames = options["frames"] as? Bool == true
       let enabled = options["appStart"] as? Bool == true
+      let hangs = options["hangs"] as? Bool == true
+      let errorMs = options["hangErrorMs"] as? Double ?? 2000
       DispatchQueue.main.async {
         Frames.shared.stop()
+        Hangs.shared.stop()
+        if hangs {
+          Hangs.shared.start(errorMs: errorMs) { [weak self] ms, error in
+            var event: [String: Any] = ["ms": ms]
+            if let error { event["error"] = error }
+            self?.sendEvent("hang", event)
+          }
+        }
         if frames {
           Frames.shared.start { [weak self] batch in
             self?.sendEvent("frames", ["durations": batch])
@@ -38,6 +50,7 @@ public class DuckpanelNativeModule: Module {
     isStarted = false
     DispatchQueue.main.async {
       Frames.shared.stop()
+      Hangs.shared.stop()
       AppStarts.shared.disable()
     }
   }

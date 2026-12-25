@@ -22,6 +22,8 @@ export interface CaptureOptions {
 export interface Capture {
   /** An error the app caught itself. */
   captureError(err: unknown, context?: Record<string, unknown>): void;
+  /** A UI-thread hang: the native fields replace the built report's. */
+  reportHang(fields: Record<string, unknown>, fatal: boolean): void;
   /** A crumb from outside the client: a screen change, a log line, a failed request. */
   addCrumb(crumb: Crumb): void;
   /** Forgets the crumbs this capture keeps: a logout clears them along with the client's own. */
@@ -73,7 +75,9 @@ export function startCapture(opts: CaptureOptions): Capture {
    * previous handler. Anything that goes wrong on the way is swallowed: a broken
    * `beforeSend` costs one report, never the app.
    */
-  function capture(err: unknown, handled: boolean, fatal: boolean, context?: Record<string, unknown>): void {
+  function capture(
+    err: unknown, handled: boolean, fatal: boolean, context?: Record<string, unknown>, fields?: Record<string, unknown>,
+  ): void {
     if (stopped || client.hasOptedOut()) return;
     try {
       const device = deviceProps();
@@ -88,6 +92,11 @@ export function startCapture(opts: CaptureOptions): Capture {
         updateId: text(device.$update_id),
         environment: opts.environment,
       });
+      if (fields) {
+        Object.assign(report, fields);
+        // Native frames are not the JS bundle's: its source map does not apply.
+        delete report.$debug_id;
+      }
 
       const edited = opts.beforeSend ? opts.beforeSend(report) : report;
       if (!edited) return;
@@ -96,7 +105,7 @@ export function startCapture(opts: CaptureOptions): Capture {
       if (!admit.send) return;
 
       // The queue is saved synchronously even when attachments are still being prepared.
-      client.sendError({ ...edited, $repeats: admit.repeats }, fatal || edited.$fatal === true ? undefined : client.attachFor(edited));
+      client.sendError({ ...edited, $repeats: admit.repeats }, fatal || fields || edited.$fatal === true ? undefined : client.attachFor(edited));
       void client.flush();
     } catch {
       // The SDK's own failure: swallowed, and never fed back to the handlers below.
@@ -222,6 +231,7 @@ export function startCapture(opts: CaptureOptions): Capture {
 
   const captureHandle: Capture = {
     captureError: (err, context) => capture(err, true, false, context),
+    reportHang: (fields, fatal) => capture(undefined, false, fatal, undefined, fields),
     addCrumb,
     reset: () => trail.clear(),
     stop() {

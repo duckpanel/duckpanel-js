@@ -1,4 +1,6 @@
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { register } from 'node:module';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import pkg from '../package.json' with { type: 'json' };
 import { AppState } from './native.mjs';
@@ -54,15 +56,29 @@ globalThis.requestAnimationFrame = callback => {
 };
 globalThis.cancelAnimationFrame = id => frames.delete(id);
 
-// Frame batches enter through the optional native module, just as on device.
-let receiveFrames;
+// Frame batches and UI-thread hangs enter through the optional native module, just as on device.
+// Like the native watchdog, it holds a hang's stack on disk once it reaches `hangErrorMs`, hands
+// it over on recovery and keeps it for the next launch if the process is killed first.
+const listeners = {};
+const hangFile = join(process.env.DUCKPANEL_CONFORMANCE_STATE_DIR, 'hang');
+let nativeOptions;
 const native = {
   addListener(name, receive) {
-    if (name === 'frames') receiveFrames = receive;
-    return { remove() { if (name === 'frames') receiveFrames = undefined; } };
+    listeners[name] = receive;
+    return { remove() { if (listeners[name] === receive) delete listeners[name]; } };
   },
-  start() {},
-  stop() {},
+  start(options) { nativeOptions = options; },
+  stop() { nativeOptions = undefined; },
+  savedHang: () => existsSync(hangFile) ? readFileSync(hangFile, 'utf8') : null,
+  clearHang() { if (existsSync(hangFile)) unlinkSync(hangFile); },
+  hang(ms, recovers) {
+    if (!nativeOptions?.hangs) return;
+    const error = ms >= nativeOptions.hangErrorMs
+      ? JSON.stringify({ $frames: [{ kind: 'text', function: 'main', file: '/app.js', in_app: true }] })
+      : undefined;
+    if (!recovers) return error && writeFileSync(hangFile, error);
+    listeners.hang?.({ ms, ...(error && { error }) });
+  },
 };
 globalThis.require = id => {
   if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => native };
@@ -81,7 +97,8 @@ send({
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
-      'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames'
+      'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames',
+      'hang_errors'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -150,12 +167,17 @@ async function execute(command) {
     case 'perf_start':
       return client.recordAppStart(command.duration_ms, command.kind);
     case 'perf_frames':
-      receiveFrames?.({ durations: command.durations_ms });
+      listeners.frames?.({ durations: command.durations_ms });
       return;
-    case 'perf_hang':
+    case 'perf_hang': {
+      // A hang that never recovers stops both threads until the process is killed.
+      const recovers = command.recovers !== false;
+      native.hang(command.duration_ms, recovers);
+      if (!recovers) return;
       frameTime += command.duration_ms + 100;
       heartbeat?.();
       return;
+    }
     case 'perf_screen': {
       // Repeated loads can target the same screen without another screen command.
       if (!frames.size && screenName) sdk.screen(screenName);

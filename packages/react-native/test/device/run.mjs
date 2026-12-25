@@ -34,6 +34,17 @@ const appStarts = (events) => {
   ];
 };
 
+/** The platform being run, and on iOS the built app binary, for the hang checks. */
+const target = { platform: undefined, binary: undefined };
+
+/** The Mach-O UUID `dwarfdump --uuid` reads from the built binary for an arch, lower-case. */
+function dwarfUuid(arch) {
+  const line = out('xcrun', ['dwarfdump', '--uuid', target.binary]).split('\n').find(l => l.includes(`(${arch})`));
+  return /UUID: ([0-9A-F-]+)/i.exec(line ?? '')?.[1].toLowerCase();
+}
+
+const hangErrors = events => events.filter(e => e.event === '$error' && e.props?.$error_type === 'Hang');
+
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
 const SCENARIOS = {
   // The runner sends the app to the background and back once the scenario's track arrives.
@@ -45,6 +56,30 @@ const SCENARIOS = {
       // Bucket 12 includes exactly 700 ms. Frozen frames are strictly above it.
       ['UI block recorded above 700 ms', stats.some(e => e.props.$buckets.slice(13).some(n => n > 0))],
     ];
+  },
+  // The UI thread sleeps 3 s: one hang error with the main thread's stack.
+  hang: events => {
+    const errors = hangErrors(events);
+    const p = errors[0]?.props ?? {};
+    const frames = Array.isArray(p.$frames) ? p.$frames : [];
+    const checks = [
+      ['exactly one Hang error', errors.length === 1],
+      ['mechanism hang, unhandled, not fatal', p.$mechanism === 'hang' && p.$handled === false && p.$fatal === false],
+    ];
+    if (target.platform === 'ios') {
+      const app = (p.$modules ?? []).find(m => m.name === basename(target.binary));
+      checks.push(
+        ['main thread frames reach usleep and the app', frames.some(f => /usleep|nanosleep/.test(f.function ?? '')) &&
+          frames.some(f => f.kind === 'native' && f.in_app && p.$modules?.[f.module] === app)],
+        ['app module debug_id equals dwarfdump --uuid', !!app && app.debug_id === dwarfUuid(app.arch)],
+      );
+    } else {
+      // A Release build renames the hook's own class, so the main looper proves the thread.
+      checks.push(['main looper frames reach Thread.sleep',
+        frames[0]?.function?.startsWith('java.lang.Thread.sleep') &&
+        frames.some(f => f.function === 'android.os.Looper.loop')]);
+    }
+    return checks;
   },
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
@@ -159,6 +194,13 @@ async function waitFor(name) {
     checks = SCENARIOS[name](events, name);
   } while (checks.some(([, ok]) => !ok) && Date.now() < deadline);
   for (const [what, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: ${what}`);
+  if (name === 'hang') {
+    const p = hangErrors(events)[0]?.props;
+    const app = p?.$modules?.find(m => m.name === basename(target.binary ?? ''));
+    console.log(`  hang: $hang ${events.filter(e => e.event === '$hang').map(e => e.props?.$duration_ms).join(', ') || 'none'} ms;`,
+      `${p?.$frames?.length ?? 0} frames, top: ${(p?.$frames ?? []).slice(0, 6).map(f => f.function ?? f.addr).join(' < ')}`,
+      app ? `; app debug_id ${app.debug_id} (${app.arch}), dwarfdump ${dwarfUuid(app.arch)}` : '');
+  }
   return checks.every(([, ok]) => ok);
 }
 
@@ -192,6 +234,8 @@ try {
         '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator',
         '-derivedDataPath', join(work, 'DerivedData'), '-quiet', 'build'], join(app, 'ios'));
       const appPath = join(work, 'DerivedData/Build/Products/Release-iphonesimulator', `${scheme}.app`);
+      target.platform = 'ios';
+      target.binary = join(appPath, out('plutil', ['-extract', 'CFBundleExecutable', 'raw', join(appPath, 'Info.plist')]));
 
       const existing = JSON.parse(out('xcrun', ['simctl', 'list', 'devices', '-j'])).devices;
       let udid = Object.values(existing).flat().find(d => d.name === SIM_NAME)?.udid;
@@ -217,6 +261,7 @@ try {
       // A running app would keep retrying into the next platform's scenarios.
       run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID]);
     } else {
+      target.platform = 'android';
       // A release build refuses cleartext HTTP; the capture server is plain HTTP on localhost.
       const manifest = join(app, 'android/app/src/main/AndroidManifest.xml');
       writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application ', '<application android:usesCleartextTraffic="true" '));

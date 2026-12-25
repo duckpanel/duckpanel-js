@@ -158,3 +158,101 @@ it.each([0, 1])('subscribes to frame batches only when sampled (rate %i)', rate 
   client.destroy();
   expect(remove).toHaveBeenCalledTimes(2);
 });
+
+const hangFrames = [{ kind: 'native', addr: '0x1a2b', module: 0, in_app: true }];
+const hangModules = [{ name: 'Fixture', base: '0x1000', debug_id: 'c0ffee00-0000-4000-8000-000000000001', arch: 'arm64' }];
+const savedHang = JSON.stringify({ $frames: hangFrames, $modules: hangModules });
+
+function hangNative(saved: string | null = null) {
+  const remove = vi.fn();
+  let receive: ((event: unknown) => void) | undefined;
+  const calls: string[] = [];
+  const native = {
+    addListener: vi.fn((name: string, listener: (event: unknown) => void) => {
+      if (name === 'hang') receive = listener;
+      return { remove };
+    }),
+    start: vi.fn(() => { calls.push('start'); }),
+    stop: vi.fn(),
+    savedHang: vi.fn(() => { calls.push('savedHang'); return saved; }),
+    clearHang: vi.fn(() => { calls.push('clearHang'); }),
+  };
+  install(() => native);
+  return { native, remove, calls, emit: (event: unknown) => receive?.(event) };
+}
+
+const hangOptions = { key: 'test_key', performance: { appStart: false, frames: false } };
+
+/** The `$error` events stored in the queue or in an outbox batch's body. */
+function errors(): { event: string; props: Record<string, unknown> }[] {
+  return kvStore.dump().split('\n').flatMap(value => {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }).flatMap(e => typeof e?.body === 'string' ? JSON.parse(e.body).events : [e])
+    .filter(e => e?.event === '$error');
+}
+
+it('records the native hang number and sends the recovered UI-thread hang as a non-fatal error', () => {
+  const { native, emit } = hangNative();
+  const hang = vi.spyOn(Client.prototype, 'recordHang');
+  const client = init({ ...hangOptions, beforeSend: report => ({ ...report, seen: true }) });
+  expect(native.addListener).toHaveBeenCalledWith('hang', expect.any(Function));
+  client.screen('Feed');
+  emit(null);
+  emit({ ms: 'slow' });
+  emit({ ms: 600 });
+  emit({ ms: 2600, error: savedHang });
+  emit({ ms: 2600, error: '{not json' });
+  emit({ ms: 2600, error: JSON.stringify({ $frames: [] }) });
+  expect(hang.mock.calls).toEqual([[600], [2600], [2600], [2600]]);
+  hang.mockRestore();
+  const sent = errors();
+  expect(sent).toHaveLength(1);
+  const props = sent[0]!.props;
+  expect(props).toMatchObject({
+    $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: false,
+    $frames: hangFrames, $modules: hangModules, $screen_name: 'Feed', seen: true,
+  });
+  expect(props.$error_message).toBe('Main thread blocked for at least 2000 ms');
+  expect(props).not.toHaveProperty('$debug_id');
+  expect(native.clearHang).not.toHaveBeenCalled();
+});
+
+it('sends a hang saved by a killed run as fatal at the next start, then clears it', () => {
+  const { native, calls } = hangNative(savedHang);
+  init(hangOptions);
+  expect(calls).toEqual(['savedHang', 'clearHang', 'start']);
+  const sent = errors();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.props).toMatchObject({
+    $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: true, $frames: hangFrames, $modules: hangModules,
+  });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangs: true, hangErrorMs: 2000 }));
+});
+
+it('with hangs off tells native, listens to nothing and drops a saved hang', () => {
+  const { native, calls } = hangNative(savedHang);
+  init({ ...hangOptions, performance: { ...hangOptions.performance, hangs: false } });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangs: false }));
+  expect(native.addListener).not.toHaveBeenCalledWith('hang', expect.any(Function));
+  expect(calls).toEqual(['savedHang', 'clearHang', 'start']);
+  expect(errors()).toHaveLength(0);
+});
+
+it('detaches the hang listener on opt-out and destroy, and reattaches on opt-in', () => {
+  const { native, remove, emit } = hangNative();
+  const client = init(hangOptions);
+  client.optOut();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(native.stop).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(native.addListener.mock.calls.filter(([name]) => name === 'hang')).toHaveLength(2);
+  client.destroy();
+  expect(remove).toHaveBeenCalledTimes(2);
+  emit({ ms: 2600, error: savedHang });
+  expect(errors()).toHaveLength(0);
+});

@@ -20,13 +20,16 @@ class DuckpanelNativeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DuckpanelNative")
-    Events("start", "frames")
+    Events("start", "frames", "hang")
 
     Function("version") { -> "1" }
     Function("started") { -> isStarted }
+    Function("savedHang") { -> dir()?.let { Hangs.saved(it) } }
+    Function("clearHang") { -> dir()?.let { Hangs.clear(it) }; Unit }
     Function("start") { options: Map<String, Any?> ->
       isStarted = true
       measure(options["appStart"] == true, options["frames"] == true)
+      hangs(options["hangs"] == true, (options["hangErrorMs"] as? Number)?.toLong() ?: 2000L)
     }
     Function("stop") { -> stop() }
     OnDestroy { stop() }
@@ -35,6 +38,21 @@ class DuckpanelNativeModule : Module() {
   private fun stop() {
     isStarted = false
     measure(false, false)
+    hangs(false, 0)
+  }
+
+  private fun dir() = runCatching { appContext.reactContext?.noBackupFilesDir }.getOrNull()
+
+  private fun hangs(enabled: Boolean, errorMs: Long) {
+    runCatching {
+      Hangs.disable()
+      val dir = dir()
+      if (enabled && dir != null) {
+        Hangs.enable(dir, errorMs) { ms, error ->
+          runCatching { sendEvent("hang", if (error == null) mapOf("ms" to ms) else mapOf("ms" to ms, "error" to error)) }
+        }
+      }
+    }
   }
 
   private fun measure(enabled: Boolean, frames: Boolean) {
@@ -126,6 +144,7 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
   override fun onActivityStarted(activity: Activity) {
     runCatching {
       if (!visible.add(System.identityHashCode(activity)) || visible.size != 1) return
+      Hangs.visible(true)
       if (coldArmed) {
         coldArmed = false
         cancelCold = watch(activity, Process.getStartUptimeMillis()) { ms ->
@@ -148,6 +167,7 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
     Frames.pause(activity)
     runCatching {
       if (!visible.remove(System.identityHashCode(activity)) || visible.isNotEmpty()) return
+      Hangs.visible(false)
       // Left before the first frame: neither start is counted.
       cancelCold?.invoke()
       cancelCold = null

@@ -16,6 +16,14 @@ const scenarios: Record<string, () => void> = {
     native?.blockFrameForTest();
     await new Promise(resolve => setTimeout(resolve, 2500));
   },
+  // A 3 s sleep on the UI thread: one hang error with the main thread's stack.
+  hang: async () => {
+    const native = requireOptionalNativeModule<{ hangForTest(): void }>('DuckpanelTestHooks');
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    duckpanel.screen('Hang test');
+    native?.hangForTest();
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  },
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
   latestart: () => {},
