@@ -139,12 +139,12 @@ function PictureScreen({ noCapture }: { noCapture: boolean }) {
       <Text ref={keep('text') as never} style={styles.text}>Secret text</Text>
       <TextInput ref={keep('field') as never} style={styles.field} value="secret field" />
       <Image ref={keep('image') as never} style={styles.box} resizeMode="stretch" source={{ uri: PICTURE }} />
-      <View ref={keep('masked') as never} nativeID="duckpanel-mask" style={[styles.box, { backgroundColor: '#3060ff' }]} />
+      <duckpanel.DuckpanelMask ref={keep('masked') as never} style={[styles.box, { backgroundColor: '#3060ff' }]} />
       <View ref={keep('unknown') as never} style={styles.box} />
-      <View ref={keep('safe') as never} nativeID="duckpanel-unmask" style={[styles.box, { backgroundColor: '#ffe040' }]}>
+      <duckpanel.DuckpanelUnmask ref={keep('safe') as never} style={[styles.box, { backgroundColor: '#ffe040' }]}>
         <Text style={styles.text}>Visible</Text>
-      </View>
-      {noCapture && <View nativeID="duckpanel-no-capture" style={styles.small} />}
+      </duckpanel.DuckpanelUnmask>
+      {noCapture && <duckpanel.DuckpanelNoCapture style={styles.small} />}
     </View>
   );
 }

@@ -14,3 +14,6 @@ export function runEffect(): void {
   effect = undefined;
   run?.();
 }
+
+export const forwardRef = (render: unknown) => ({ render });
+export const createElement = (type: unknown, props: unknown) => ({ type, props });

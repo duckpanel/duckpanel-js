@@ -1,3 +1,4 @@
+export { DuckpanelNoCapture, DuckpanelMask, DuckpanelUnmask } from './markers';
 export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
 import { wrapConsole } from '../../web/src/console-log';

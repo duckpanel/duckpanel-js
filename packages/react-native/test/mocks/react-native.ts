@@ -14,3 +14,7 @@ export const AppState = {
     listeners.forEach(listener => listener(state));
   },
 };
+
+export interface ViewProps { nativeID?: string }
+export const View = 'View' as unknown as typeof import('react').Component<ViewProps>;
+export interface View extends React.Component<ViewProps> {}

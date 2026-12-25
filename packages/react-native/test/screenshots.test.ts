@@ -169,6 +169,24 @@ it('warns once and registers nothing when the native module is absent', async ()
   for (const report of reports) expect(report).not.toHaveProperty('$attachments');
 });
 
+it.each([
+  { $error_type: 'Hang', $mechanism: 'hang' },
+  { $error_type: 'EXCESSIVE_RESOURCE_USAGE', $mechanism: 'exit' },
+  { $error_type: 'OutOfMemory', $mechanism: 'oom', $probable: true },
+])('takes no screenshot for a recovered $mechanism report', async fields => {
+  const native = nativeWith(() => Promise.resolve([jpeg(10)]));
+  if (fields.$mechanism === 'hang') {
+    install({ ...native, savedHang: () => JSON.stringify({ $frames: [{ addr: '0x1' }] }) });
+  } else {
+    install({ ...native, start: () => [{ id: 'r1', fields: { ...fields, $error_message: '', $fatal: true } }] });
+  }
+  await init({ ...options, attachScreenshot: true, attachOn: 'all' }).flush();
+  await vi.waitFor(() => expect(reports).toHaveLength(1));
+  expect(reports[0]).toMatchObject(fields);
+  expect(reports[0]).not.toHaveProperty('$attachments');
+  expect(native.screenshot).not.toHaveBeenCalled();
+});
+
 it('takes no screenshot for a JS fatal, a native crash record or a hang', async () => {
   const native = nativeWith(() => Promise.resolve([jpeg(10)]));
   let hang: ((event: { ms: number; error?: string }) => void) | undefined;
@@ -186,9 +204,11 @@ it('takes no screenshot for a JS fatal, a native crash record or a hang', async 
   await client.flush();
   client.destroy();
   // The fatal report is sent by the next launch.
-  install(nativeWith(() => Promise.resolve([jpeg(10)])));
+  const restarted = nativeWith(() => Promise.resolve([jpeg(10)]));
+  install(restarted);
   await init({ ...options, attachScreenshot: true, attachOn: 'all' }).flush();
   await vi.waitFor(() => expect(new Set(reports.map(r => r.$error_type))).toEqual(new Set(['Error', 'Hang', 'SIGSEGV'])));
+  expect(restarted.screenshot).not.toHaveBeenCalled();
   for (const report of reports) expect(report).not.toHaveProperty('$attachments');
   expect(native.screenshot).not.toHaveBeenCalled();
 });
