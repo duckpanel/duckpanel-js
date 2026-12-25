@@ -61,3 +61,21 @@ batch = []
 check(read(reader) == ["second", "third"], "expiry")
 batch = (0...500).map { entry($0 - 500, String($0)) }
 check(read(reader) == (1...500).map(String.init), "newest 500")
+
+batch = [entry(0, "one")]
+let sameTime = LogReader(now: { now }) { _ in AnySequence(batch.map { Optional($0) }) }
+check(read(sameTime) == ["one"], "first message")
+batch.append(entry(0, "two"))
+let merged = read(sameTime)
+
+var failQuery = false
+let unreliable = LogReader(now: { now }) { _ in
+  if failQuery { throw CocoaError(.fileReadUnknown) }
+  return AnySequence([entry(-599, "old"), entry(0, "recent")])
+}
+check(read(unreliable) == ["old", "recent"], "cache before query failure")
+failQuery = true
+now.addTimeInterval(2)
+let cached = read(unreliable)
+check(merged == ["one", "two"] && cached == ["recent"],
+      "same-time merge got \(merged), cached after failure got \(cached)")

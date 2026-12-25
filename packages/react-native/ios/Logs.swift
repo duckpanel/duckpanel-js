@@ -69,11 +69,11 @@ final class LogReader {
     let cutoff = now().addingTimeInterval(-600)
     lines.removeAll { $0.date < cutoff }
     let cursor = lines.last?.date
-    guard let entries = try? query(cursor ?? cutoff) else { return [] }
+    let entries = (try? query(cursor ?? cutoff)) ?? AnySequence([])
     let deadline = DispatchTime.now() + 1
     for entry in entries {
       guard DispatchTime.now() < deadline else { break }
-      guard let log = entry, log.date >= cutoff, cursor.map({ log.date > $0 }) ?? true,
+      guard let log = entry, log.date >= cutoff, cursor.map({ log.date >= $0 }) ?? true,
             !log.subsystem.hasPrefix("com.apple."), log.subsystem != "com.facebook.react.log",
             !lines.contains(where: { $0.date == log.date && $0.message == log.composedMessage })
       else { continue }
