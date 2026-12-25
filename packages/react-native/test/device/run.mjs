@@ -14,7 +14,9 @@
  *
  * Environment: `DEVELOPER_DIR` (default /Applications/Xcode.app/Contents/Developer),
  * `ANDROID_HOME` (default ~/Library/Android/sdk), `JAVA_HOME` (default Android Studio's JDK),
- * `DUCKPANEL_AVD` (default Medium_Phone_API_37.0).
+ * `DUCKPANEL_AVD` (default Medium_Phone_API_37.0), `ANDROID_ADB_SERVER_PORT` (default 5199: its own adb
+ * server, so another tool restarting the shared one on 5037 cannot drop the emulator mid-run; a server
+ * it started is killed at the end).
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -78,16 +80,18 @@ const env = {
   DEVELOPER_DIR: process.env.DEVELOPER_DIR ?? '/Applications/Xcode.app/Contents/Developer',
   ANDROID_HOME: process.env.ANDROID_HOME ?? join(homedir(), 'Library/Android/sdk'),
   JAVA_HOME: process.env.JAVA_HOME ?? '/Applications/Android Studio.app/Contents/jbr/Contents/Home',
+  ANDROID_ADB_SERVER_PORT: process.env.ANDROID_ADB_SERVER_PORT ?? '5199',
   LANG: 'en_US.UTF-8',
 };
 const adbPath = join(env.ANDROID_HOME, 'platform-tools/adb');
+const adbPort = ['-P', env.ANDROID_ADB_SERVER_PORT];
 
 function run(cmd, argv, cwd) {
   console.log(`$ ${cmd} ${argv.join(' ')}`);
   execFileSync(cmd, argv, { cwd, env, stdio: 'inherit' });
 }
 const out = (cmd, argv) => execFileSync(cmd, argv, { env, encoding: 'utf8' }).trim();
-const adb = (...argv) => out(adbPath, ['-s', SERIAL, ...argv]);
+const adb = (...argv) => out(adbPath, [...adbPort, '-s', SERIAL, ...argv]);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // The capture server: every event of every batch, in arrival order. A retried batch keeps its
@@ -219,19 +223,22 @@ try {
       run('./gradlew', ['assembleRelease', '--no-daemon', '-PreactNativeArchitectures=arm64-v8a'], join(app, 'android'));
       const apk = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
 
+      if (!process.env.ANDROID_ADB_SERVER_PORT) {
+        cleanups.push(() => execFileSync(adbPath, [...adbPort, 'kill-server'], { env, stdio: 'ignore' }));
+      }
       const emulator = spawn(join(env.ANDROID_HOME, 'emulator/emulator'), ['-avd', env.DUCKPANEL_AVD ?? 'Medium_Phone_API_37.0',
         '-port', String(EMULATOR_PORT), '-read-only', '-no-snapshot', '-no-window', '-no-audio', '-no-boot-anim'], { env, stdio: 'ignore' });
       cleanups.push(() => {
         try { adb('emu', 'kill'); } catch { emulator.kill(); }
       });
-      run(adbPath, ['-s', SERIAL, 'wait-for-device']);
+      run(adbPath, [...adbPort, '-s', SERIAL, 'wait-for-device']);
       while (adb('shell', 'getprop', 'sys.boot_completed') !== '1') await sleep(2000);
       adb('reverse', `tcp:${port}`, `tcp:${port}`);
-      run(adbPath, ['-s', SERIAL, 'install', '-r', apk]);
+      run(adbPath, [...adbPort, '-s', SERIAL, 'install', '-r', apk]);
       for (const name of names) {
         console.log(`android ${name}`);
         events.length = 0;
-        run(adbPath, ['-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
+        run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
         if (!(await waitFor(name))) failed++;
