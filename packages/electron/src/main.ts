@@ -71,11 +71,11 @@ class ElectronClient extends Client {
     super.track(event, props, options);
   }
 
-  override sendError(props: Record<string, unknown>, attachments?: Parameters<Client['sendError']>[1]) {
+  override sendError(...args: Parameters<Client['sendError']>) {
     Object.assign(this.auto, displayProps());
-    if (this.hasOptedOut()) return;
-    super.sendError(props, attachments);
-    this.queuedErrors++;
+    const queued = super.sendError(...args);
+    if (queued) this.queuedErrors++;
+    return queued;
   }
 }
 

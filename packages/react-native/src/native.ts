@@ -71,14 +71,21 @@ export function nativeHooks(
       // Count each crumb once, including the separator between entries.
       const trail = context.$trail;
       context.$trail = [];
-      let remaining = 12 * 1024 - byteLength(JSON.stringify(context));
+      const budget = () => 12 * 1024 - byteLength(JSON.stringify(context));
+      if (budget() < 0) context.$screen_name = undefined;
+      // Even a caller-supplied version string can exceed the entire budget.
+      if (budget() < 0) {
+        if (byteLength(String(release)) >= byteLength(String(appVersion))) context.$release = undefined;
+        else context.$app_version = undefined;
+        if (budget() < 0) context.$release = context.$app_version = undefined;
+      }
+      let remaining = budget();
       for (let i = trail.length - 1; i >= 0; i--) {
         remaining -= byteLength(JSON.stringify(trail[i])) + (context.$trail.length ? 1 : 0);
         if (remaining < 0) break;
         context.$trail.unshift(trail[i]!);
       }
-      let json = JSON.stringify(context);
-      if (byteLength(json) > 12 * 1024) json = JSON.stringify({ $session_id: context.$session_id, $trail: [] });
+      const json = JSON.stringify(context);
       native.setContext?.(json);
       if (options.hangs && native.savedHang && !retainHang) storage.set(hangKey, json);
     } catch { /* Optional crash capture must never interrupt the app. */ }

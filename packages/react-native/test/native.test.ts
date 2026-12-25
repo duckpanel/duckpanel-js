@@ -348,3 +348,19 @@ it('keeps the native record when synchronous queue storage fails', () => {
   init({ ...options, storage: { ...expoStorage(), set() { throw new Error('full'); } } });
   expect(clearRecord).not.toHaveBeenCalled();
 });
+
+it('drops an oversized screen before spending the remaining crash context budget on crumbs', () => {
+  const screen = vi.spyOn(Client.prototype, 'currentScreen').mockReturnValue('猫'.repeat(5000));
+  try {
+    const setContext = vi.fn();
+    install(() => ({ start: vi.fn(), setContext }));
+    const client = init({ ...options, release: 'stable', appVersion: '3' });
+    client.track('checkout');
+    const json = setContext.mock.calls.at(-1)![0];
+    expect(Buffer.byteLength(json)).toBeLessThanOrEqual(12288);
+    expect(JSON.parse(json)).toEqual({
+      $release: 'stable', $app_version: '3', $session_id: expect.any(String),
+      $trail: [expect.objectContaining({ message: 'checkout' })],
+    });
+  } finally { screen.mockRestore(); }
+});
