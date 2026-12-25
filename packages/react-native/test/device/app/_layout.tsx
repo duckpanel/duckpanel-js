@@ -101,8 +101,8 @@ void scenarioName().then(async (name) => {
   if (name === 'jvmcrash' || name === 'exitcrash' || name === 'nsexception') requireOptionalNativeModule('DuckpanelTestHooks');
   duckpanel.init({
     key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT,
-    // A crashing run has its own release and version: the report must carry these, not the next run's.
-    ...(name && crashes.has(name) && { release: 'crash-run', appVersion: '9.9.9-crash' }),
+    // A crashing run has its own release, version and environment: the report must carry these, not the next run's.
+    ...(name && crashes.has(name) && { release: 'crash-run', appVersion: '9.9.9-crash', environment: 'development' as const }),
     ...(name === 'systemcrash' && { captureErrors: false }),
   });
   if (!name) return;

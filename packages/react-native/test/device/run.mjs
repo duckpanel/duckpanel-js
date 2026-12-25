@@ -83,8 +83,8 @@ function crashChecks(events, name) {
   const context = [
     ['exactly one report of the crash', errors.length === 1],
     ...crashTime(errors[0]),
-    ["the crashed run's release, app version and session", p.$release === 'crash-run' &&
-      p.$app_version === '9.9.9-crash' && !!sid && p.$session_id === sid],
+    ["the crashed run's release, app version, environment and session", p.$release === 'crash-run' &&
+      p.$app_version === '9.9.9-crash' && p.$environment === 'development' && !!sid && p.$session_id === sid],
     crash.system
       ? ['no screen or trail saved: none sent', p.$screen_name === undefined && Array.isArray(p.$trail) && p.$trail.length === 0]
       : ["the crashed run's screen and trail", p.$screen_name === 'Crash test' &&
