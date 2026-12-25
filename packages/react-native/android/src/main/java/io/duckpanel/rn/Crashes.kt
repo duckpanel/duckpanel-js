@@ -18,7 +18,8 @@ import java.io.File
  * session JavaScript last pushed) and, while installed, the signal handler's record `<pid>.crash`.
  * At the next start the previous run's record becomes a report with that run's context. On API 31+
  * Android's own record of the same death (pid, tid and signal match) gives the frames and modules;
- * when only Android has a record, it is reported with the run file's context.
+ * when only Android has a record, it is reported with the run file's context. An uncaught JVM
+ * exception leaves `<pid>.jvm` ([JvmCrashes]), reported when there is no native record of the run.
  */
 internal object Crashes {
   private val runKeys = listOf("\$release", "\$app_version", "\$session_id")
@@ -37,25 +38,32 @@ internal object Crashes {
     this.dir = dir
     val pid = Process.myPid()
     val current = File(dir, "$pid.crash")
+    val currentJvm = File(dir, "$pid.jvm")
     val previous = runCatching { previousRun(dir) }.getOrNull()?.takeIf { it.pid != pid }
     started = System.currentTimeMillis()
     debugger = Debug.isDebuggerConnected()
     write(dir, JSONObject())
-    val keep = setOfNotNull(current, previous?.takeIf { capture }?.let { File(dir, "${it.pid}.crash") })
-    dir.listFiles()?.forEach { if (it.extension == "crash" && it !in keep) it.delete() }
+    val kept = previous?.takeIf { capture }?.let { listOf(File(dir, "${it.pid}.crash"), File(dir, "${it.pid}.jvm")) }.orEmpty()
+    val keep = setOf(current, currentJvm) + kept
+    dir.listFiles()?.forEach { if ((it.extension == "crash" || it.extension == "jvm") && it !in keep) it.delete() }
     val records = mutableListOf<Map<String, Any?>>()
     if (capture && previous != null) {
       val crash = runCatching { nativeCrash(context, File(dir, "${previous.pid}.crash"), previous.pid) }.getOrNull()
         ?: if (previous.debugger) null else runCatching { systemCrash(context, previous) }.getOrNull()
-      if (crash != null) records.add(mapOf("id" to previous.pid.toString(), "fields" to plain(fields(crash))))
+      val fields = crash?.let(::fields) ?: runCatching { JvmCrashes.read(File(dir, "${previous.pid}.jvm"), contextKeys) }.getOrNull()
+      if (fields != null) records.add(mapOf("id" to previous.pid.toString(), "fields" to plain(fields)))
     }
-    if (capture && NativeCrashes.install(current.path)) lastContext?.let(NativeCrashes::setContext)
+    if (capture) {
+      JvmCrashes.install(currentJvm)
+      if (NativeCrashes.install(current.path)) lastContext?.let(NativeCrashes::setContext)
+    }
     return records
   }
 
   @Synchronized fun setContext(json: String) {
     val bytes = json.toByteArray()
     lastContext = bytes
+    JvmCrashes.setContext(bytes)
     NativeCrashes.setContext(bytes)
     val dir = dir ?: return
     runCatching {
@@ -66,17 +74,24 @@ internal object Crashes {
     }
   }
 
-  @Synchronized fun stop() = NativeCrashes.uninstall()
+  @Synchronized fun stop() {
+    JvmCrashes.uninstall()
+    NativeCrashes.uninstall()
+  }
 
   /** The report about the previous run is queued: its record goes. */
   @Synchronized fun clear(id: String) {
     val pid = id.toIntOrNull() ?: return
-    dir?.let { File(it, "$pid.crash").delete() }
+    dir?.let {
+      File(it, "$pid.crash").delete()
+      File(it, "$pid.jvm").delete()
+    }
   }
 
   /** The person opted out: every record and the run file go. */
   @Synchronized fun clearAll(context: Context) {
     lastContext = null
+    JvmCrashes.setContext(null)
     written = null
     File(context.noBackupFilesDir, "duckpanel-crashes").listFiles()?.forEach { it.delete() }
   }

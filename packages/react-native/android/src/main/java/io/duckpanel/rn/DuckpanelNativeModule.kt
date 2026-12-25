@@ -34,6 +34,7 @@ class DuckpanelNativeModule : Module() {
       if (context == null) emptyList<Map<String, Any?>>() else runCatching { Crashes.start(context, options["captureErrors"] == true) }.getOrElse { emptyList() }
     }
     Function("setContext") { json: String -> runCatching { Crashes.setContext(json) }; Unit }
+    Function("crashed") { -> JvmCrashes.crashed }
     Function("clearRecord") { id: String -> runCatching { Crashes.clear(id) }; Unit }
     Function("clearRecords") { -> runCatching { appContext.reactContext?.let(Crashes::clearAll) }; Unit }
     Function("stop") { -> stop() }

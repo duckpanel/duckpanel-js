@@ -7,8 +7,10 @@
  *
  *   node test/device/run.mjs [--platform ios|android] [--keep] [scenario …]
  *
- * The crash scenarios (`sigsegv`, `abort`, `systemcrash`; Android only for now) crash the app from the
- * fixture's own native library, relaunch it and check the report it sends about the crashed run.
+ * The crash scenarios (`sigsegv`, `abort`, `systemcrash`, `jvmcrash`; Android only for now) crash the app
+ * from the fixture's own native library or Kotlin code, relaunch it and check the report it sends about
+ * the crashed run. The Expo template's Release build runs R8 (`android.enableMinifyInReleaseBuilds`): the
+ * JVM crash's frames then carry R8's map id, and its mapping file names the fixture's hook.
  *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
@@ -22,7 +24,7 @@
  * it started is killed at the end).
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -53,6 +55,7 @@ const CRASHES = {
   abort: { type: 'SIGABRT', message: 'Abort', abortMessage: 'duckpanel test abort' },
   // API 31+ only: no record of ours, so Android's record alone, with the run file's context.
   systemcrash: { type: 'SIGSEGV', message: 'Invalid memory access', system: true },
+  jvmcrash: { type: 'IllegalStateException', message: 'duckpanel test JVM crash', jvm: true },
 };
 const HOOKS_LIB = 'libduckpanel_test_hooks.so';
 const hex = value => { try { return BigInt(value); } catch { return undefined; } };
@@ -68,7 +71,7 @@ function crashChecks(events, name) {
   const hooks = modules.findIndex(m => m.name === HOOKS_LIB);
   const ours = frames.map((f, i) => ({ f, i })).filter(({ f }) => f.module === hooks && hooks >= 0);
   const tombstone = target.api >= 31;
-  const checks = [
+  const context = [
     ['exactly one report of the crash', errors.length === 1],
     ["the crashed run's release, app version and session", p.$release === 'crash-run' &&
       p.$app_version === '9.9.9-crash' && !!sid && p.$session_id === sid],
@@ -76,6 +79,10 @@ function crashChecks(events, name) {
       ? ['no screen or trail saved: none sent', p.$screen_name === undefined && Array.isArray(p.$trail) && p.$trail.length === 0]
       : ["the crashed run's screen and trail", p.$screen_name === 'Crash test' &&
         Array.isArray(p.$trail) && JSON.stringify(p.$trail).includes('device scenario')],
+  ];
+  if (crash.jvm) return [...context, ...jvmChecks(events, p, frames)];
+  const checks = [
+    ...context,
     ['fatal signal report', p.$fatal === true && p.$handled === false && p.$mechanism === 'signal'],
     ['frames reach the fixture library, in_app only there', ours.length >= 2 && ours.every(({ f }) => f.in_app === true) &&
       frames.filter(f => f.in_app).every(f => f.module === hooks)],
@@ -99,6 +106,52 @@ function crashChecks(events, name) {
   }
   if (name !== 'abort') checks.push(['top frame in the fixture library', frames[0]?.module === hooks && hooks >= 0]);
   return checks;
+}
+
+/** An uncaught Kotlin exception: text frames from the fixture's hook, and nothing sent once it started. */
+function jvmChecks(events, p, frames) {
+  const checks = [
+    ['fatal exception report', p.$fatal === true && p.$handled === false && p.$mechanism === 'exception'],
+    ['message', p.$error_message === CRASHES.jvmcrash.message],
+    ['text frames only', frames.length > 0 && frames.every(f => typeof f.function === 'string' && f.addr === undefined)],
+    ['nothing sent after the crash started', target.sentAfterCrash === 0],
+    ['what JS tracked meanwhile went at the next launch',
+      events.filter(e => e.event === 'after crash').length > target.sentAfterCrash],
+  ];
+  if (target.mapping === undefined) {
+    checks.push(['top frame is the fixture hook, in_app', frames[0]?.function === 'dev.duckpanel.fixture.hooks.FixtureCrash.fail' &&
+      frames[0].file === 'FixtureCrash.kt' && frames[0].in_app === true]);
+  } else {
+    checks.push(
+      ['top frame in_app, retraced by mapping.txt to the fixture hook', frames[0]?.in_app === true &&
+        retrace(frames[0]).some(name => name.startsWith('dev.duckpanel.fixture.hooks.FixtureCrash.fail('))],
+      ["frames carry R8's map id (mapping.txt pg_map_id)", !!target.mapId &&
+        frames.some(f => f.file === `r8-map-id-${target.mapId}`)],
+    );
+  }
+  return checks;
+}
+
+/**
+ * The original methods mapping.txt gives for an R8-renamed text frame: the lines under its class that
+ * map to its method name and whose range holds its line (an inlined frame has several).
+ */
+function retrace(frame) {
+  const renamed = frame?.function?.replace(/\.[^.]+$/, '');
+  if (!renamed || target.mapping === undefined) return [];
+  const method = frame.function.slice(renamed.length + 1);
+  const lines = target.mapping.split('\n');
+  const start = lines.findIndex(l => l.endsWith(` -> ${renamed}:`));
+  const found = [];
+  for (const line of start < 0 ? [] : lines.slice(start + 1)) {
+    if (!line.startsWith(' ')) {
+      if (line.startsWith('#')) continue;
+      break;
+    }
+    const m = /^\s+(\d+):(\d+):(?:\S+ )?(\S+?)(?::\d+(?::\d+)?)? -> (\S+)$/.exec(line);
+    if (m && m[4] === method && Number(m[1]) <= frame.line && frame.line <= Number(m[2])) found.push(m[3]);
+  }
+  return found;
 }
 
 /** The GNU build id `llvm-readelf -n` prints for the fixture library as built for arm64. */
@@ -150,6 +203,7 @@ const SCENARIOS = {
   sigsegv: crashChecks,
   abort: crashChecks,
   systemcrash: crashChecks,
+  jvmcrash: crashChecks,
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -278,6 +332,8 @@ async function relaunchAfterCrash(name) {
     await sleep(500);
   }
   await sleep(2000);
+  // Anything that reached the server from the crashed process after the crash started.
+  target.sentAfterCrash = launched(name).filter(e => e.event === 'after crash').length;
   const log = adb('logcat', '-d', '-b', 'crash');
   target.logcatPcs = [...log.matchAll(new RegExp(`#\\d+ pc ([0-9a-f]+)\\s+\\S*${HOOKS_LIB.replace('.', '\\.')}`, 'g'))]
     .map(m => BigInt('0x' + m[1]));
@@ -316,8 +372,13 @@ async function waitFor(name) {
     console.log(`  ${name} (API ${target.api}): ${p?.$error_type} "${p?.$error_message}"; release ${p?.$release},`,
       `app ${p?.$app_version}, session ${p?.$session_id}, screen ${p?.$screen_name}, ${p?.$trail?.length ?? 0} crumbs;`,
       `${p?.$frames?.length ?? 0} frames: ${(p?.$frames ?? []).slice(0, 8).map(f =>
-        `${p.$modules?.[f.module]?.name ?? '?'}${f.function ? `(${f.function})` : ''} ${f.addr}${f.in_app ? ' in_app' : ''}`).join(' < ')};`,
+        f.addr === undefined ? `${f.function} (${f.file}:${f.line})${f.in_app ? ' in_app' : ''}`
+          : `${p.$modules?.[f.module]?.name ?? '?'}${f.function ? `(${f.function})` : ''} ${f.addr}${f.in_app ? ' in_app' : ''}`).join(' < ')};`,
       `fixture debug_id ${hooks?.debug_id}, readelf ${target.buildId}; logcat pcs ${(target.logcatPcs ?? []).map(n => '0x' + n.toString(16)).join(' ')}`);
+  }
+  if (CRASHES[name]?.jvm && target.mapping !== undefined) {
+    const p = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type)?.props;
+    console.log(`  retraced top frame: ${retrace(p?.$frames?.[0]).join(' < ') || 'nothing'}`);
   }
   if (name === 'hang') {
     const events = launched(name);
@@ -393,6 +454,15 @@ try {
       const manifest = join(app, 'android/app/src/main/AndroidManifest.xml');
       writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application ', '<application android:usesCleartextTraffic="true" '));
       run('./gradlew', ['assembleRelease', '--no-daemon', '-PreactNativeArchitectures=arm64-v8a'], join(app, 'android'));
+      const agp = /^agp\s*=\s*"([^"]+)"/m.exec(readFileSync(join(app,
+        'node_modules/@react-native/gradle-plugin/gradle/libs.versions.toml'), 'utf8'))?.[1];
+      console.log(`AGP ${agp}`);
+      const mappingFile = join(app, 'android/app/build/outputs/mapping/release/mapping.txt');
+      if (existsSync(mappingFile)) {
+        target.mapping = readFileSync(mappingFile, 'utf8');
+        target.mapId = /^# pg_map_id: (\S+)/m.exec(target.mapping)?.[1];
+        console.log(`R8 ${/^# compiler_version: (\S+)/m.exec(target.mapping)?.[1]}, map id ${target.mapId}`);
+      } else console.log('R8 not run: no mapping file');
       const apk = join(app, 'android/app/build/outputs/apk/release/app-release.apk');
       target.buildId = readelfBuildId(join(app, 'android/app/build/intermediates'));
       console.log(`${HOOKS_LIB} build id (readelf -n): ${target.buildId}`);

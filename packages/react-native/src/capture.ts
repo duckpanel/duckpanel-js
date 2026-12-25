@@ -18,6 +18,8 @@ export interface CaptureOptions {
   captureConsole?: boolean;
   beforeSend?: BeforeSend;
   changed?: () => void;
+  /** A request the SDK must not make: its own, once an uncaught crash has started. */
+  refuse?: (url: string) => boolean;
 }
 
 export interface Capture {
@@ -174,6 +176,11 @@ export function startCapture(opts: CaptureOptions): Capture {
     ? measureXHR(client, () => depth > 0) : undefined;
   const realFetch = globalThis.fetch;
   const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    let refused = false;
+    try {
+      refused = !!opts.refuse?.(typeof input === 'object' && 'url' in input ? input.url : String(input));
+    } catch { /* The app's request goes ahead. */ }
+    if (refused) throw new TypeError('duckpanel: not sent, the app is crashing');
     let start: number | undefined;
     if (network) {
       try { start = performance.now(); } catch { /* No clock available. */ }

@@ -1,6 +1,7 @@
 export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
 import { wrapConsole } from '../../web/src/console-log';
+import { resolveEndpoint } from '../../internal/endpoint';
 import { NativeClient, startMeasuring } from './measure';
 import { type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOptions } from '../../web/src/client';
 import { type BeforeSend, startCapture } from './capture';
@@ -80,6 +81,8 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     },
   });
   if (client.isDestroyed) return client;
+  // Valid by now: the client destroys itself over an invalid endpoint.
+  const endpoint = resolveEndpoint(opts.endpoint)!;
   // Everything the app can read about its own phone, as super properties.
   client.register(device);
 
@@ -95,6 +98,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     environment: environment(opts.environment),
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
+    refuse: url => (url === endpoint || url.startsWith(endpoint + '/')) && client.crashed(),
   });
   const native = nativeHooks(client, capture, storage, opts.key, opts.release ?? device.$release, device.$app_version);
   changed = native.changed;

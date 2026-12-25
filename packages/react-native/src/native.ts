@@ -19,6 +19,8 @@ interface DuckpanelNative {
   /** Deletes every saved crash record and the run file: the person opted out. */
   clearRecords?(): void;
   setContext(json: string): void;
+  /** Whether an uncaught crash has started in this process. */
+  crashed?(): boolean;
   stop(): void;
 }
 
@@ -57,6 +59,7 @@ export function nativeHooks(
   let frames: { remove(): void } | undefined;
   let hangs: { remove(): void } | undefined;
   const native = nativeModule();
+  if (native?.crashed) client.crashCheck = () => native.crashed!();
   // Older watchdogs save only frames. Keep their context across a process kill.
   const hangKey = 'duckpanel.hang.' + key;
   let retainHang = false;

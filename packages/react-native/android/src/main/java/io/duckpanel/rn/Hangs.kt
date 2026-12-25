@@ -26,11 +26,6 @@ internal object Hangs {
   private var sampled = false
   private var held: String? = null
 
-  private val platformPrefixes = listOf(
-    "java.", "javax.", "jdk.", "kotlin.", "sun.", "android.", "androidx.", "com.android.", "dalvik.",
-    "libcore.", "kotlinx.", "io.duckpanel.", "com.facebook.", "expo.",
-  )
-
   fun saved(dir: File): String? = runCatching { File(dir, FILE).takeIf { it.exists() }?.readText() }.getOrNull()
 
   fun clear(dir: File) {
@@ -123,19 +118,28 @@ internal object Hangs {
 
   /** The main thread's stack as JSON `$frames`: one text frame per JVM frame. */
   private fun stack(): String? {
-    val frames = JSONArray()
-    for (element in Looper.getMainLooper().thread.stackTrace.take(100)) {
-      val name = element.className
-      frames.put(JSONObject().apply {
-        put("function", "$name.${element.methodName}".take(1024))
-        element.fileName?.let { put("file", it.take(1024)) }
-        if (element.lineNumber >= 0) put("line", element.lineNumber)
-        put("in_app", platformPrefixes.none { name.startsWith(it) })
-      })
-    }
+    val frames = textFrames(Looper.getMainLooper().thread.stackTrace)
     if (frames.length() == 0) return null
     return JSONObject().put("\$frames", frames).toString()
   }
 
   private const val FILE = "duckpanel-hang.json"
+}
+
+private val platformPrefixes = listOf(
+  "java.", "javax.", "jdk.", "kotlin.", "sun.", "android.", "androidx.", "com.android.", "dalvik.",
+  "libcore.", "kotlinx.", "io.duckpanel.", "com.facebook.", "expo.",
+)
+
+/** JVM frames as JSON text frames, at most 100. */
+internal fun textFrames(elements: Array<StackTraceElement>) = JSONArray().apply {
+  for (element in elements.take(100)) {
+    val name = element.className
+    put(JSONObject().apply {
+      put("function", "$name.${element.methodName}".take(1024))
+      element.fileName?.let { put("file", it.take(1024)) }
+      if (element.lineNumber >= 0) put("line", element.lineNumber)
+      put("in_app", platformPrefixes.none { name.startsWith(it) })
+    })
+  }
 }

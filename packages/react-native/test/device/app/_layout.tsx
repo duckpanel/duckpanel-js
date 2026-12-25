@@ -30,6 +30,9 @@ const scenarios: Record<string, () => void> = {
   abort: () => crash('abort'),
   // The crashing run has error capture off, so no handler of ours: only Android records the death.
   systemcrash: () => crash('systemcrash'),
+  // An uncaught Kotlin exception. Once it has started, JavaScript keeps tracking and flushing for 2.5 s:
+  // nothing may leave this process; those events go at the next launch.
+  jvmcrash: () => crash('jvmcrash'),
   report: () => {},
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
@@ -52,16 +55,24 @@ const scenarios: Record<string, () => void> = {
   },
 };
 
-const crashes = new Set(['sigsegv', 'abort', 'systemcrash']);
+const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash']);
 
 async function crash(name: string): Promise<never> {
-  const native = requireOptionalNativeModule<{ crashForTest(kind: string): void }>('DuckpanelTestHooks');
+  const native = requireOptionalNativeModule<{ crashForTest(kind: string): void; throwForTest(): void }>('DuckpanelTestHooks');
   duckpanel.screen('Crash test');
   duckpanel.track('device scenario', { scenario: name, known: true });
   await duckpanel.flush();
   // The context push is throttled to 250 ms.
   await new Promise(resolve => setTimeout(resolve, 1000));
-  native?.crashForTest(name);
+  if (name !== 'jvmcrash') native?.crashForTest(name);
+  else {
+    native?.throwForTest();
+    for (let i = 0; i < 10; i++) {
+      duckpanel.track('after crash', { i });
+      void duckpanel.flush();
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
   return new Promise(() => {});
 }
 
@@ -75,6 +86,8 @@ async function scenarioName(): Promise<string | undefined> {
 void scenarioName().then(async (name) => {
   // `latestart` starts the SDK 3 s after launch, long after the first native frame.
   if (name === 'latestart') await new Promise(resolve => setTimeout(resolve, 3000));
+  // The hooks module chains its uncaught-exception handler when created: before the SDK's, so it runs after it.
+  if (name === 'jvmcrash') requireOptionalNativeModule('DuckpanelTestHooks');
   duckpanel.init({
     key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT,
     // A crashing run has its own release and version: the report must carry these, not the next run's.

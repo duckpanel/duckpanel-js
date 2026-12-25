@@ -375,3 +375,30 @@ it('drops an oversized screen before spending the remaining crash context budget
     });
   } finally { screen.mockRestore(); }
 });
+
+it('builds and sends nothing once native says an uncaught crash started', async () => {
+  const urls: string[] = [];
+  vi.stubGlobal('CompressionStream', undefined);
+  vi.stubGlobal('fetch', async (url: string) => {
+    urls.push(String(url));
+    return { ok: true, status: 200 };
+  });
+  let crashed = false;
+  install(() => ({ start: vi.fn(), stop: vi.fn(), crashed: () => crashed }));
+  const client = init({ ...options, endpoint: 'https://dp.test' });
+  client.track('before_crash');
+  await client.flush();
+  const before = urls.length;
+  expect(before).toBeGreaterThan(0);
+  crashed = true;
+  client.track('after_crash');
+  await client.flush();
+  // A request the SDK makes by any other path (a retry, the next outbox entry, an upload) is refused too.
+  await expect(globalThis.fetch('https://dp.test/v1/batch')).rejects.toThrow();
+  await globalThis.fetch('https://app.test/api');
+  vi.unstubAllGlobals();
+  expect(urls.slice(before)).toStrictEqual(['https://app.test/api']);
+  // The event stays queued on disk for the next launch; no batch was built from it.
+  expect(kvStore.get('dp_test_key_outbox')).toBe('[]');
+  expect(kvStore.get('dp_test_key_queue')).toContain('after_crash');
+});

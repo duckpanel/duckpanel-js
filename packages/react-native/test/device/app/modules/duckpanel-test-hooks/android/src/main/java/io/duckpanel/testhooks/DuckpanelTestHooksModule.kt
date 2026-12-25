@@ -4,11 +4,16 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import expo.modules.kotlin.modules.Module
+import dev.duckpanel.fixture.hooks.FixtureCrash
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class DuckpanelTestHooksModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("DuckpanelTestHooks")
+    OnCreate { FixtureCrash.chain() }
+
+    // An uncaught Kotlin exception on another thread; returns once the crash has started.
+    Function("throwForTest") { -> FixtureCrash.crash() }
 
     Function("blockFrameForTest") { ->
       runCatching {
