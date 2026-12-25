@@ -350,6 +350,16 @@ it('retains rejected records and bounds throttled context to the newest crumbs',
   } finally { vi.useRealTimers(); }
 });
 
+it('omits the environment for a saved hang from an older build', () => {
+  hangNative(savedHang);
+  const storage = expoStorage();
+  storage.set('duckpanel.hang.' + hangOptions.key, JSON.stringify({ $release: 'previous' }));
+  init({ ...hangOptions, storage, environment: 'development' });
+  const [hang] = errors();
+  expect(hang!.props.$release).toBe('previous');
+  expect(hang!.props).not.toHaveProperty('$environment');
+});
+
 it('recovers a killed watchdog with the prior session, version, screen and trail', () => {
   hangNative();
   const first = init({ environment: 'production', ...hangOptions, release: 'previous', appVersion: '1' });
