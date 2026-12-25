@@ -283,6 +283,26 @@ test('evicts_the_oldest_queued_events_once_the_outbox_is_gone', async () => {
   expect(next.sdk.dropped).toBe(3);
 });
 
+test('reserved properties warn and are removed from stored, registered and tracked properties', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fetchMock = stubFetch();
+  localStorage.setItem(`dp_${KEY}_super`, JSON.stringify({ $groups: 'old', tier: 3 }));
+  const client = makeClient();
+  expect(warn).toHaveBeenCalledTimes(1);
+  client.register({ $session_start: 'x', plan: 'pro' });
+  expect(warn).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(localStorage.getItem(`dp_${KEY}_super`)!)).toEqual({ tier: 3, plan: 'pro' });
+
+  client.track('opened', { $utm_source: 'x'.repeat(9000), page: 2 });
+  expect(warn).toHaveBeenCalledTimes(3);
+  await client.flush();
+  const [body] = await bodies(fetchMock);
+  const props = body.events[0].props;
+  expect(props).toMatchObject({ tier: 3, plan: 'pro', page: 2 });
+  expect(props).not.toHaveProperty('$groups');
+  expect(props).not.toHaveProperty('$utm_source');
+});
+
 test('super_props_merged_explicit_wins', async () => {
   const fetchMock = stubFetch();
   const client = makeClient({ appVersion: '1.2.3' });

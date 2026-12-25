@@ -12,7 +12,7 @@ import { type Crumb, Trail, byteLength } from './errors/trail';
 import { type KeyValueStorage, defaultStorage, memoryStorage } from './storage';
 import { send } from './transport';
 import { type Ttl, eventTtlDays, validTtl } from './ttl';
-import { RESERVED_EVENTS, validateEvent } from './validate';
+import { callerProps, RESERVED_EVENTS, validateEvent } from './validate';
 import { SDK_NAME, SDK_VERSION } from './version';
 
 export interface InitOptions extends AttachmentOptions {
@@ -252,7 +252,7 @@ export class Client implements DuckpanelClient {
     this.sessionId = this.newId();
 
     [this.distinct, this.anon] = this.loadIds();
-    this.superProps = this.read('super', {});
+    this.superProps = callerProps(this.read('super', {}));
     this.queue = this.read('queue', []);
     this.outbox = this.read<OutboxEntry[]>('outbox', []).map((entry) => ({ ...entry, next_at: 0 }));
     this.dropped = this.read('dropped', 0);
@@ -287,6 +287,7 @@ export class Client implements DuckpanelClient {
       console.warn(`duckpanel: ${event} is the SDK's own report name, ignored`);
       return;
     }
+    props = callerProps(props);
     const reason = validateEvent(event, this.mergedProps(props));
     if (reason) {
       this.dropped += 1;
@@ -740,7 +741,7 @@ export class Client implements DuckpanelClient {
 
   register(props: Record<string, unknown>): void {
     if (this.optedOut) return;
-    this.superProps = { ...this.superProps, ...props };
+    this.superProps = { ...this.superProps, ...callerProps(props) };
     this.write('super', this.superProps);
   }
 

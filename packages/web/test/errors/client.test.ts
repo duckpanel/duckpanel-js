@@ -55,14 +55,14 @@ test('track refuses reserved event names', async () => {
 
   track.track('$error', { $error_type: 'TypeError', $error_message: 'boom' });
   expect(warn).toHaveBeenCalledWith("duckpanel: $error is the SDK's own report name, ignored");
-  for (const name of ['$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats']) {
+  for (const name of ['$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats', '$group_set', '$frustration']) {
     track.track(name);
     expect(warn).toHaveBeenLastCalledWith(expect.stringContaining(name));
   }
   track.track('level_started', { level: 1 });
   await track.flush();
 
-  expect(warn).toHaveBeenCalledTimes(8);
+  expect(warn).toHaveBeenCalledTimes(10);
   const [body] = await bodies(fetchMock);
   // Only the real event went: the reserved name never reaches the queue.
   expect(body.events).toHaveLength(1);

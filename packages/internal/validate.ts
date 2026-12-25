@@ -2,7 +2,25 @@ import { byteLength } from './errors/trail';
 
 export const RESERVED_EVENTS: readonly string[] = [
   '$error', '$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats',
+  '$group_set',
 ];
+
+export const RESERVED_PROPS = [
+  '$session_start', '$groups', '$referrer_host', '$utm_source', '$utm_medium', '$utm_campaign',
+  '$utm_term', '$utm_content',
+];
+
+export function dropReserved(props: Record<string, unknown>) {
+  const clean = { ...props };
+  let dropped = false;
+  for (const key of RESERVED_PROPS) {
+    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+      delete clean[key];
+      dropped = true;
+    }
+  }
+  return { props: clean, dropped };
+}
 
 function tooDeep(value: unknown, remaining = 3): boolean {
   if (value === null || typeof value !== 'object') return false;
