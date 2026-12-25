@@ -40,6 +40,8 @@ Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
 const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict]
 
   Files or folders containing dSYM, ELF, PDB or Portable PDB symbols.
+  R8 / ProGuard mapping — text whose leading # lines carry # pg_map_id: <hex>
+  (Android Gradle Plugin 8+ writes app/build/outputs/mapping/release/mapping.txt)
   --url U    Override DUCKPANEL_URL (default https://ingest.duckpanel.io)
   --wait     Check conversion immediately and every 5 seconds. Exit 1 on timeout
              or if a file sent by this run ends as failed or too large.

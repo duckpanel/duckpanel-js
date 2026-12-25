@@ -265,3 +265,19 @@ test('--wait polls again after five seconds until done', async () => {
   expect(fake.requests.map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'GET']);
   expect(Date.now() - start).toBeGreaterThanOrEqual(5000);
 }, 15000);
+
+test('an R8 mapping uploads as is', async () => {
+  const path = join(dir, 'mapping.txt');
+  const data = '# pg_map_id: 0abc299\na.B -> c:\n';
+  writeFileSync(path, data);
+  const fingerprint = createHash('sha256').update(data).digest('hex');
+  expect(await upload(path)).toMatchObject({ code: 0, stdout: `uploaded ${path} (${data.length} bytes)\n` });
+  expect(fake.requests[1]).toMatchObject({
+    method: 'PUT', url: '/v1/symbols?name=mapping.txt&fingerprint=' + fingerprint, bytes: data.length,
+  });
+  expect(fake.uploads.has(fingerprint)).toBe(true);
+});
+
+test('symbols upload help lists R8 mappings', async () => {
+  expect((await upload('--help')).stdout).toContain('R8 / ProGuard mapping');
+});

@@ -96,6 +96,9 @@ HTTP 401, 409 and 503 end the run immediately, while a 429 makes the command pri
 | ELF | A `.debug_info`, `.zdebug_info` or `.symtab` section |
 | PDB | The Microsoft MSF 7.00 signature |
 | Portable PDB | The `BSJB` signature |
+| R8 / ProGuard mapping | Text whose leading `#` lines carry `# pg_map_id: <hex>` (Android Gradle Plugin 8+ writes `app/build/outputs/mapping/release/mapping.txt`) |
+
+The command skips mappings without a valid `pg_map_id` because the server cannot match them to reports.
 
 Set `DUCKPANEL_UPLOAD_TOKEN` to the project's upload token in your build secrets.
 The server address comes from `--url`, then `DUCKPANEL_URL`, then

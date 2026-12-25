@@ -133,3 +133,38 @@ test('reports a file only once across overlapping paths', () => {
     { path, kind: 'portablepdb', bytes: 4 },
   ]);
 });
+
+test('finds an R8 mapping under any name', () => {
+  const hash = 'ab12'.repeat(16);
+  const data = [
+    '# compiler: R8', '# compiler_version: 9.5.29', '# min_api: 24', '# common_typos_disable',
+    '# {"id":"com.android.tools.r8.mapping","version":"2.2"}',
+    '# pg_map_id: ' + hash, '# pg_map_hash: SHA-256 ' + hash, 'com.example.Foo -> a:',
+  ].join('\n');
+  const path = file('renamed', data);
+  expect(findSymbolFiles([dir]).files).toEqual([{ path, kind: 'proguard', bytes: data.length }]);
+});
+
+test('accepts a short pg_map_id in trimmed leading comments', () => {
+  const path = file('short', '# R8\n\n  # pg_map_id: 0abc299  \r\na.B -> c:');
+  expect(findSymbolFiles([path]).files[0]?.kind).toBe('proguard');
+});
+
+test.each([
+  'a.B -> c:', '# compiler: R8\ncom.x.Foo$1 -> a_b-2:  \r\n',
+  'a.B -> c:\n# pg_map_id: abc', '# pg_map_id: ABC\na.B -> c:',
+  '# pg_map_id: ' + 'a'.repeat(65) + '\na.B -> c:',
+])('skips a mapping without a valid leading pg_map_id: %s', data => {
+  const path = file('mapping.txt', data);
+  const reason = 'an R8 or ProGuard mapping without a pg_map_id: plain ProGuard and very old R8 do not write one, so the server could not match it to reports; build with R8 from Android Gradle Plugin 8 or later';
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [{ path, reason }] });
+});
+
+test('ignores other text and mapping headers beyond 8 KiB', () => {
+  file('README', '# Project\nRead me');
+  file('seeds.txt', 'com.x.Y\ncom.x.Z');
+  file('usage.txt', 'com.x.Y:\n    int value');
+  file('rules.pro', '# Rules\n-keep class com.x.Y');
+  file('late', '#\n'.repeat(4096) + '# pg_map_id: abc\na.B -> c:');
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [] });
+});

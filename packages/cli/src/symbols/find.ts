@@ -2,7 +2,7 @@ import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { Refused } from '../../../web/src/upload/flatten';
 
-export type SymbolKind = 'dsym' | 'elf' | 'pdb' | 'portablepdb';
+export type SymbolKind = 'dsym' | 'elf' | 'pdb' | 'portablepdb' | 'proguard';
 export interface SymbolFile { path: string; kind: SymbolKind; bytes: number }
 export interface Found { files: SymbolFile[]; skipped: { path: string; reason: string }[] }
 
@@ -96,7 +96,25 @@ export function findSymbolFiles(paths: string[]): Found {
       else if (header.subarray(0, pdb.length).equals(pdb)) kind = 'pdb';
       else if (mach.includes(header.toString('hex', 0, 4)) &&
         resolve(path).includes(['.dSYM', 'Contents', 'Resources', 'DWARF', ''].join(sep))) kind = 'dsym';
-      else return;
+      else if (/^[#A-Za-z]/.test(magic)) {
+        const rest = read(fd, header.length, 8192 - header.length);
+        for (const raw of Buffer.concat([header, rest]).toString().split('\n')) {
+          const line = raw.trim();
+          if (/^# pg_map_id:\s*[a-f0-9]{1,64}$/.test(line)) {
+            result.files.push({ path, kind: 'proguard', bytes: stat.size });
+            return;
+          }
+          if (!line || line.startsWith('#')) continue;
+          if (/^[\w.$-]+ -> [\w.$-]+:$/.test(line)) {
+            result.skipped.push({
+              path,
+              reason: 'an R8 or ProGuard mapping without a pg_map_id: plain ProGuard and very old R8 do not write one, so the server could not match it to reports; build with R8 from Android Gradle Plugin 8 or later',
+            });
+          }
+          break;
+        }
+        return;
+      } else return;
       result.files.push({ path, kind, bytes: stat.size });
     } finally {
       closeSync(fd);
