@@ -1,6 +1,17 @@
+#include <stddef.h>
+
+typedef struct DPWriter DPWriter;
+typedef void (*DPAfter)(void *, const char *);
+DPWriter *DPInstall(int fd, DPAfter after, void *context);
+void DPAttempt(void (^work)(void));
+int DPCancelled(void);
+int DPExceptionStarted(void);
+void DPRemove(DPWriter *writer);
+void DPAppend(DPWriter *writer, const void *bytes, size_t length);
+void DPClear(DPWriter *writer);
+
 #include <stdint.h>
 #include <stdbool.h>
-#include <TargetConditionals.h>
 
 typedef struct {
     uintptr_t base, textEnd;
@@ -15,7 +26,13 @@ int DPImageCount(void);
 const DPImage *DPImageAt(int index);
 int DPImageFind(uintptr_t addr);
 
+#include <TargetConditionals.h>
 #if !TARGET_OS_WATCH
+#if !TARGET_OS_TV
+void DPPrepareMainStack(void);
+#endif
+void DPSignalsStart(void);
+void DPSignalsStop(void);
 #include <mach/mach.h>
 void DPMainCapture(void);
 int DPSampleMain(uintptr_t *out, int max);
@@ -25,6 +42,9 @@ int DPSample(thread_t target, uintptr_t low, uintptr_t high, uintptr_t *out, int
 #include <pthread.h>
 extern _Atomic(pthread_t) DPCrashing;
 extern _Atomic(thread_t) DPSuspendedTarget;
+extern atomic_bool DPWritten, DPReading;
+extern atomic_int DPSignalFD;
+char *DPSignalCrumbs(int fd, char *out);
 #endif
 
 // Both callers can run while another thread holds locks. Only read the bounded

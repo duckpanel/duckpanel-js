@@ -160,12 +160,13 @@ final class Hangs: NSObject, @unchecked Sendable {
     for address in addresses {
       let index = DPImageFind(address)
       guard var image = DPImageAt(index)?.pointee else { continue }
+      let name = withUnsafeBytes(of: &image.name) {
+        String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+      }
+      let inApp = Crashes.inApp(image.inApp, name)
       let module = indexes[index] ?? modules.count
       if module == modules.count {
         guard module < 50 else { continue }
-        let name = withUnsafeBytes(of: &image.name) {
-          String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
         let entry = [
           "name": name, "base": hex(image.base),
           "debug_id": UUID(uuid: image.uuid).uuidString.lowercased(),
@@ -179,9 +180,9 @@ final class Hangs: NSObject, @unchecked Sendable {
         modules.append(entry)
       }
       var frame: [String: Any] = [
-        "kind": "native", "addr": hex(address), "module": module, "in_app": image.inApp,
+        "kind": "native", "addr": hex(address), "module": module, "in_app": inApp,
       ]
-      if !image.inApp, let name = function(at: address) {
+      if !inApp, let name = function(at: address) {
         frame["function"] = name
       }
       frames.append(frame)
@@ -190,7 +191,7 @@ final class Hangs: NSObject, @unchecked Sendable {
     return (frames, modules)
   }
 
-  private static func function(at address: UInt) -> String? {
+  static func function(at address: UInt) -> String? {
     var info = Dl_info()
     guard let pointer = UnsafeRawPointer(bitPattern: address), dladdr(pointer, &info) != 0,
       let name = info.dli_sname

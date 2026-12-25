@@ -7,10 +7,14 @@
  *
  *   node test/device/run.mjs [--platform ios|android] [--keep] [scenario …]
  *
- * The crash scenarios (`sigsegv`, `abort`, `systemcrash`, `jvmcrash`, `exitcrash`; Android only for now) crash the app
- * from the fixture's own native library or Kotlin code, relaunch it and check the report it sends about
- * the crashed run. The Expo template's Release build runs R8 (`android.enableMinifyInReleaseBuilds`): the
- * JVM crash's frames then carry R8's map id, and its mapping file names the fixture's hook.
+ * The crash scenarios (`sigsegv` and `abort` on both platforms; `nsexception` on iOS; `systemcrash`, `jvmcrash`
+ * and `exitcrash` on Android) crash the app from the fixture's own native code, Kotlin or Swift, relaunch it and
+ * check the report it sends about the crashed run, including that its time lies between the crashed run's
+ * launch and the relaunched run's first event. The Expo template's Release build runs R8
+ * (`android.enableMinifyInReleaseBuilds`): the JVM crash's frames then carry R8's map id, and its mapping file
+ * names the fixture's hook. On iOS each crash leaves a system crash report (`.ips`) in
+ * ~/Library/Logs/DiagnosticReports: the runner lists that folder before and after and deletes only the app's
+ * new reports.
  *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
@@ -19,7 +23,8 @@
  *
  * Environment: `DEVELOPER_DIR` (default /Applications/Xcode.app/Contents/Developer),
  * `ANDROID_HOME` (default ~/Library/Android/sdk), `JAVA_HOME` (default Android Studio's JDK),
- * `DUCKPANEL_AVD` (default Medium_Phone_API_37.0), `ANDROID_ADB_SERVER_PORT` (default 5199: its own adb
+ * `DUCKPANEL_SIM` (default dp-rn-native), `DUCKPANEL_AVD` (default Medium_Phone_API_37.0), `DUCKPANEL_EMULATOR_PORT`
+ * (default 5584), `ANDROID_ADB_SERVER_PORT` (default 5199: its own adb
  * server, so another tool restarting the shared one on 5037 cannot drop the emulator mid-run; a server
  * it started is killed at the end).
  */
@@ -41,7 +46,8 @@ const appStarts = (events) => {
 };
 
 /** The platform being run, and on iOS the built app binary, for the hang checks. */
-const target = { platform: undefined, binary: undefined, api: 0, buildId: undefined, logcatPcs: undefined };
+const target = { platform: undefined, binary: undefined, api: 0, buildId: undefined, logcatPcs: undefined,
+  launchTime: 0, relaunchedAt: 0 };
 
 /** The Mach-O UUID `dwarfdump --uuid` reads from the built binary for an arch, lower-case. */
 function dwarfUuid(arch) {
@@ -51,12 +57,13 @@ function dwarfUuid(arch) {
 
 /** The fixture's crash scenarios: the run crashes, and the next launch (`report`) sends the report. */
 const CRASHES = {
-  sigsegv: { type: 'SIGSEGV', message: 'Invalid memory access' },
-  abort: { type: 'SIGABRT', message: 'Abort', abortMessage: 'duckpanel test abort' },
+  sigsegv: { type: 'SIGSEGV', message: 'Invalid memory access', platforms: ['ios', 'android'] },
+  abort: { type: 'SIGABRT', message: 'Abort', abortMessage: 'duckpanel test abort', platforms: ['ios', 'android'] },
   // API 31+ only: no record of ours, so Android's record alone, with the run file's context.
-  systemcrash: { type: 'SIGSEGV', message: 'Invalid memory access', system: true },
-  exitcrash: { type: 'CRASH', system: true, exit: true },
-  jvmcrash: { type: 'IllegalStateException', message: 'duckpanel test JVM crash', jvm: true },
+  systemcrash: { type: 'SIGSEGV', message: 'Invalid memory access', system: true, platforms: ['android'] },
+  exitcrash: { type: 'CRASH', system: true, exit: true, platforms: ['android'] },
+  jvmcrash: { type: 'IllegalStateException', message: 'duckpanel test JVM crash', jvm: true, platforms: ['android'] },
+  nsexception: { type: 'DuckpanelTestException', message: 'duckpanel test NSException', objc: true, platforms: ['ios'] },
 };
 const HOOKS_LIB = 'libduckpanel_test_hooks.so';
 const hex = value => { try { return BigInt(value); } catch { return undefined; } };
@@ -74,6 +81,7 @@ function crashChecks(events, name) {
   const tombstone = target.api >= 31;
   const context = [
     ['exactly one report of the crash', errors.length === 1],
+    ...crashTime(errors[0]),
     ["the crashed run's release, app version and session", p.$release === 'crash-run' &&
       p.$app_version === '9.9.9-crash' && !!sid && p.$session_id === sid],
     crash.system
@@ -86,6 +94,8 @@ function crashChecks(events, name) {
     ['no duplicate report', events.filter(e => e.event === '$error').length === 1],
   ];
   if (crash.jvm) return [...context, ...jvmChecks(events, p, frames)];
+  if (crash.objc) return [...context, ...objcChecks(events, p, frames)];
+  if (target.platform === 'ios') return [...context, ...iosSignalChecks(p, frames, modules, name)];
   const checks = [
     ...context,
     ['fatal signal report', p.$fatal === true && p.$handled === false && p.$mechanism === 'signal'],
@@ -111,6 +121,49 @@ function crashChecks(events, name) {
   }
   if (name !== 'abort') checks.push(['top frame in the fixture library', frames[0]?.module === hooks && hooks >= 0]);
   return checks;
+}
+
+/**
+ * The recovered report's event time is the crash's: no earlier than the crashed run's launch and earlier than
+ * the first event the relaunched process sends.
+ */
+function crashTime(error) {
+  const relaunched = events.slice(target.relaunchedAt);
+  const sid = relaunched.find(e => e.event === 'device scenario' && e.props?.scenario === 'report')?.props?.$session_id;
+  const first = Math.min(...relaunched.filter(e => sid && e.props?.$session_id === sid).map(e => e.time));
+  return [["the crash's time: after the crashed run's launch, before the relaunched run's first event",
+    Number.isFinite(error?.time) && error.time >= target.launchTime && error.time < first]];
+}
+
+/** A signal on iOS: frames walked from the fault, through the fixture's code in the app binary. */
+function iosSignalChecks(p, frames, modules, name) {
+  const app = modules.findIndex(m => m.name === basename(target.binary));
+  const ours = frames.filter(f => f.module === app && app >= 0);
+  const checks = [
+    ['fatal signal report', p.$fatal === true && p.$handled === false && p.$mechanism === 'signal'],
+    ['message', p.$error_message === CRASHES[name].message],
+    ['frames reach the app, in_app only there', ours.length >= 2 && ours.every(f => f.in_app === true) &&
+      frames.filter(f => f.in_app).every(f => f.module === app)],
+    ['every address is a plain user address (pointer-auth bits stripped)',
+      frames.length > 0 && frames.every(f => hex(f.addr) !== undefined && hex(f.addr) < 1n << 48n)],
+    ['app module debug_id equals dwarfdump --uuid', app >= 0 && modules[app].debug_id === dwarfUuid(modules[app].arch)],
+  ];
+  if (name !== 'abort') checks.push(['top frame in the app', frames[0]?.module === app && app >= 0]);
+  else checks.push(['abort named among the system frames', frames.some(f => /abort|pthread_kill/.test(f.function ?? ''))]);
+  return checks;
+}
+
+/** An uncaught NSException: text frames through the fixture's hook, and nothing sent once it started. */
+function objcChecks(events, p, frames) {
+  return [
+    ['fatal exception report', p.$fatal === true && p.$handled === false && p.$mechanism === 'exception'],
+    ['message', p.$error_message === CRASHES.nsexception.message],
+    ['text frames, starting in the app', frames.length > 0 && frames.every(f => typeof f.function === 'string' && f.addr === undefined) &&
+      frames[0].in_app === true && frames[0].file === basename(target.binary)],
+    ['nothing sent after the crash started', target.sentAfterCrash === 0],
+    ['what JS tracked meanwhile went at the next launch',
+      events.filter(e => e.event === 'after crash').length > target.sentAfterCrash],
+  ];
 }
 
 /** An uncaught Kotlin exception: text frames from the fixture's hook, and nothing sent once it started. */
@@ -210,6 +263,7 @@ const SCENARIOS = {
   systemcrash: crashChecks,
   jvmcrash: crashChecks,
   exitcrash: crashChecks,
+  nsexception: crashChecks,
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -225,8 +279,8 @@ const SCENARIOS = {
 };
 
 const BUNDLE_ID = 'dev.duckpanel.fixture';
-const SIM_NAME = 'dp-rn-native';
-const EMULATOR_PORT = 5584;
+const SIM_NAME = process.env.DUCKPANEL_SIM ?? 'dp-rn-native';
+const EMULATOR_PORT = Number(process.env.DUCKPANEL_EMULATOR_PORT ?? 5584);
 const SERIAL = `emulator-${EMULATOR_PORT}`;
 const WAIT_MS = 60_000;
 
@@ -344,8 +398,42 @@ async function relaunchAfterCrash(name) {
   target.logcatPcs = [...log.matchAll(new RegExp(`#\\d+ pc ([0-9a-f]+)\\s+\\S*${HOOKS_LIB.replace('.', '\\.')}`, 'g'))]
     .map(m => BigInt('0x' + m[1]));
   console.log(`  crashed; ${log.split('\n').filter(l => /#\d+ pc /.test(l)).length} backtrace lines in the crash log`);
+  target.relaunchedAt = events.length;
   run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
     '-d', `'duckpanel-fixture://?scenario=report'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
+}
+
+/** iOS: waits for the crashed process to be gone and for its crash report, then launches `report`. */
+async function relaunchAfterIosCrash(name, udid, pid) {
+  const deadline = Date.now() + WAIT_MS;
+  while (!launched(name).some(e => e.event === 'device scenario')) {
+    if (Date.now() >= deadline) throw new Error(`${name} launch timed out`);
+    await sleep(250);
+  }
+  const goneBy = Date.now() + 30_000;
+  for (;;) {
+    try { process.kill(pid, 0); } catch { break; }
+    if (Date.now() >= goneBy) throw new Error(`${name}: the app did not crash`);
+    await sleep(500);
+  }
+  await sleep(2000);
+  target.sentAfterCrash = launched(name).filter(e => e.event === 'after crash').length;
+  const reportBy = Date.now() + 20_000;
+  while (!newCrashReports().length && Date.now() < reportBy) await sleep(500);
+  console.log(`  crashed; ${newCrashReports().length} new crash report(s) of the app so far`);
+  target.relaunchedAt = events.length;
+  run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', 'report']);
+}
+
+/** The system crash reports (`.ips`) of the fixture app written since the runner listed the folder. */
+const REPORTS = join(homedir(), 'Library/Logs/DiagnosticReports');
+const listReports = () => existsSync(REPORTS) ? readdirSync(REPORTS).filter(f => f.endsWith('.ips')) : [];
+let reportsBefore;
+function newCrashReports() {
+  if (!reportsBefore || !target.binary) return [];
+  const exe = basename(target.binary);
+  return listReports().filter(f => !reportsBefore.has(f) && f.startsWith(`${exe}-`) &&
+    readFileSync(join(REPORTS, f), 'utf8').includes(BUNDLE_ID));
 }
 
 async function stoppedWithin(ms) {
@@ -373,9 +461,16 @@ async function waitFor(name) {
   } while (checks.some(([, ok]) => !ok) && Date.now() < deadline);
   for (const [what, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: ${what}`);
   if (CRASHES[name]) {
-    const p = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type)?.props;
+    const error = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type);
+    const p = error?.props;
     const hooks = p?.$modules?.find(m => m.name === HOOKS_LIB);
-    console.log(`  ${name} (API ${target.api}): ${p?.$error_type} "${p?.$error_message}"; release ${p?.$release},`,
+    const app = p?.$modules?.find(m => m.name === basename(target.binary ?? ''));
+    const relaunched = events.slice(target.relaunchedAt);
+    const sid = relaunched.find(e => e.event === 'device scenario' && e.props?.scenario === 'report')?.props?.$session_id;
+    const first = Math.min(...relaunched.filter(e => sid && e.props?.$session_id === sid).map(e => e.time));
+    console.log(`  ${name} time: launched ${target.launchTime}, crash report ${error?.time}, relaunched run's first event ${first}`);
+    if (app) console.log(`  app module ${app.name} debug_id ${app.debug_id} (${app.arch}), dwarfdump ${dwarfUuid(app.arch)}`);
+    console.log(`  ${name} (${target.platform === 'ios' ? 'iOS' : `API ${target.api}`}): ${p?.$error_type} "${p?.$error_message}"; release ${p?.$release},`,
       `app ${p?.$app_version}, session ${p?.$session_id}, screen ${p?.$screen_name}, ${p?.$trail?.length ?? 0} crumbs;`,
       `${p?.$frames?.length ?? 0} frames: ${(p?.$frames ?? []).slice(0, 8).map(f =>
         f.addr === undefined ? `${f.function} (${f.file}:${f.line})${f.in_app ? ' in_app' : ''}`
@@ -444,12 +539,26 @@ try {
       });
       run('xcrun', ['simctl', 'bootstatus', udid, '-b']);
       run('xcrun', ['simctl', 'install', udid, appPath]);
+      if (names.some(name => CRASHES[name]?.platforms.includes('ios'))) {
+        reportsBefore = new Set(listReports());
+        console.log(`${reportsBefore.size} crash reports in ${REPORTS} before the crash scenarios`);
+        cleanups.push(() => {
+          const ours = newCrashReports();
+          for (const f of ours) rmSync(join(REPORTS, f));
+          const others = listReports().filter(f => !reportsBefore.has(f));
+          console.log(`deleted the app's ${ours.length} new crash report(s): ${ours.join(', ') || 'none'};`,
+            `${listReports().length} crash reports now, ${others.length} new ones of other processes kept`);
+        });
+      }
       for (const name of names) {
         console.log(`ios ${name}`);
-        if (CRASHES[name]) { console.log('  skipped: Android only'); continue; }
+        if (CRASHES[name] && !CRASHES[name].platforms.includes('ios')) { console.log('  skipped: Android only'); continue; }
         launchedAt = events.length;
-        run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
+        target.launchTime = Date.now();
+        const launch = out('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
+        console.log(`  ${launch}`);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
+        if (CRASHES[name]) await relaunchAfterIosCrash(name, udid, Number(/:\s*(\d+)/.exec(launch)?.[1]));
         if (!(await waitFor(name))) failed++;
       }
       // A running app would keep retrying into the next platform's scenarios.
@@ -491,7 +600,9 @@ try {
         launchedAt = events.length;
         if (name === 'exitcrash' && target.api < 30) { console.log('  skipped: API 30+ only'); continue; }
         if (name === 'systemcrash' && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
+        if (CRASHES[name] && !CRASHES[name].platforms.includes('android')) { console.log('  skipped: iOS only'); continue; }
         if (CRASHES[name]) adb('logcat', '-b', 'crash', '-c');
+        target.launchTime = Date.now();
         run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);

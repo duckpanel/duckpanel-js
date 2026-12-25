@@ -30,10 +30,12 @@ const scenarios: Record<string, () => void> = {
   abort: () => crash('abort'),
   // The crashing run has error capture off, so no handler of ours: only Android records the death.
   systemcrash: () => crash('systemcrash'),
-  // An uncaught Kotlin exception. Once it has started, JavaScript keeps tracking and flushing for 2.5 s:
+  // An uncaught Kotlin exception (or, on iOS, NSException). Once it has started, JavaScript keeps tracking and flushing for 2.5 s:
   // nothing may leave this process; those events go at the next launch.
   exitcrash: () => crash('exitcrash'),
   jvmcrash: () => crash('jvmcrash'),
+  // iOS: an uncaught NSException on the main thread, with the same after-crash tracking.
+  nsexception: () => crash('nsexception'),
   report: () => {},
   appstart: () => {},
   // The SDK starts late (see below): the cold start measured at launch still arrives.
@@ -56,7 +58,7 @@ const scenarios: Record<string, () => void> = {
   },
 };
 
-const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcrash']);
+const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcrash', 'nsexception']);
 
 async function crash(name: string): Promise<never> {
   const native = requireOptionalNativeModule<{ crashForTest(kind: string): void; exitForTest(): void; throwForTest(): void }>('DuckpanelTestHooks');
@@ -66,7 +68,7 @@ async function crash(name: string): Promise<never> {
   // The context push is throttled to 250 ms.
   await new Promise(resolve => setTimeout(resolve, 1000));
   if (name === 'exitcrash') native?.exitForTest();
-  else if (name !== 'jvmcrash') native?.crashForTest(name);
+  else if (name !== 'jvmcrash' && name !== 'nsexception') native?.crashForTest(name);
   else {
     native?.throwForTest();
     for (let i = 0; i < 10; i++) {
@@ -89,7 +91,7 @@ void scenarioName().then(async (name) => {
   // `latestart` starts the SDK 3 s after launch, long after the first native frame.
   if (name === 'latestart') await new Promise(resolve => setTimeout(resolve, 3000));
   // The hooks module chains its uncaught-exception handler when created: before the SDK's, so it runs after it.
-  if (name === 'jvmcrash' || name === 'exitcrash') requireOptionalNativeModule('DuckpanelTestHooks');
+  if (name === 'jvmcrash' || name === 'exitcrash' || name === 'nsexception') requireOptionalNativeModule('DuckpanelTestHooks');
   duckpanel.init({
     key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT,
     // A crashing run has its own release and version: the report must carry these, not the next run's.

@@ -12,7 +12,11 @@ public class DuckpanelNativeModule: Module {
     Function("started") { self.isStarted }
     Function("savedHang") { Hangs.saved() }
     Function("clearHang") { Hangs.clear() }
-    Function("start") { (options: [String: Any]) in
+    Function("setContext") { (json: String) in Crashes.shared.setContext(json) }
+    Function("crashed") { Crashes.crashed }
+    Function("clearRecord") { (id: String) in Crashes.shared.clear(id) }
+    Function("clearRecords") { Crashes.shared.clearAll() }
+    Function("start") { (options: [String: Any]) -> [[String: Any]] in
       self.isStarted = true
       let frames = options["frames"] as? Bool == true
       let enabled = options["appStart"] as? Bool == true
@@ -41,6 +45,7 @@ public class DuckpanelNativeModule: Module {
           AppStarts.shared.disable()
         }
       }
+      return Crashes.shared.start(capture: options["captureErrors"] as? Bool == true)
     }
     Function("stop") { self.stop() }
     OnDestroy { self.stop() }
@@ -48,6 +53,7 @@ public class DuckpanelNativeModule: Module {
 
   private func stop() {
     isStarted = false
+    Crashes.shared.stop()
     DispatchQueue.main.async {
       Frames.shared.stop()
       Hangs.shared.stop()

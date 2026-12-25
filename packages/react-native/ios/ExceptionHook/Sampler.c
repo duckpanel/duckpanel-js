@@ -9,10 +9,6 @@ static uintptr_t mainLow, mainHigh;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static bool traced;
 
-// Set by a crash handler while it runs; none is installed yet, so both stay empty.
-_Atomic(pthread_t) DPCrashing;
-_Atomic(thread_t) DPSuspendedTarget;
-
 static void checkDebugger(void) {
     int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
     struct kinfo_proc info = {0};
