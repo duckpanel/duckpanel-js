@@ -24,6 +24,7 @@ import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { launchedEvents } from './events.mjs';
 
 const appStarts = (events) => {
   const starts = events.filter(e => e.event === '$app_start');
@@ -130,8 +131,11 @@ const adb = (...argv) => out(adbPath, [...adbPort, '-s', SERIAL, ...argv]);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // The capture server: every event of every batch, in arrival order. A retried batch keeps its
-// `batch_id` and counts once, as on the real server.
+// `batch_id` and counts once, as on the real server. A scenario counts only what its own launch sent
+// (`launchedEvents`), from `launchedAt` on.
 const events = [];
+let launchedAt = 0;
+const launched = name => launchedEvents(events, launchedAt, name);
 const batches = new Set();
 const server = createServer((req, res) => {
   const chunks = [];
@@ -160,7 +164,7 @@ const port = server.address().port;
 
 async function returnToApp(name, udid) {
   const deadline = Date.now() + WAIT_MS;
-  while (!events.some(e => e.event === 'device scenario' && e.props?.scenario === name)) {
+  while (!launched(name).some(e => e.event === 'device scenario')) {
     if (Date.now() >= deadline) throw new Error(`${name} launch timed out`);
     await sleep(250);
   }
@@ -175,10 +179,17 @@ async function returnToApp(name, udid) {
     // Android stops the activity only once the launcher is idle, seconds later on a busy emulator.
     // Coming back before that is no return from the background, so no warm start is due.
     const home = Date.now();
-    const stopBy = home + 20_000;
-    while (!adb('logcat', '-d', '-b', 'events', '-s', 'wm_on_stop_called').includes(`${BUNDLE_ID}.MainActivity`)) {
-      if (Date.now() >= stopBy) throw new Error(`${name}: the app was not stopped after HOME`);
-      await sleep(500);
+    if (!(await stoppedWithin(20_000))) {
+      // A busy emulator can swallow HOME, or cover it with an "isn't responding" dialog: show what
+      // is on screen, close any system dialog and press HOME once more.
+      const before = screenDump();
+      console.log(`  not stopped 20 s after HOME; on screen:\n${before}`);
+      if (/not responding/i.test(before)) adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+      adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS');
+      adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+      if (!(await stoppedWithin(20_000))) {
+        throw new Error(`${name}: the app was not stopped after HOME, twice; on screen:\n${screenDump()}`);
+      }
     }
     console.log(`  stopped ${Date.now() - home} ms after HOME`);
     await sleep(1000);
@@ -186,15 +197,32 @@ async function returnToApp(name, udid) {
   }
 }
 
+async function stoppedWithin(ms) {
+  const stopBy = Date.now() + ms;
+  while (!adb('logcat', '-d', '-b', 'events', '-s', 'wm_on_stop_called').includes(`${BUNDLE_ID}.MainActivity`)) {
+    if (Date.now() >= stopBy) return false;
+    await sleep(500);
+  }
+  return true;
+}
+
+/** The focused window and the resumed activity, as the window and activity managers see them. */
+function screenDump() {
+  const lines = (text, pattern) => text.split('\n').filter(l => pattern.test(l)).map(l => l.trim()).join('\n');
+  return [lines(adb('shell', 'dumpsys', 'window'), /mCurrentFocus|mFocusedApp/),
+    lines(adb('shell', 'dumpsys', 'activity', 'activities'), /ResumedActivity/)].join('\n');
+}
+
 async function waitFor(name) {
   const deadline = Date.now() + WAIT_MS;
   let checks;
   do {
     await sleep(1000);
-    checks = SCENARIOS[name](events, name);
+    checks = SCENARIOS[name](launched(name), name);
   } while (checks.some(([, ok]) => !ok) && Date.now() < deadline);
   for (const [what, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: ${what}`);
   if (name === 'hang') {
+    const events = launched(name);
     const p = hangErrors(events)[0]?.props;
     const app = p?.$modules?.find(m => m.name === basename(target.binary ?? ''));
     console.log(`  hang: $hang ${events.filter(e => e.event === '$hang').map(e => e.props?.$duration_ms).join(', ') || 'none'} ms;`,
@@ -253,7 +281,7 @@ try {
       run('xcrun', ['simctl', 'install', udid, appPath]);
       for (const name of names) {
         console.log(`ios ${name}`);
-        events.length = 0;
+        launchedAt = events.length;
         run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
         if (!(await waitFor(name))) failed++;
@@ -282,7 +310,7 @@ try {
       run(adbPath, [...adbPort, '-s', SERIAL, 'install', '-r', apk]);
       for (const name of names) {
         console.log(`android ${name}`);
-        events.length = 0;
+        launchedAt = events.length;
         run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
