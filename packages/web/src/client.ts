@@ -524,7 +524,7 @@ export class Client implements DuckpanelClient {
   }
 
   /** @internal */
-  sendError(props: Record<string, unknown>, attachments?: Attachments, previousRun = false): boolean {
+  sendError(props: Record<string, unknown>, attachments?: Attachments, previousRun = false, at?: number): boolean {
     if (this.optedOut || this.destroyed) return false;
     const report = { ...props };
     const around = { ...this.superProps, ...this.auto, $session_id: this.sessionId };
@@ -538,7 +538,8 @@ export class Client implements DuckpanelClient {
       const defaults: Record<string, unknown> = this.mergedProps({}, fits);
       for (const key of ['$release', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) delete defaults[key];
       const now = Date.now();
-      return this.queueEvent(ERROR_EVENT, { ...defaults, ...report }, now, this.ttlFor(ERROR_EVENT, now), undefined, true);
+      const time = at !== undefined && Number.isFinite(at) && at <= now ? at : now;
+      return this.queueEvent(ERROR_EVENT, { ...defaults, ...report }, time, this.ttlFor(ERROR_EVENT, time), undefined, true);
     } else {
       this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()), attachments);
     }

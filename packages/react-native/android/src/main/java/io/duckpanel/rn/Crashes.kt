@@ -32,7 +32,7 @@ internal object Crashes {
 
   private class Run(val pid: Int, val start: Long, val debugger: Boolean, val fields: JSONObject)
 
-  /** Starts this run and returns the previous run's crash, if any, as `{ id, fields }`. */
+  /** Starts this run and returns the previous run's crash, if any, as `{ id, fields, time }`. */
   @Synchronized fun start(context: Context, capture: Boolean): List<Map<String, Any?>> {
     val dir = File(context.noBackupFilesDir, "duckpanel-crashes").also { it.mkdirs() }
     this.dir = dir
@@ -50,8 +50,12 @@ internal object Crashes {
     if (capture && previous != null) {
       val crash = runCatching { nativeCrash(context, File(dir, "${previous.pid}.crash"), previous.pid) }.getOrNull()
         ?: if (previous.debugger) null else runCatching { systemCrash(context, previous) }.getOrNull()
-      val fields = crash?.let(::fields) ?: runCatching { JvmCrashes.read(File(dir, "${previous.pid}.jvm"), contextKeys) }.getOrNull()
-      if (fields != null) records.add(mapOf("id" to previous.pid.toString(), "fields" to plain(fields)))
+      val report = crash?.let { fields(it) to it.time } ?: runCatching {
+        JvmCrashes.read(File(dir, "${previous.pid}.jvm"), contextKeys)
+      }.getOrNull()
+      report?.let { (fields, time) ->
+        records.add(mapOf("id" to previous.pid.toString(), "fields" to plain(fields), "time" to time))
+      }
     }
     if (capture) {
       JvmCrashes.install(currentJvm)
@@ -132,18 +136,18 @@ internal object Crashes {
       val (_, trace) = nativeTrace(context, previousPid) ?: return crash
       val system = Tombstone.read(trace, sourceDir, nativeLibraryDir) ?: return crash
       if (system.pid != previousPid || system.tid != record.tid || system.signal != record.signal) return crash
-      NativeCrash(crash.type, system.message(crash.message), system.frames, system.modules, crash.context)
+      NativeCrash(crash.type, system.message(crash.message), system.frames, system.modules, crash.context, crash.time)
     }.getOrDefault(crash)
   }
 
   // Our handler left no record (it did not run, or was not installed): Android's record alone, with the run file's context.
   private fun systemCrash(context: Context, previous: Run): NativeCrash? {
-    val (_, trace) = nativeTrace(context, previous.pid, previous.start) ?: return null
+    val (time, trace) = nativeTrace(context, previous.pid, previous.start) ?: return null
     val info = context.applicationInfo
     val system = Tombstone.read(trace, info.sourceDir.orEmpty(), info.nativeLibraryDir.orEmpty()) ?: return null
     if (system.pid != previous.pid) return null
     val (type, message) = signalError(system.signal, system.code) ?: return null
-    return NativeCrash(type, system.message(message), system.frames, system.modules, previous.fields)
+    return NativeCrash(type, system.message(message), system.frames, system.modules, previous.fields, time)
   }
 
   // The time and tombstone of the newest native crash of `pid` at or after `start` (API 31+); null when missing or over 8 MiB.

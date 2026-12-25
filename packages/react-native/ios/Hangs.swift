@@ -145,8 +145,9 @@ final class Hangs: NSObject, @unchecked Sendable {
     guard count > 0 else { return nil }
     DPImagesStart()
     let (frames, modules) = report(addresses: Array(addresses.prefix(count)))
+    let time = Int64(Date().timeIntervalSince1970 * 1000)
     guard !frames.isEmpty,
-      let data = try? JSONSerialization.data(withJSONObject: ["$frames": frames, "$modules": modules])
+      let data = try? JSONSerialization.data(withJSONObject: ["$frames": frames, "$modules": modules, "time": time])
     else { return nil }
     return String(data: data, encoding: .utf8)
   }

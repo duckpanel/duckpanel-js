@@ -26,7 +26,7 @@ export interface Capture {
   /** An error the app caught itself. */
   captureError(err: unknown, context?: Record<string, unknown>): void;
   /** Native reports return true only once queued. Fatal records describe an earlier run. */
-  reportNative(fields: Record<string, unknown>, fatal: boolean): boolean;
+  reportNative(fields: Record<string, unknown>, fatal: boolean, at?: number): boolean;
   snapshot(): Crumb[];
   /** A crumb from outside the client: a screen change, a log line, a failed request. */
   addCrumb(crumb: Crumb): void;
@@ -80,7 +80,7 @@ export function startCapture(opts: CaptureOptions): Capture {
    * `beforeSend` costs one report, never the app.
    */
   function capture(
-    err: unknown, handled: boolean, fatal: boolean, context?: Record<string, unknown>, fields?: Record<string, unknown>,
+    err: unknown, handled: boolean, fatal: boolean, context?: Record<string, unknown>, fields?: Record<string, unknown>, at?: number,
   ): boolean {
     if (stopped || client.hasOptedOut()) return false;
     const previous = !!fields && fatal;
@@ -111,7 +111,7 @@ export function startCapture(opts: CaptureOptions): Capture {
 
       // The queue is saved synchronously even when attachments are still being prepared.
       const attachments = fatal || fields || edited.$fatal === true ? undefined : client.attachFor(edited);
-      const queued = client.sendError({ ...edited, $repeats: admit.repeats }, attachments, previous);
+      const queued = client.sendError({ ...edited, $repeats: admit.repeats }, attachments, previous, at);
       void client.flush();
       return queued;
     } catch {
@@ -244,7 +244,7 @@ export function startCapture(opts: CaptureOptions): Capture {
   const captureHandle: Capture = {
     captureError: (err, context) => capture(err, true, false, context),
     snapshot,
-    reportNative: (fields, fatal) => capture(undefined, false, fatal, undefined, fields),
+    reportNative: (fields, fatal, at) => capture(undefined, false, fatal, undefined, fields, at),
     addCrumb,
     reset: () => trail.clear(),
     stop() {

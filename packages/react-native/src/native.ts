@@ -14,7 +14,7 @@ interface DuckpanelNative {
   savedHang?(): string | null;
   clearHang(): void;
   started(): boolean;
-  start(options: NativeOptions): { id: string; fields: Record<string, unknown> }[] | void;
+  start(options: NativeOptions): { id: string; time?: number; fields: Record<string, unknown> }[] | void;
   clearRecord(id: string): void;
   /** Deletes every saved crash record and the run file: the person opted out. */
   clearRecords?(): void;
@@ -34,17 +34,18 @@ function nativeModule(): DuckpanelNative | undefined {
 }
 
 /** The native stack of a hang error, or nothing if the saved JSON is unusable. */
-function hangFields(json: unknown, hangErrorMs: number): Record<string, unknown> | undefined {
+function hangReport(json: unknown, hangErrorMs: number) {
   try {
-    const { $frames, $modules } = JSON.parse(json as string);
+    const { $frames, $modules, time } = JSON.parse(json as string);
     if (!Array.isArray($frames) || !$frames.length) return;
-    return {
+    const fields = {
       $error_type: 'Hang',
       $error_message: `Main thread blocked for at least ${hangErrorMs} ms`,
       $mechanism: 'hang',
       $frames,
       ...(Array.isArray($modules) && { $modules }),
     };
+    return { fields, time };
   } catch {
     return undefined;
   }
@@ -111,10 +112,10 @@ export function nativeHooks(
       try {
         const saved = native?.savedHang?.();
         if (saved) {
-          const fields = options.hangs ? hangFields(saved, options.hangErrorMs) : undefined;
+          const hang = options.hangs ? hangReport(saved, options.hangErrorMs) : undefined;
           let context = {};
           try { context = JSON.parse(storage.get(hangKey) ?? '{}'); } catch { /* Missing context. */ }
-          retainHang = !!fields && !capture.reportNative({ ...context, ...fields }, true);
+          retainHang = !!hang && !capture.reportNative({ ...context, ...hang.fields }, true, hang.time);
           if (!retainHang) native?.clearHang();
         }
       } catch { /* No saved hang. */ }
@@ -123,8 +124,8 @@ export function nativeHooks(
           hangs = native?.addListener('hang', event => {
             try {
               if (Number.isFinite(event.ms)) client.recordHang(event.ms);
-              const fields = event.error ? hangFields(event.error, options.hangErrorMs) : undefined;
-              if (fields) capture.reportNative(fields, false);
+              const hang = event.error ? hangReport(event.error, options.hangErrorMs) : undefined;
+              if (hang) capture.reportNative(hang.fields, false);
             } catch { /* Ignore malformed events. */ }
           });
         } catch { /* Other hooks can still start. */ }
@@ -151,9 +152,9 @@ export function nativeHooks(
         } catch { /* Other hooks can still start. */ }
       }
       try {
-        for (const { id, fields } of native?.start(options) ?? []) {
+        for (const { id, fields, time } of native?.start(options) ?? []) {
           try {
-            if (capture.reportNative(fields, true)) native?.clearRecord(id);
+            if (capture.reportNative(fields, true, time)) native?.clearRecord(id);
           } catch { /* Keep this record and continue recovery. */ }
         }
       } catch { /* JS capture stays active. */ }

@@ -120,7 +120,7 @@ internal object Hangs {
   private fun stack(): String? {
     val frames = textFrames(Looper.getMainLooper().thread.stackTrace)
     if (frames.length() == 0) return null
-    return JSONObject().put("\$frames", frames).toString()
+    return JSONObject().put("\$frames", frames).put("time", System.currentTimeMillis()).toString()
   }
 
   private const val FILE = "duckpanel-hang.json"

@@ -196,7 +196,7 @@ function hangNative(saved: string | null = null) {
 const hangOptions = { key: 'test_key', performance: { appStart: false, frames: false } };
 
 /** The `$error` events stored in the queue or in an outbox batch's body. */
-function errors(): { event: string; props: Record<string, unknown> }[] {
+function errors(): { event: string; time: number; props: Record<string, unknown> }[] {
   return kvStore.dump().split('\n').flatMap(value => {
     try {
       const parsed = JSON.parse(value);
@@ -291,6 +291,23 @@ it('falls back to 2000 ms with one warning when hangErrorMs is not a number', ()
   warn.mockRestore();
 });
 
+it.each([
+  ['saved', 123456789],
+  ['future', Number.MAX_SAFE_INTEGER],
+  ['missing', undefined],
+  ['non-finite', -Infinity],
+] as const)('uses the record time or falls back to now (%s)', (_, time) => {
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    install(() => ({ start: () => [{ id: 'a', time, fields: { $error_type: 'ANR' } }], clearRecord: vi.fn() }));
+    init(options);
+    expect(errors()[0]?.time).toBe(time === 123456789 ? time : now);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 it('queues launch records with only saved context before acknowledging them', () => {
   const previous = { $release: 'old', $app_version: '1', $session_id: 'old-session', $screen_name: 'Cart',
     $trail: [{ kind: 'event', t: 1, message: 'checkout' }] };
@@ -341,11 +358,12 @@ it('recovers a killed watchdog with the prior session, version, screen and trail
   const { native } = hangNative(savedHang);
   native.savedHang.mockImplementation(() => {
     addCrumb({ kind: 'custom', t: Date.now(), message: 'new launch' });
-    return savedHang;
+    return JSON.stringify({ ...JSON.parse(savedHang), time: 123456789 });
   });
   const next = init({ ...hangOptions, release: 'current', appVersion: '2' });
   next.captureError(new Error('current'));
   const [old, currentError] = errors();
+  expect(old!.time).toBe(123456789);
   expect(old!.props).toMatchObject({
     $release: 'previous', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
     $trail: [expect.objectContaining({ message: 'Account' })],

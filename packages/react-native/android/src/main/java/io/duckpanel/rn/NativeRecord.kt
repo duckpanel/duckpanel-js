@@ -20,6 +20,7 @@ internal class NativeCrash(
   val frames: JSONArray,
   val modules: JSONArray,
   val context: JSONObject,
+  val time: Long,
 )
 
 /** Reads the record `crash.c` wrote: header, context, frame addresses and `/proc/self/maps`. */
@@ -59,7 +60,7 @@ internal class NativeRecord(
     val signal = field("signal").toInt()
     val code = field("code").toInt()
     require(field("fault").matches(Regex("0x[0-9a-f]{1,16}")))
-    field("time").toLong()
+    val time = field("time").toLong()
     val (type, message) = signalError(signal, code) ?: return null
     val size = field("context").toInt()
     require(size in 0..12288)
@@ -68,7 +69,7 @@ internal class NativeRecord(
     val context = runCatching { JSONObject(json.decodeToString(throwOnInvalidSequence = true)) }.getOrDefault(JSONObject())
     val frames = JSONArray()
     val modules = JSONArray()
-    val record = Result(NativeCrash(type, message, frames, modules, context), tid, signal)
+    val record = Result(NativeCrash(type, message, frames, modules, context, time), tid, signal)
     if (line() != "") return record
     val addresses = mutableListOf<Long>()
     while (true) {

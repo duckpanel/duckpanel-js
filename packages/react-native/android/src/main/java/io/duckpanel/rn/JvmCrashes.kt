@@ -66,12 +66,12 @@ internal object JvmCrashes {
   }
 
   /** A record as report fields, with the crashed run's context, or null when unreadable. */
-  fun read(file: File, contextKeys: List<String>): JSONObject? {
+  fun read(file: File, contextKeys: List<String>): Pair<JSONObject, Long?>? {
     if (file.length() !in 1..1048576) return null
     val record = JSONObject(file.readText())
     if (record.optInt("v") != 1) return null
     val context = record.optJSONObject("context") ?: JSONObject()
-    return JSONObject().apply {
+    val fields = JSONObject().apply {
       for (key in contextKeys) context.opt(key)?.let { put(key, it) }
       put("\$error_type", record.getString("type"))
       put("\$error_message", record.optString("message"))
@@ -79,5 +79,6 @@ internal object JvmCrashes {
       put("\$fatal", true)
       put("\$frames", record.getJSONArray("frames"))
     }
+    return fields to (record.opt("time") as? Number)?.toLong()
   }
 }
