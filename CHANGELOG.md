@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Electron: a hang reported as fatal on the next launch now carries the release, app version, session, screen and breadcrumbs of the run that hung, where it sent the new run's; values a saved hang did not keep, including one saved by an earlier version, are left out and its breadcrumbs sent empty.
 - Electron: renderer page errors (uncaught errors and unhandled rejections) now report as unhandled (`$handled: false`); they were reported as handled before.
 
 - The CLI now uploads native symbol files with `duckpanel symbols upload`.
