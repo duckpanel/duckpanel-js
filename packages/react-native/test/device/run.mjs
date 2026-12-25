@@ -23,16 +23,21 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
+const appStarts = (events) => {
+  const starts = events.filter(e => e.event === '$app_start');
+  return [
+    ['exactly one cold start', starts.filter(e => e.props?.$start_kind === 'cold').length === 1],
+    ['warm start after return', starts.some(e => e.props?.$start_kind === 'warm')],
+    ['durations within bounds', starts.every(e => e.props?.$duration_ms > 0 && e.props.$duration_ms < 60000)],
+  ];
+};
+
 /** What each scenario must send. Every scenario's app side ends with `track('device scenario')`. */
 const SCENARIOS = {
-  appstart: (events) => {
-    const starts = events.filter(e => e.event === '$app_start');
-    return [
-      ['exactly one cold start', starts.filter(e => e.props?.$start_kind === 'cold').length === 1],
-      ['warm start after return', starts.some(e => e.props?.$start_kind === 'warm')],
-      ['durations within bounds', starts.every(e => e.props?.$duration_ms > 0 && e.props.$duration_ms < 60000)],
-    ];
-  },
+  // The runner sends the app to the background and back once the scenario's track arrives.
+  appstart: appStarts,
+  // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
+  latestart: appStarts,
   native: (events) => [
     ['DuckpanelNative started', events.some(e => e.event === 'native version' && e.props?.started === true)],
     ['DuckpanelNative.version() returned a version', events.some(e =>
@@ -77,8 +82,10 @@ const out = (cmd, argv) => execFileSync(cmd, argv, { env, encoding: 'utf8' }).tr
 const adb = (...argv) => out(adbPath, ['-s', SERIAL, ...argv]);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// The capture server: every event of every batch, in arrival order.
+// The capture server: every event of every batch, in arrival order. A retried batch keeps its
+// `batch_id` and counts once, as on the real server.
 const events = [];
+const batches = new Set();
 const server = createServer((req, res) => {
   const chunks = [];
   req.on('data', c => chunks.push(c));
@@ -87,8 +94,14 @@ const server = createServer((req, res) => {
     if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
     try {
       const batch = JSON.parse(body.toString('utf8'));
+      if (batches.has(batch.batch_id)) {
+        console.log('  batch retried');
+        return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      }
+      batches.add(batch.batch_id);
       events.push(...(batch.events ?? []));
-      console.log(`  batch: ${(batch.events ?? []).map(e => e.event).join(', ')}`);
+      console.log(`  batch: ${(batch.events ?? []).map(e => e.event === '$app_start'
+        ? `$app_start (${e.props?.$start_kind} ${e.props?.$duration_ms} ms)` : e.event).join(', ')}`);
     } catch {
       console.log(`  unreadable request to ${req.url}`);
     }
@@ -98,10 +111,10 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 
-async function returnToApp(udid) {
+async function returnToApp(name, udid) {
   const deadline = Date.now() + WAIT_MS;
-  while (!events.some(e => e.event === 'device scenario' && e.props?.scenario === 'appstart')) {
-    if (Date.now() >= deadline) throw new Error('appstart launch timed out');
+  while (!events.some(e => e.event === 'device scenario' && e.props?.scenario === name)) {
+    if (Date.now() >= deadline) throw new Error(`${name} launch timed out`);
     await sleep(250);
   }
   await sleep(2000);
@@ -110,8 +123,18 @@ async function returnToApp(udid) {
     await sleep(3000);
     run('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
   } else {
+    adb('logcat', '-b', 'events', '-c');
     adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
-    await sleep(3000);
+    // Android stops the activity only once the launcher is idle, seconds later on a busy emulator.
+    // Coming back before that is no return from the background, so no warm start is due.
+    const home = Date.now();
+    const stopBy = home + 20_000;
+    while (!adb('logcat', '-d', '-b', 'events', '-s', 'wm_on_stop_called').includes(`${BUNDLE_ID}.MainActivity`)) {
+      if (Date.now() >= stopBy) throw new Error(`${name}: the app was not stopped after HOME`);
+      await sleep(500);
+    }
+    console.log(`  stopped ${Date.now() - home} ms after HOME`);
+    await sleep(1000);
     adb('shell', 'am', 'start', '-W', '-n', `${BUNDLE_ID}/.MainActivity`);
   }
 }
@@ -175,9 +198,11 @@ try {
         console.log(`ios ${name}`);
         events.length = 0;
         run('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
-        if (name === 'appstart') await returnToApp(udid);
+        if (SCENARIOS[name] === appStarts) await returnToApp(name, udid);
         if (!(await waitFor(name))) failed++;
       }
+      // A running app would keep retrying into the next platform's scenarios.
+      run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID]);
     } else {
       // A release build refuses cleartext HTTP; the capture server is plain HTTP on localhost.
       const manifest = join(app, 'android/app/src/main/AndroidManifest.xml');
@@ -199,7 +224,7 @@ try {
         events.length = 0;
         run(adbPath, ['-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
-        if (name === 'appstart') await returnToApp();
+        if (SCENARIOS[name] === appStarts) await returnToApp(name);
         if (!(await waitFor(name))) failed++;
       }
     }

@@ -14,7 +14,6 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 class DuckpanelNativeModule : Module() {
   private var isStarted = false
-  private var starts: AppStarts? = null
 
   override fun definition() = ModuleDefinition {
     Name("DuckpanelNative")
@@ -39,15 +38,10 @@ class DuckpanelNativeModule : Module() {
     runCatching {
       Handler(Looper.getMainLooper()).post {
         runCatching {
-          starts?.stop()
-          starts = null
           if (enabled) {
-            val app = appContext.reactContext?.applicationContext as? Application ?: return@post
-            val observer = AppStarts(app) { ms, kind ->
-              sendEvent("start", mapOf("ms" to ms, "kind" to kind))
-            }
-            starts = observer
-            observer.start(appContext.currentActivity)
+            AppStarts.enable { ms, kind -> runCatching { sendEvent("start", mapOf("ms" to ms, "kind" to kind)) } }
+          } else {
+            AppStarts.disable()
           }
         }
       }
@@ -55,66 +49,84 @@ class DuckpanelNativeModule : Module() {
   }
 }
 
-private class AppStarts(
-  private val app: Application,
-  private val emit: (Long, String) -> Unit
-) : Application.ActivityLifecycleCallbacks {
-  companion object {
-    private var checkedLaunch = false
-  }
-
+/**
+ * Cold and warm starts for the whole process, on the main thread. [launch] runs when the application
+ * is created: it counts visible activities from then on and measures the cold start (process start to
+ * the first draw of the first activity), which waits here until JavaScript enables start measuring.
+ * Warm starts (back in the foreground to the next draw) are measured only while enabled.
+ */
+internal object AppStarts : Application.ActivityLifecycleCallbacks {
   private val main = Handler(Looper.getMainLooper())
-  private val visible = mutableSetOf<Activity>()
-  private var awaitingActivity = false
+  private val visible = mutableSetOf<Int>()
+  private var launched = false
+  private var coldArmed = false
+  private var cold: Long? = null
   private var background = false
-  private var cancel: (() -> Unit)? = null
+  private var emit: ((Long, String) -> Unit)? = null
+  private var cancelCold: (() -> Unit)? = null
+  private var cancelWarm: (() -> Unit)? = null
 
-  fun start(activity: Activity?) {
-    app.registerActivityLifecycleCallbacks(this)
-    if (activity != null) visible.add(activity)
-    if (checkedLaunch) return
-    checkedLaunch = true
-    val info = ActivityManager.RunningAppProcessInfo()
-    ActivityManager.getMyMemoryState(info)
-    if (info.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
-    awaitingActivity = activity == null
-    if (activity != null && !activity.window.decorView.isLaidOut) {
-      watch(activity, Process.getStartUptimeMillis(), "cold")
+  fun launch(app: Application) {
+    runCatching {
+      if (launched) return
+      launched = true
+      app.registerActivityLifecycleCallbacks(this)
+      // A process started for a broadcast or service, not by opening the app, has no cold start.
+      val info = ActivityManager.RunningAppProcessInfo()
+      ActivityManager.getMyMemoryState(info)
+      coldArmed = info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
   }
 
-  private fun watch(activity: Activity, from: Long, kind: String) {
+  fun enable(emit: (Long, String) -> Unit) {
+    this.emit = emit
+    val ms = cold ?: return
+    cold = null
+    emit(ms, "cold")
+  }
+
+  fun disable() {
+    emit = null
+    cancelWarm?.invoke()
+    cancelWarm = null
+  }
+
+  private fun watch(activity: Activity, from: Long, done: (Long) -> Unit): () -> Unit {
     val view = activity.window.decorView
     var active = true
     val listener = object : ViewTreeObserver.OnDrawListener {
       override fun onDraw() {
         if (!active) return
-        runCatching {
-          val now = SystemClock.uptimeMillis()
-          cancel?.invoke()
-          emit(now - from, kind)
-        }
+        active = false
+        runCatching { done(SystemClock.uptimeMillis() - from) }
+        // Android forbids removing a listener inside onDraw.
+        val self = this
+        runCatching { main.post { runCatching { view.viewTreeObserver.removeOnDrawListener(self) } } }
       }
     }
     view.viewTreeObserver.addOnDrawListener(listener)
-    cancel = {
+    return {
       active = false
-      cancel = null
-      // Android forbids removing a listener inside onDraw.
       runCatching { main.post { runCatching { view.viewTreeObserver.removeOnDrawListener(listener) } } }
-      Unit
     }
   }
 
   override fun onActivityStarted(activity: Activity) {
     runCatching {
-      if (visible.add(activity) && visible.size == 1) {
-        if (awaitingActivity) {
-          awaitingActivity = false
-          watch(activity, Process.getStartUptimeMillis(), "cold")
-        } else if (background) {
-          background = false
-          watch(activity, SystemClock.uptimeMillis(), "warm")
+      if (!visible.add(System.identityHashCode(activity)) || visible.size != 1) return
+      if (coldArmed) {
+        coldArmed = false
+        cancelCold = watch(activity, Process.getStartUptimeMillis()) { ms ->
+          cancelCold = null
+          val send = emit
+          if (send != null) send(ms, "cold") else cold = ms
+        }
+      } else if (background) {
+        background = false
+        if (emit == null) return
+        cancelWarm = watch(activity, SystemClock.uptimeMillis()) { ms ->
+          cancelWarm = null
+          emit?.invoke(ms, "warm")
         }
       }
     }
@@ -122,17 +134,14 @@ private class AppStarts(
 
   override fun onActivityStopped(activity: Activity) {
     runCatching {
-      if (visible.remove(activity) && visible.isEmpty()) {
-        cancel?.invoke()
-        background = !activity.isChangingConfigurations
-      }
+      if (!visible.remove(System.identityHashCode(activity)) || visible.isNotEmpty()) return
+      // Left before the first frame: neither start is counted.
+      cancelCold?.invoke()
+      cancelCold = null
+      cancelWarm?.invoke()
+      cancelWarm = null
+      background = !activity.isChangingConfigurations
     }
-  }
-
-  fun stop() {
-    cancel?.invoke()
-    runCatching { app.unregisterActivityLifecycleCallbacks(this) }
-    visible.clear()
   }
 
   override fun onActivityCreated(activity: Activity, state: Bundle?) {}

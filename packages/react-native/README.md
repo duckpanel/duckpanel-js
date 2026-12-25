@@ -87,7 +87,7 @@ When the app enters the background, the SDK closes the one-minute summary window
 
 ### What is unavailable
 
-With the native module installed, `$app_start` measures cold starts from process start to the first native frame and warm starts from foreground entry to the next native frame. Initialise early. A late initialisation can miss the cold start. Set `performance: { appStart: false }` to disable both. Expo Go cannot load the native module.
+With the native module installed, `$app_start` measures cold starts from process start to the first native frame and warm starts from foreground entry to the next native frame. The native module measures the cold start from launch and sends it when `init()` runs, so a later `init()` does not miss it. Set `performance: { appStart: false }` to disable both. Expo Go cannot load the native module.
 
 In React Native the first native frame usually shows the splash screen or native root view. The first screen’s `$screen_load` runs from the `screen()` call to the next frame. Neither metric measures the time from launch to the first JavaScript screen.
 

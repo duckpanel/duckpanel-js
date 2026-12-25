@@ -3,7 +3,6 @@ import UIKit
 
 public class DuckpanelNativeModule: Module {
   private var isStarted = false
-  private var starts: AppStarts?
 
   public func definition() -> ModuleDefinition {
     Name("DuckpanelNative")
@@ -15,10 +14,13 @@ public class DuckpanelNativeModule: Module {
       self.isStarted = true
       let enabled = options["appStart"] as? Bool == true
       DispatchQueue.main.async {
-        self.starts?.stop()
-        self.starts = enabled ? AppStarts { [weak self] ms, kind in
-          self?.sendEvent("start", ["ms": ms, "kind": kind])
-        } : nil
+        if enabled {
+          AppStarts.shared.enable { [weak self] ms, kind in
+            self?.sendEvent("start", ["ms": ms, "kind": kind])
+          }
+        } else {
+          AppStarts.shared.disable()
+        }
       }
     }
     Function("stop") { self.stop() }
@@ -27,31 +29,41 @@ public class DuckpanelNativeModule: Module {
 
   private func stop() {
     isStarted = false
-    DispatchQueue.main.async {
-      self.starts?.stop()
-      self.starts = nil
-    }
+    DispatchQueue.main.async { AppStarts.shared.disable() }
   }
 }
 
-@MainActor private final class AppStarts: NSObject {
-  private static var checkedLaunch = false
-  private let emit: (Double, String) -> Void
-  private var link: CADisplayLink?
+/** Arms the cold start measurement when the app finishes launching, long before JavaScript runs. */
+public class DuckpanelAppDelegate: ExpoAppDelegateSubscriber {
+  public func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    AppStarts.shared.launch(application)
+    return true
+  }
+}
+
+/**
+ Cold and warm starts, on the main thread. `launch` runs at launch: the cold start (process start to
+ the first display link tick after becoming active) waits here until JavaScript enables start measuring.
+ Warm starts (entering the foreground to the next tick) are measured only while enabled.
+ */
+@MainActor final class AppStarts: NSObject {
+  static let shared = AppStarts()
+  private var launched = false
+  private var observing = false
+  private var emit: ((Double, String) -> Void)?
+  private var cold: Double?
   private var pending: (Double, String)?
+  private var link: CADisplayLink?
 
-  init(emit: @escaping (Double, String) -> Void) {
-    self.emit = emit
-    super.init()
-    let center = NotificationCenter.default
-    center.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
-    center.addObserver(self, selector: #selector(active), name: UIApplication.didBecomeActiveNotification, object: nil)
-    center.addObserver(self, selector: #selector(cancel), name: UIApplication.willResignActiveNotification, object: nil)
-    center.addObserver(self, selector: #selector(cancel), name: UIApplication.didEnterBackgroundNotification, object: nil)
-
-    guard !Self.checkedLaunch else { return }
-    Self.checkedLaunch = true
-    guard UIApplication.shared.applicationState == .inactive,
+  func launch(_ application: UIApplication) {
+    guard !launched else { return }
+    launched = true
+    // Already active or prewarmed by the system: not a cold start. Under the scene life cycle the app
+    // is still in the background state here, so `.inactive` cannot be required.
+    guard application.applicationState != .active,
           ProcessInfo.processInfo.environment["ActivePrewarm"] != "1" else { return }
     var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
     var info = kinfo_proc()
@@ -60,11 +72,44 @@ public class DuckpanelNativeModule: Module {
     let time = info.kp_proc.p_starttime
     guard time.tv_sec > 0 else { return }
     let age = Date().timeIntervalSince1970 - (Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000)
-    if age >= 0 { pending = (CACurrentMediaTime() - age, "cold") }
+    guard age >= 0 else { return }
+    pending = (CACurrentMediaTime() - age, "cold")
+    observe()
+  }
+
+  func enable(_ emit: @escaping (Double, String) -> Void) {
+    self.emit = emit
+    observe()
+    if let ms = cold {
+      cold = nil
+      emit(ms, "cold")
+    }
+  }
+
+  func disable() {
+    emit = nil
+    if pending?.1 == "warm" { cancel() }
+    if pending == nil { unobserve() }
+  }
+
+  private func observe() {
+    guard !observing else { return }
+    observing = true
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    center.addObserver(self, selector: #selector(active), name: UIApplication.didBecomeActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(cancel), name: UIApplication.willResignActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(cancel), name: UIApplication.didEnterBackgroundNotification, object: nil)
+  }
+
+  private func unobserve() {
+    guard observing else { return }
+    observing = false
+    NotificationCenter.default.removeObserver(self)
   }
 
   @objc private func foreground() {
-    pending = (CACurrentMediaTime(), "warm")
+    if emit != nil, pending?.1 != "cold" { pending = (CACurrentMediaTime(), "warm") }
   }
 
   @objc private func active() {
@@ -77,17 +122,15 @@ public class DuckpanelNativeModule: Module {
   @objc private func tick() {
     let start = pending
     cancel()
-    if let (time, kind) = start { emit((CACurrentMediaTime() - time) * 1000, kind) }
+    guard let (time, kind) = start else { return }
+    let ms = (CACurrentMediaTime() - time) * 1000
+    if let emit { emit(ms, kind) } else if kind == "cold" { cold = ms }
   }
 
   @objc private func cancel() {
     link?.invalidate()
     link = nil
     pending = nil
-  }
-
-  func stop() {
-    cancel()
-    NotificationCenter.default.removeObserver(self)
+    if emit == nil { unobserve() }
   }
 }

@@ -99,3 +99,25 @@ it('disables native start measurement and subscription together', () => {
   expect(native.addListener).not.toHaveBeenCalled();
   expect(kvStore.dump()).not.toContain('$app_start');
 });
+
+it('sends the cold start native buffered since launch once, when start() delivers it', async () => {
+  const sent: { event: string; props: Record<string, unknown> }[] = [];
+  vi.stubGlobal('CompressionStream', undefined);
+  vi.stubGlobal('fetch', async (_: unknown, request: { body: string }) => {
+    sent.push(...JSON.parse(request.body).events);
+    return { ok: true, status: 200 };
+  });
+  let receive: ((event: { ms: number; kind: string }) => void) | undefined;
+  const native = {
+    addListener: vi.fn((_name: string, listener: typeof receive) => { receive = listener; return { remove: vi.fn() }; }),
+    // Native measured the cold start at launch and emits it as soon as JS starts measuring.
+    start: vi.fn(() => receive?.({ ms: 812, kind: 'cold' })),
+    stop: vi.fn(),
+  };
+  install(() => native);
+  const client = init({ ...options, endpoint: 'https://dp.test' });
+  await client.flush();
+  vi.unstubAllGlobals();
+  const starts = sent.filter(e => e.event === '$app_start');
+  expect(starts.map(e => [e.props.$start_kind, e.props.$duration_ms])).toStrictEqual([['cold', 812]]);
+});
