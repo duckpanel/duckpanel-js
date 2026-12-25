@@ -256,3 +256,25 @@ it('detaches the hang listener on opt-out and destroy, and reattaches on opt-in'
   emit({ ms: 2600, error: savedHang });
   expect(errors()).toHaveLength(0);
 });
+
+it.each([
+  ['defaults to 2000 ms', {}, 2000],
+  ['defaults to the hang threshold above 2000 ms', { hangThresholdMs: 3000 }, 3000],
+  ['passes hangErrorMs through', { hangErrorMs: 3500 }, 3500],
+  ['raises hangErrorMs to the hang threshold', { hangThresholdMs: 1000, hangErrorMs: 600 }, 1000],
+] as const)('hangErrorMs %s', (_, opts, expected) => {
+  const native = { start: vi.fn(), stop: vi.fn() };
+  install(() => native);
+  init({ ...options, ...opts });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangErrorMs: expected }));
+});
+
+it('falls back to 2000 ms with one warning when hangErrorMs is not a number', () => {
+  const native = { start: vi.fn(), stop: vi.fn() };
+  install(() => native);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  init({ ...options, hangErrorMs: '3500' as unknown as number });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangErrorMs: 2000 }));
+  expect(warn.mock.calls).toStrictEqual([['duckpanel: hangErrorMs must be a finite number, using 2000']]);
+  warn.mockRestore();
+});

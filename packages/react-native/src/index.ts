@@ -20,6 +20,8 @@ export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
   captureConsole?: boolean;
   /** Last look at a report: return it, edit it, or `null` to drop it. */
   beforeSend?: BeforeSend;
+  /** A UI-thread stall this long saves the main thread's stack for a hang error (default 2000 ms, never below `hangThresholdMs`). */
+  hangErrorMs?: number;
 }
 
 /** The web SDK's client, plus what only a phone can do. */

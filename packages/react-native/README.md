@@ -104,7 +104,7 @@ On installations selected by `performanceSampleRate` with `frames` enabled, the 
 
 The JavaScript heartbeat and the native UI-thread watchdog share a limit of one `$hang` event every 10 seconds. The heartbeat ignores background time and the first tick after the app returns. In development builds it also ignores hangs while a debugger is attached. The native watchdog is off under a debugger.
 
-Only the UI thread produces hang errors. When a stall reaches `hangErrorMs` (default 2,000 ms), the watchdog saves the main thread’s stack. Android reports Java text frames. iOS reports sampled native frames with `$modules`. The SDK sends the saved report as non-fatal on recovery or as fatal on the next launch if the process was killed during the hang.
+Only the UI thread produces hang errors. When a stall reaches the `init` option `hangErrorMs` (default 2,000 ms, never below `hangThresholdMs`), the watchdog saves the main thread’s stack. Android reports Java text frames. iOS reports sampled native frames with `$modules`. The SDK sends the saved report as non-fatal on recovery or as fatal on the next launch if the process was killed during the hang.
 
 Set `performance: { hangs: false }` to stop both sources of `$hang` events and disable hang errors.
 

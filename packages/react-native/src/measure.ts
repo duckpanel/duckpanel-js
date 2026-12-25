@@ -1,9 +1,24 @@
 import { AppState } from 'react-native';
-import { Client } from '../../web/src/client';
+import { clamp } from '../../internal/wire';
+import { Client, type InitOptions } from '../../web/src/client';
 
 declare const __DEV__: boolean | undefined;
 
 export class NativeClient extends Client {
+  private readonly hangErrorMs: number;
+
+  constructor(opts: InitOptions & { hangErrorMs?: number }) {
+    super(opts);
+    const fallback = Math.max(2000, this.hangThresholdMs);
+    const { hangErrorMs = fallback } = opts;
+    if (!Number.isFinite(hangErrorMs)) {
+      console.warn(`duckpanel: hangErrorMs must be a finite number, using ${fallback}`);
+      this.hangErrorMs = fallback;
+    } else {
+      this.hangErrorMs = clamp('hangErrorMs', hangErrorMs, this.hangThresholdMs, Infinity);
+    }
+  }
+
   nativeOptions() {
     return {
       captureErrors: true,
@@ -11,7 +26,7 @@ export class NativeClient extends Client {
       frames: this.measures('frames'),
       hangs: this.measures('hangs'),
       hangThresholdMs: this.hangThresholdMs,
-      hangErrorMs: 2000,
+      hangErrorMs: this.hangErrorMs,
       sampled: this.sampled,
     };
   }
