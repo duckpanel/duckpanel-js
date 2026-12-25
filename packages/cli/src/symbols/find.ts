@@ -4,7 +4,7 @@ import { Refused } from '../../../web/src/upload/flatten';
 
 export type SymbolKind = 'dsym' | 'elf' | 'pdb' | 'portablepdb' | 'proguard';
 export interface SymbolFile { path: string; kind: SymbolKind; bytes: number; buildId?: string }
-export interface Found { ignored: { build: number; copies: number }; files: SymbolFile[]; skipped: { path: string; reason: string }[] }
+export interface Found { il2cpp: { id: string; library: string }[]; ignored: { build: number; copies: number }; files: SymbolFile[]; skipped: { path: string; reason: string }[] }
 
 const pdb = Buffer.from('Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0');
 const thin = ['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe'];
@@ -15,7 +15,7 @@ function read(fd: number, offset: number, length: number) {
   return data.subarray(0, readSync(fd, data, 0, length, offset));
 }
 
-function machUuid(fd: number, header: Buffer, bytes: number) {
+function machUuid(fd: number, header: Buffer, bytes: number, offset = 0) {
   const little = header[0] !== 0xfe;
   const uint = (b: Buffer, at: number) => little ? b.readUInt32LE(at) : b.readUInt32BE(at);
   let pos = uint(header, 0) === 0xfeedfacf ? 32 : 28;
@@ -24,15 +24,36 @@ function machUuid(fd: number, header: Buffer, bytes: number) {
   if (end > bytes) return;
   const count = uint(header, 16);
   for (let i = 0; i < count && pos + 8 <= end; i++) {
-    const cmd = read(fd, pos, 8);
+    const cmd = read(fd, offset + pos, 8);
     if (cmd.length < 8) return;
     const size = uint(cmd, 4);
     if (size < 8 || pos + size > end) return;
     if (uint(cmd, 0) === 0x1b && size >= 24) {
-      const id = read(fd, pos + 8, 16).toString('hex');
+      const id = read(fd, offset + pos + 8, 16).toString('hex');
       if (id.length === 32) return id.replace(/(.{8})(....)(....)(....)(.{12})/, '$1-$2-$3-$4-$5');
     }
     pos += size;
+  }
+}
+
+function* machIds(fd: number, header: Buffer, bytes: number) {
+  const magic = header.toString('hex', 0, 4);
+  if (thin.includes(magic)) yield machUuid(fd, header, bytes);
+  if (header.length < 8 || (magic !== 'cafebabe' && magic !== 'cafebabf')) return;
+  const wide = magic === 'cafebabf';
+  const stride = wide ? 32 : 20;
+  const count = header.readUInt32BE(4);
+  if (count > 64) return;
+  const end = 8 + count * stride;
+  if (end > bytes) return;
+  for (let pos = 8; pos < end; pos += stride) {
+    const arch = read(fd, pos, stride);
+    if (arch.length < stride) return;
+    const offset = wide ? Number(arch.readBigUInt64BE(8)) : arch.readUInt32BE(8);
+    const size = wide ? Number(arch.readBigUInt64BE(16)) : arch.readUInt32BE(12);
+    if (offset < end || offset + size > bytes) continue;
+    const slice = read(fd, offset, Math.min(size, 32));
+    if (thin.includes(slice.toString('hex', 0, 4))) yield machUuid(fd, slice, size, offset);
   }
 }
 
@@ -108,7 +129,13 @@ function elfReason(fd: number, header: Buffer, bytes: number, elf: ElfInfo): str
 export function findSymbolFiles(paths: string[]): Found {
   const strippedIds = new Map<string, string>();
   const best = new Map<string, { file: SymbolFile; debug: boolean }>();
-  const result: Found = { ignored: { build: 0, copies: 0 }, files: [], skipped: [] };
+  const libraries = new Map<string, string>();
+  function remember(id: string | undefined, path: string) {
+    if (!id) return;
+    const previous = libraries.get(id);
+    if (!previous || path < previous) libraries.set(id, path);
+  }
+  const result: Found = { il2cpp: [], ignored: { build: 0, copies: 0 }, files: [], skipped: [] };
   const roots = new Set(paths.map(path => resolve(path)));
   const seen = new Set<string>();
   function visit(path: string, topLevel = false, build = false) {
@@ -136,17 +163,27 @@ export function findSymbolFiles(paths: string[]): Found {
 
     const fd = openSync(path, 'r');
     try {
-      if (build && !topLevel) {
-        if (read(fd, 0, 4).toString('latin1') === '\x7fELF') result.ignored.build++;
-        return;
-      }
-      const header = read(fd, 0, 64);
+      const name = basename(path);
+      const apple = name === 'GameAssembly.dylib' || name === 'UnityFramework';
+      const android = name.startsWith('libil2cpp.');
+      const ignored = build && !topLevel;
+      const header = read(fd, 0, ignored && !android && !apple ? 4 : 64);
       const magic = header.toString('latin1', 0, 4);
+      if (apple) {
+        for (const id of machIds(fd, header, stat.size)) remember(id, path);
+      }
+      if (ignored) {
+        if (magic !== '\x7fELF') return;
+        result.ignored.build++;
+        if (!android) return;
+      }
       let kind: SymbolKind;
       if (magic === '\x7fELF') {
         const file: SymbolFile = { path, kind: 'elf', bytes: stat.size };
         const elf: ElfInfo = { debug: false };
         const reason = elfReason(fd, header, stat.size, elf);
+        if (android) remember(elf.id, path);
+        if (ignored) return;
         if (reason === 'object') {
           result.ignored.build++;
           return;
@@ -215,5 +252,6 @@ export function findSymbolFiles(paths: string[]): Found {
     return false;
   });
   result.skipped.sort(byPath);
+  result.il2cpp = [...libraries.keys()].sort().map(id => ({ id, library: basename(libraries.get(id)!) }));
   return result;
 }

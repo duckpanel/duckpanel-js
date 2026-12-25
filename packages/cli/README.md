@@ -82,7 +82,7 @@ See the [web SDK](https://www.npmjs.com/package/@duckpanel/web) for Vite setup a
 ## Upload a build's symbol files
 
 ```bash
-npx duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict] [--dart-obfuscation-map <file>]
+npx duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict] [--dart-obfuscation-map <file>] [--il2cpp-line-map <file>]
 ```
 
 Pass one or more files or folders. The command walks folders recursively, skips symbolic
@@ -119,7 +119,7 @@ The server address comes from `--url`, then `DUCKPANEL_URL`, then
 |---|---|
 | 0 | Uploads were accepted or already present, or there was no token or no symbol file. Conversion may still be running. |
 | 1 | An upload failed, conversion failed or timed out under `--wait`, or `--strict` flagged a skipped failed or too large file. |
-| 2 | The command needs a path, a path does not exist, or an option is invalid. |
+| 2 | A path is missing or an option is invalid. A file given with `--dart-obfuscation-map` or `--il2cpp-line-map` is not a map, or its libraries were not found. |
 
 Large builds will hit the server's limit of 30 calls per minute per token (one check and one upload per new file), so the CLI prints how long it will wait and then waits.
 
@@ -134,3 +134,41 @@ It also exits 1 if any file is still pending at the deadline. Use `--timeout S` 
 with `--wait` to set a non-negative whole number of seconds (default 600).
 Rate-limit delays during polling count toward this limit.
 With `--timeout 0`, the command uploads files and makes no further checks, reporting any pending files as still waiting.
+
+### Unity IL2CPP line maps
+
+A line map shows the C# file and line in native IL2CPP crashes.
+Unity writes `LineNumberMappings.json` when the duckpanel Unity package's line map option is on.
+The package turns it on when you set an upload token and uploads the map itself for normal builds.
+Use `--il2cpp-line-map` for an **exported Android Gradle project** or when CI exports from Unity and builds elsewhere.
+
+Run these commands from the root of the exported Gradle project:
+
+```bash
+./gradlew assembleRelease   # or bundleRelease
+DUCKPANEL_UPLOAD_TOKEN=dp_up_… npx duckpanel symbols upload \
+  --il2cpp-line-map unityLibrary/src/main/Il2CppOutputProject/Source/il2cppOutput/Symbols/LineNumberMappings.json \
+  .
+```
+
+Run the upload after Gradle has built `libil2cpp.so`.
+The CLI finds `libil2cpp.so` for each ABI and reads its GNU build ID even from stripped copies.
+It uploads the native libraries as usual, then the map once per build ID.
+If the server already has the map for that library, the CLI skips it.
+
+For an exported Xcode project, pass the map in the project and the folder holding
+`UnityFramework.framework.dSYM`, such as an archive's `dSYMs` folder:
+
+```bash
+npx duckpanel symbols upload \
+  --il2cpp-line-map "<xcode project>/Il2CppOutputProject/Source/il2cppOutput/Symbols/LineNumberMappings.json" \
+  "<MyGame.xcarchive>/dSYMs"
+```
+
+The CLI uses each slice's UUID. For macOS players, pass `GameAssembly.dylib` or its dSYM.
+If the CLI finds no `libil2cpp.so`, `GameAssembly.dylib` or `UnityFramework` under the given paths,
+it prints one line and exits 2 without uploading anything.
+
+Unzip `symbols.zip` first. The CLI cannot read archives.
+Point it at one build's output only. Every IL2CPP library under the given paths gets the same map.
+Windows (`GameAssembly.dll`) is not supported.

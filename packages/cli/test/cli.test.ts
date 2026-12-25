@@ -300,3 +300,11 @@ test('sourcemaps upload --eas skips a development-client profile', async () => {
   expect(r.stderr).toBe('');
   expect(r.stdout).toContain('development-client');
 });
+
+test('IL2CPP help describes the map, skipped files and busy wait', async () => {
+  expect((await run(['--help'])).stdout).toContain('--il2cpp-line-map');
+  const help = (await run(['symbols', 'upload', '--help'])).stdout;
+  expect(help).toContain('--il2cpp-line-map <file>');
+  expect(help).toMatch(/object files.*CMake build folders.*extra copies/i);
+  expect(help).toMatch(/503 with Retry-After.*10 minutes/);
+});

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Refused } from '../../web/src/upload/flatten';
 import { findSymbolFiles } from '../src/symbols/find';
-import { elf } from './fake-symbols';
+import { elf, fatMach, mach } from './fake-symbols';
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'symbols-')); });
@@ -180,7 +180,7 @@ test('counts objects and build folders below the search root', () => {
     file('x/' + folder + '/lib.so', elf('.symtab'));
     file('x/' + folder + '/probe.bin', 'BSJB');
   }
-  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [], ignored: { build: 3, copies: 0 } });
+  expect(findSymbolFiles([dir])).toEqual({ il2cpp: [], files: [], skipped: [], ignored: { build: 3, copies: 0 } });
   expect(findSymbolFiles([join(dir, 'x/CMakeFiles')]).files.map(f => f.kind)).toEqual(['elf', 'portablepdb']);
   expect(findSymbolFiles([dir, join(dir, 'x/CMakeFiles')]).files).toHaveLength(2);
 });
@@ -220,10 +220,66 @@ test('counts only ELF files in CMake build folders', () => {
 test('counts a stripped copy only when a matching library has symbols', () => {
   const path = file('stripped.so', elf('.text', true, true, 'ab'));
   expect(findSymbolFiles([dir])).toEqual({
-    files: [], skipped: [{ path, reason: 'stripped: no symbols' }], ignored: { build: 0, copies: 0 },
+    il2cpp: [], files: [], skipped: [{ path, reason: 'stripped: no symbols' }], ignored: { build: 0, copies: 0 },
   });
   const kept = file('merged.so', elf('.symtab', true, true, 'ab'));
   expect(findSymbolFiles([path, kept])).toMatchObject({
     files: [{ path: kept }], skipped: [], ignored: { copies: 1 },
   });
+});
+
+test('collects IL2CPP ids across ABIs independently of upload selection', () => {
+  const so = file('arm/libil2cpp.so', elf('.symtab', true, true, 'ff'));
+  file('arm/libil2cpp.so.dbg', elf('.debug_info', true, true, 'ff'));
+  const path = file('x86/libil2cpp.so', elf('.text', true, true, 'aa'));
+  file('.cxx/libil2cpp.sym.so', elf('.symtab', true, true, 'bb'));
+  expect(findSymbolFiles([join(dir, 'arm/libil2cpp.so.dbg'), dir])).toMatchObject({
+    il2cpp: [
+      { id: 'aa', library: 'libil2cpp.so' },
+      { id: 'bb', library: 'libil2cpp.sym.so' },
+      { id: 'ff', library: 'libil2cpp.so' },
+    ],
+    files: [{ path: so + '.dbg' }], skipped: [{ path, reason: 'stripped: no symbols' }],
+    ignored: { build: 1, copies: 1 },
+  });
+});
+
+test('ignores unrelated libraries and non-Mach-O UnityFramework', () => {
+  for (const name of ['libfoo.so', 'libmain.so', 'UnityFramework']) file(name, elf('.symtab', true, true, 'ab'));
+  expect(findSymbolFiles([dir]).il2cpp).toEqual([]);
+});
+
+const first = 'abcdef01-2345-6789-abcd-ef0123456789';
+const second = 'fedcba98-7654-3210-fedc-ba9876543210';
+
+test('reads a thin GameAssembly without uploading it', () => {
+  file('GameAssembly.dylib', mach(first));
+  expect(findSymbolFiles([dir])).toMatchObject({ files: [], il2cpp: [{ id: first, library: 'GameAssembly.dylib' }] });
+});
+
+test.each([false, true])('reads both GameAssembly slices (fat64: %s)', wide => {
+  const library = 'GameAssembly.dylib';
+  file(library, fatMach(second, first, wide));
+  expect(findSymbolFiles([dir])).toMatchObject({ files: [], il2cpp: [{ id: first, library }, { id: second, library }] });
+});
+
+test('reads both UnityFramework slices and keeps the dSYM', () => {
+  const library = 'UnityFramework';
+  const path = file('UnityFramework.framework.dSYM/Contents/Resources/DWARF/UnityFramework', fatMach(first, second));
+  expect(findSymbolFiles([dir])).toMatchObject({
+    files: [{ path, kind: 'dsym' }], il2cpp: [{ id: first, library }, { id: second, library }],
+  });
+});
+
+test.each([0xffffffff, 65])('ignores a fat GameAssembly declaring %i slices', count => {
+  const header = Buffer.alloc(8 + 65 * 20);
+  header.writeUInt32BE(0xcafebabe);
+  header.writeUInt32BE(count, 4);
+  const slice = mach(first);
+  for (let pos = 8; pos < header.length; pos += 20) {
+    header.writeUInt32BE(header.length, pos + 8);
+    header.writeUInt32BE(slice.length, pos + 12);
+  }
+  file('GameAssembly.dylib', Buffer.concat([header, slice]));
+  expect(findSymbolFiles([dir]).il2cpp).toEqual([]);
 });
