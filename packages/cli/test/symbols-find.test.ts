@@ -270,3 +270,16 @@ test('reads both UnityFramework slices and keeps the dSYM', () => {
     files: [{ path, kind: 'dsym' }], il2cpp: [{ id: first, library }, { id: second, library }],
   });
 });
+
+test.each([0xffffffff, 65])('ignores a fat GameAssembly declaring %i slices', count => {
+  const header = Buffer.alloc(8 + 65 * 20);
+  header.writeUInt32BE(0xcafebabe);
+  header.writeUInt32BE(count, 4);
+  const slice = mach(first);
+  for (let pos = 8; pos < header.length; pos += 20) {
+    header.writeUInt32BE(header.length, pos + 8);
+    header.writeUInt32BE(slice.length, pos + 12);
+  }
+  file('GameAssembly.dylib', Buffer.concat([header, slice]));
+  expect(findSymbolFiles([dir]).il2cpp).toEqual([]);
+});

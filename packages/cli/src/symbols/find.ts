@@ -43,6 +43,7 @@ function* machIds(fd: number, header: Buffer, bytes: number) {
   const wide = magic === 'cafebabf';
   const stride = wide ? 32 : 20;
   const count = header.readUInt32BE(4);
+  if (count > 64) return;
   const end = 8 + count * stride;
   if (end > bytes) return;
   for (let pos = 8; pos < end; pos += stride) {
