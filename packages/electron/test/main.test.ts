@@ -625,11 +625,19 @@ it('leaves out what an older saved hang did not keep', async () => {
   for (const key of ['$release', '$app_version', '$session_id', '$screen_name']) expect(hang.props).not.toHaveProperty(key);
 });
 
+it('keeps the current values for a hang that ends in the same run', async () => {
+  client = init({ ...options, release: 'r2' });
+  writeFileSync(dir + '/duckpanel/hang.json', JSON.stringify({ frames, release: 'r1', trail: [] }));
+  hangs().hangEnded(2500);
+  await client.flush();
+  expect(events()[0]!.props).toMatchObject({ $fatal: false, $release: 'r2', $app_version: '1.2.3' });
+});
+
 it('caps a saved trail and drops what is not a crumb', async () => {
   mkdirSync(dir + '/duckpanel');
   const crumbs = Array.from({ length: 101 }, (_, t) => ({ t, kind: 'event', message: `c${t}` }));
   writeFileSync(dir + '/duckpanel/hang.json', JSON.stringify({ frames, release: '', trail: [
-    ...crumbs, { t: 200, kind: 'log', message: 'x'.repeat(5000) }, { t: 'late', message: 1 }, null,
+    ...crumbs, { t: 200, kind: 'log', message: 'x'.repeat(5000) }, { t: 'late', message: 1 }, { t: 300, kind: 'bogus', message: 'b' }, null,
   ] }));
   client = init(options);
   await client.flush();

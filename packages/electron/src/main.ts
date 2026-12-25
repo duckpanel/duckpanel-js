@@ -97,7 +97,8 @@ function previousRun(run: Record<string, unknown>) {
 
 function isCrumb(value: unknown): value is Crumb {
   const crumb = value as Partial<Crumb> | null;
-  return typeof crumb?.t === 'number' && typeof crumb.kind === 'string' && typeof crumb.message === 'string';
+  return typeof crumb?.t === 'number' && typeof crumb.message === 'string'
+    && ['event', 'screen', 'log', 'network', 'custom'].includes(crumb.kind as string);
 }
 
 let started = false;
@@ -260,7 +261,8 @@ export function init(options: InitOptions): Client {
       try { writeFileSync(hangFile, JSON.stringify({ ...runContext(), frames })); } catch { /* Storage unavailable. */ }
     };
     // The watchdog writes while this thread is blocked, so it is told the context beforehand,
-    // and only when it changed: nothing is written to disk until a hang is found.
+    // and only when it changed: nothing is written to disk until a hang is found. A change in the
+    // last tick (under 100 ms) before the hang is not seen.
     let sentKey: unknown[] = [];
     const sendContext = () => {
       if (!worker) return;
