@@ -192,7 +192,7 @@ function jsChecks(error) {
   return [
     ['fatal unhandled JS report', p.$fatal === true && p.$handled === false && p.$mechanism === 'exception' &&
       p.$error_message === CRASHES.jsfatal.message && Array.isArray(p.$frames) && p.$frames.length > 0],
-    ['no other report: no native, system or exit record', all.length === 1 && all[0] === error],
+    [`no other report: no native, system or exit record (sent: ${all.map(e => `${e.props?.$error_type}/${e.props?.$mechanism}`).join(', ') || 'none'})`, all.length === 1 && all[0] === error],
     ['sent by the relaunched process, not the crashing one', !!error && events.indexOf(error) >= target.relaunchedAt],
     ['nothing sent after the crash started', target.sentAfterCrash === 0],
   ];
