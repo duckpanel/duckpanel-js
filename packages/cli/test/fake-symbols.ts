@@ -17,12 +17,16 @@ export async function fakeSymbols(options: {
   tooMany?: number;
   states?: Record<string, State | State[]>;
   limit?: boolean;
-  full?: boolean;
+  spoolFull?: number;
+  busyPoll?: boolean;
+  onBusyPoll?: () => void;
+  busyRetryAfter?: number;
   throttlePut?: boolean;
   throttlePoll?: boolean;
 } = {}) {
   const uploads = new Map<string, State | State[]>();
   const requests: { method?: string; url?: string; headers: IncomingHttpHeaders; bytes: number }[] = [];
+  let puts = 0;
   const server = createServer(async (req, res) => {
     const call = { method: req.method, url: req.url, headers: req.headers, bytes: 0 };
     requests.push(call);
@@ -50,16 +54,18 @@ export async function fakeSymbols(options: {
       res.setHeader('Retry-After', '0');
       return reply(429, { error: 'too many symbol uploads' });
     }
+    if ((held && options.busyPoll && req.method === 'GET') ||
+        (req.method === 'PUT' && ++puts <= (options.spoolFull ?? 0))) {
+      if (req.method === 'GET') options.onBusyPoll?.();
+      res.setHeader('Retry-After', String(options.busyRetryAfter ?? 600));
+      return reply(503, { error: 'symbol spool is full' });
+    }
     if (req.method === 'GET' && pathname === '/v1/symbols/check') {
       if (Array.isArray(stored) && stored.length > 1) uploads.set(fingerprint, stored.slice(1));
       return held ? reply(200, { ...record, ...held }) : reply(404, { error: 'unknown fingerprint' });
     }
     if (req.method !== 'PUT' || pathname !== '/v1/symbols') return reply(400, { error: 'bad route' });
     if (options.noWorker) return reply(503, { error: 'symbol conversion is not set up on this server' });
-    if (options.full) {
-      res.setHeader('Retry-After', '600');
-      return reply(503, { error: 'symbol spool is full' });
-    }
     if (options.limit) return reply(409, { error: 'storage limit reached' });
     const hash = createHash('sha256');
     try {
@@ -81,7 +87,7 @@ export async function fakeSymbols(options: {
   return { url, requests, uploads, close: () => server.close() };
 }
 
-export function elf(section: string, wide = true, little = true, id = '') {
+export function elf(section: string, wide = true, little = true, id = '', type = 3) {
   const stride = wide ? 64 : 40;
   const names = Buffer.from('\0.shstrtab\0' + section + '\0');
   const count = id ? 4 : 3;
@@ -94,6 +100,7 @@ export function elf(section: string, wide = true, little = true, id = '') {
     if (wide) view.setBigUint64(at, BigInt(value), little);
     else view.setUint32(at, value, little);
   }
+  view.setUint16(16, type, little);
   word(wide ? 40 : 32, 64);
   view.setUint16(wide ? 58 : 46, stride, little);
   view.setUint16(wide ? 60 : 48, count, little);

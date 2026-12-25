@@ -28,7 +28,7 @@ test('ignores a Mach-O outside a dSYM and a Java class', () => {
   file('App.class', Buffer.from('cafebabe', 'hex'));
   file('fake.pdb', 'Microsoft C/C++ MSF 7.00');
   file('other.so', '');
-  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [] });
+  expect(findSymbolFiles([dir])).toMatchObject({ files: [], skipped: [] });
 });
 
 test.each([
@@ -45,7 +45,7 @@ test('skips stripped and malformed ELF files in path order', () => {
   bad.writeBigUInt64LE(2n ** 60n, 40);
   const z = file('z', bad);
   const a = file('a', elf('.symtab.extra'));
-  expect(findSymbolFiles([z, a])).toEqual({ files: [], skipped: [
+  expect(findSymbolFiles([z, a])).toMatchObject({ files: [], skipped: [
     { path: a, reason: 'stripped: no symbols' },
     { path: z, reason: 'not a readable ELF' },
   ] });
@@ -95,7 +95,7 @@ test.skipIf(process.getuid?.() === 0)('skips unreadable files and folders and ke
   try {
     chmodSync(locked, 0);
     chmodSync(folder, 0);
-    expect(findSymbolFiles([dir])).toEqual({
+    expect(findSymbolFiles([dir])).toMatchObject({
       files: [{ path, kind: 'portablepdb', bytes: 4 }],
       skipped: [locked, folder].map(path => ({ path, reason: 'not readable: EACCES' })),
     });
@@ -136,7 +136,7 @@ test.each([
 ])('skips a mapping without a valid leading pg_map_id: %s', data => {
   const path = file('mapping.txt', data);
   const reason = 'an R8 or ProGuard mapping without a pg_map_id: plain ProGuard and very old R8 do not write one, so the server could not match it to reports; build with R8 from Android Gradle Plugin 8 or later';
-  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [{ path, reason }] });
+  expect(findSymbolFiles([dir])).toMatchObject({ files: [], skipped: [{ path, reason }] });
 });
 
 test('ignores other text and mapping headers beyond 8 KiB', () => {
@@ -145,7 +145,7 @@ test('ignores other text and mapping headers beyond 8 KiB', () => {
   file('usage.txt', 'com.x.Y:\n    int value');
   file('rules.pro', '# Rules\n-keep class com.x.Y');
   file('late', '#\n'.repeat(4096) + '# pg_map_id: abc\na.B -> c:');
-  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [] });
+  expect(findSymbolFiles([dir])).toMatchObject({ files: [], skipped: [] });
 });
 
 test.each([true, false])('Dart build ids (64-bit little endian: %s)', wide => {
@@ -172,4 +172,58 @@ test.each([true, false])('Dart build ids (64-bit little endian: %s)', wide => {
   file('linux.symbols', linux.subarray(0, -1));
   file('plain.symbols', elf('.symtab'));
   expect(findSymbolFiles([dir]).files.map(f => f.buildId)).toEqual([undefined, undefined, undefined]);
+});
+
+test('counts objects and build folders below the search root', () => {
+  file('x.o', elf('.symtab', false, false, '', 1));
+  for (const folder of ['CMakeFiles', '.cxx']) {
+    file('x/' + folder + '/lib.so', elf('.symtab'));
+    file('x/' + folder + '/probe.bin', 'BSJB');
+  }
+  expect(findSymbolFiles([dir])).toEqual({ files: [], skipped: [], ignored: { build: 3, copies: 0 } });
+  expect(findSymbolFiles([join(dir, 'x/CMakeFiles')]).files.map(f => f.kind)).toEqual(['elf', 'portablepdb']);
+  expect(findSymbolFiles([dir, join(dir, 'x/CMakeFiles')]).files).toHaveLength(2);
+});
+
+test.each(['', 'ab'])('keeps libraries with missing or distinct ids (%s)', id => {
+  const a = file('libx.so', elf('.symtab', true, true, id));
+  const b = file('libx.so.dbg', elf('.debug_info', true, true, id && 'cd'));
+  const found = findSymbolFiles([dir]);
+  expect(found.files.map(f => [f.path, f.buildId])).toEqual([[a, undefined], [b, undefined]]);
+  expect(found.ignored.copies).toBe(0);
+});
+
+test.each([
+  ['.symtab', 100, 'b'], ['.debug_info', 100, 'a'], ['.debug_info', 0, 'a'],
+] as const)('chooses the best copy against %s with %i extra bytes', (section, padding, winner) => {
+  const a = file('a', Buffer.concat([elf(section, true, true, 'ab'), Buffer.alloc(padding)]));
+  const b = file('b', elf('.debug_info', true, true, 'ab'));
+  const found = findSymbolFiles([b, a]);
+  expect(found.files.map(f => f.path)).toEqual([join(dir, winner)]);
+  expect(found.ignored.copies).toBe(1);
+});
+
+test('keeps Dart symbols ahead of larger debug files', () => {
+  file('libapp.so.dbg', elf('.debug_info', true, true, 'ab'));
+  const path = file('x.symbols', elf('.symtab', true, true, 'ab'));
+  const found = findSymbolFiles([dir]);
+  expect(found.files).toMatchObject([{ path, buildId: 'ab' }]);
+  expect(found.ignored.copies).toBe(1);
+});
+
+test('counts only ELF files in CMake build folders', () => {
+  file('CMakeFiles/probe.bin', elf('.symtab'));
+  file('CMakeFiles/CMakeCache.txt', 'cache');
+  expect(findSymbolFiles([dir]).ignored.build).toBe(1);
+});
+
+test('counts a stripped copy only when a matching library has symbols', () => {
+  const path = file('stripped.so', elf('.text', true, true, 'ab'));
+  expect(findSymbolFiles([dir])).toEqual({
+    files: [], skipped: [{ path, reason: 'stripped: no symbols' }], ignored: { build: 0, copies: 0 },
+  });
+  const kept = file('merged.so', elf('.symtab', true, true, 'ab'));
+  expect(findSymbolFiles([path, kept])).toMatchObject({
+    files: [{ path: kept }], skipped: [], ignored: { copies: 1 },
+  });
 });

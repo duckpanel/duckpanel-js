@@ -1,13 +1,15 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { clock, runSymbolsUpload } from '../src/symbols/upload';
 import { elf, fakeSymbols } from './fake-symbols';
 
 const token = 'dp_up_private_test';
 const hash = createHash('sha256').update('BSJB').digest('hex');
+let elapsed: number;
 let dir: string;
 let app: string;
 let fake: Awaited<ReturnType<typeof fakeSymbols>>;
@@ -17,6 +19,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'symbols-'));
   app = join(dir, 'App');
   writeFileSync(app, 'BSJB');
+  elapsed = 0;
   options = { token };
   fake = await fakeSymbols(options);
 });
@@ -128,13 +131,88 @@ test('wrong token stops the run and the token is never printed', async () => {
 test.each([
   ['noWorker', 'symbol conversion is not set up on this server'],
   ['limit', 'storage limit reached'],
-  ['full', 'the server is busy (symbol spool is full); try again in about 10 minutes'],
 ] as const)('%s stops the run even for a 503 before the body is read', async (key, reason) => {
   second();
   options[key] = true;
   truncateSync(app, 50_000_000);
   expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining(reason) });
   expect(fake.requests).toHaveLength(2);
+});
+
+async function timedUpload(...args: string[]) {
+  vi.spyOn(clock, 'now').mockImplementation(() => elapsed);
+  vi.spyOn(clock, 'sleep').mockImplementation(async ms => {
+    if (!ms) throw new Error('zero delay would loop forever');
+    elapsed += ms;
+  });
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const code = await runSymbolsUpload([dir, ...args], { DUCKPANEL_URL: fake.url, DUCKPANEL_UPLOAD_TOKEN: token });
+    const stdout = log.mock.calls.flat().join('\n');
+    const stderr = error.mock.calls.flat().join('\n');
+    expect(stdout + stderr).not.toContain(token);
+    return { code, elapsed, stdout, stderr };
+  } finally {
+    vi.restoreAllMocks();
+  }
+}
+
+test('busy server retries the same upload until it succeeds', async () => {
+  second();
+  options.spoolFull = 3;
+  const result = await timedUpload();
+  expect(result).toMatchObject({ code: 0, elapsed: 90000, stderr: '' });
+  expect(result.stdout.split('\n').filter(line => line.includes('waiting for it to catch up'))).toEqual([
+    'the server is busy (symbol spool is full), waiting for it to catch up (at most 10 more minutes)',
+  ]);
+  expect(fake.uploads.size).toBe(2);
+});
+
+test('busy server stops the run after ten minutes', async () => {
+  second();
+  options.spoolFull = Infinity;
+  expect(await timedUpload()).toMatchObject({
+    code: 1, elapsed: 600000,
+    stderr: 'duckpanel symbols upload: 503 the server is busy (symbol spool is full); try again in about 10 minutes',
+  });
+  expect(new Set(fake.requests.filter(r => r.method === 'PUT').map(r => r.url)).size).toBe(1);
+});
+
+test('busy server handling never waits for a missing worker', async () => {
+  options.noWorker = true;
+  expect(await timedUpload()).toMatchObject({ code: 1, elapsed: 0, stdout: '' });
+});
+
+test('busy server waits share one budget across uploads and polling', async () => {
+  options.spoolFull = 3;
+  options.busyPoll = true;
+  const result = await timedUpload('--wait');
+  expect(result).toMatchObject({ code: 1, elapsed: 600000 });
+  expect(result.stdout.match(/at most \d+ more minutes/g)).toEqual(['at most 10 more minutes', 'at most 9 more minutes']);
+  expect(result.stderr).toContain('503 the server is busy');
+});
+
+test('busy server with Retry-After zero waits one second per retry', async () => {
+  options.spoolFull = Infinity;
+  options.busyRetryAfter = 0;
+  expect(await timedUpload()).toMatchObject({ code: 1, elapsed: 600000, stderr: expect.stringContaining('503 the server is busy') });
+  expect(fake.requests.filter(r => r.method === 'PUT')).toHaveLength(601);
+});
+
+test('busy server response arriving at the polling deadline prints no busy line', async () => {
+  options.busyPoll = true;
+  options.onBusyPoll = () => { elapsed += 60000; };
+  const result = await timedUpload('--wait', '--timeout', '60');
+  expect(result.stdout).not.toContain('the server is busy');
+  expect(result).toMatchObject({ code: 1, stderr: expect.stringContaining('still waiting ' + app) });
+});
+
+test('busy server polling respects --timeout', async () => {
+  options.busyPoll = true;
+  expect(await timedUpload('--wait', '--timeout', '60')).toMatchObject({
+    code: 1, elapsed: 60000, stderr: expect.stringContaining('still waiting ' + app),
+  });
 });
 
 test('429 is waited out', async () => {
@@ -301,7 +379,7 @@ test('uploads the Dart map after symbols in distinct build order', async () => {
   const result = await upload(dir, flag, map);
   expect(result.code).toBe(0);
   const puts = fake.requests.filter(r => r.method === 'PUT').map(r => r.url);
-  expect(puts.slice(4)).toEqual([id, other].map(i => '/v1/symbols?name=map.json&fingerprint=' + sha + '&debug_id=' + i));
+  expect(puts.slice(3)).toEqual([other, id].map(i => '/v1/symbols?name=map.json&fingerprint=' + sha + '&debug_id=' + i));
   for (const i of [id, other]) expect(result.stdout).toContain('uploaded ' + map + ' for build ' + i);
 });
 
@@ -363,4 +441,27 @@ test('the token is never printed on the Dart map path', async () => {
   const refused = await upload(dir, flag, map);
   expect(refused.code).toBe(2);
   expect(refused.stderr).toContain(label + ' is not a Dart obfuscation map');
+});
+
+test('summarizes build files and copies once before uploading', async () => {
+  writeFileSync(join(dir, 'demo.o'), elf('.symtab', true, true, '', 1));
+  mkdirSync(join(dir, 'CMakeFiles'));
+  writeFileSync(join(dir, 'CMakeFiles/probe.bin'), elf('.symtab'));
+  writeFileSync(join(dir, 'weak.so'), elf('.symtab', true, true, id));
+  const data = elf('.debug_info', true, true, id);
+  const lib = join(dir, 'lib.so');
+  writeFileSync(lib, data);
+  const result = await upload(dir);
+  expect(result.stdout).toBe('skipped 3 files not worth sending (2 object or CMake build files, 1 extra copy of a library)\n' +
+    'uploaded ' + app + ' (4 bytes)\nuploaded ' + lib + ' (' + data.length + ' bytes)\n');
+  expect(fake.requests.filter(r => r.method === 'PUT').map(r => r.url)).toEqual([
+    '/v1/symbols?name=App&fingerprint=' + hash,
+    '/v1/symbols?name=lib.so&fingerprint=' + createHash('sha256').update(data).digest('hex'),
+  ]);
+});
+
+test('summarizes objects even when nothing remains', async () => {
+  writeFileSync(app, elf('.symtab', true, true, '', 1));
+  expect((await upload(dir)).stdout).toBe('skipped 1 file not worth sending (1 object or CMake build file)\n' +
+    'no symbol files under ' + dir + ', nothing uploaded\n');
 });
