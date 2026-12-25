@@ -2,7 +2,7 @@ import { hasSubscribers } from 'node:diagnostics_channel';
 import { createServer, get, request } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -592,6 +592,76 @@ it('reports a saved hang as fatal only on the next launch', async () => {
     await client.flush();
   }
   expect(events()).toMatchObject([{ props: { $fatal: true, $error_type: 'Hang', $frames: frames } }]);
+});
+
+it('sends a saved hang with the previous run identity and trail', async () => {
+  client = init({ ...options, release: 'r1', appVersion: '1.0.0' });
+  client.screen('Settings');
+  client.track('before');
+  await client.flush();
+  const session = events()[0]!.props.$session_id;
+  hangs().saveHang(frames);
+  client.destroy();
+  client = init({ ...options, release: 'r2', appVersion: '2.0.0' });
+  client.track('after');
+  await client.flush();
+  const hang = events().find(e => e.props.$error_type === 'Hang')!;
+  expect(hang.props).toMatchObject({
+    $fatal: true, $frames: frames, $release: 'r1', $app_version: '1.0.0', $session_id: session, $screen_name: 'Settings',
+  });
+  expect(hang.props.$trail.map((crumb: { message: string }) => crumb.message).sort()).toEqual(['Settings', 'before']);
+  expect(events().find(e => e.event === 'after')!.props.$session_id).not.toBe(session);
+});
+
+it('leaves out what an older saved hang did not keep', async () => {
+  mkdirSync(dir + '/duckpanel');
+  writeFileSync(dir + '/duckpanel/hang.json', JSON.stringify(frames));
+  client = init({ ...options, release: 'r2' });
+  client.screen('Home');
+  client.track('after');
+  await client.flush();
+  const hang = events().find(e => e.props.$error_type === 'Hang')!;
+  expect(hang.props).toMatchObject({ $fatal: true, $frames: frames, $trail: [] });
+  for (const key of ['$release', '$app_version', '$session_id', '$screen_name']) expect(hang.props).not.toHaveProperty(key);
+});
+
+it('keeps the current values for a hang that ends in the same run', async () => {
+  client = init({ ...options, release: 'r2' });
+  writeFileSync(dir + '/duckpanel/hang.json', JSON.stringify({ frames, release: 'r1', trail: [] }));
+  hangs().hangEnded(2500);
+  await client.flush();
+  expect(events()[0]!.props).toMatchObject({ $fatal: false, $release: 'r2', $app_version: '1.2.3' });
+});
+
+it('caps a saved trail and drops what is not a crumb', async () => {
+  mkdirSync(dir + '/duckpanel');
+  const crumbs = Array.from({ length: 101 }, (_, t) => ({ t, kind: 'event', message: `c${t}` }));
+  writeFileSync(dir + '/duckpanel/hang.json', JSON.stringify({ frames, release: '', trail: [
+    ...crumbs, { t: 200, kind: 'log', message: 'x'.repeat(5000) }, { t: 'late', message: 1 }, { t: 300, kind: 'bogus', message: 'b' }, null,
+  ] }));
+  client = init(options);
+  await client.flush();
+  const { $trail: trail, ...props } = events()[0]!.props;
+  expect(props).not.toHaveProperty('$release');
+  expect(trail).toHaveLength(100);
+  expect(trail[0].message).toBe('c2');
+  expect(new TextEncoder().encode(JSON.stringify(trail.at(-1))).length).toBeLessThanOrEqual(2048);
+});
+
+it('hands the run context to the watchdog for a hang the next launch reports', async () => {
+  client = init({ ...options, release: 'r1', hangErrorMs: 1000, hangThresholdMs: 250 });
+  client.screen('Busy');
+  client.track('before');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const busy = runInThisContext('(function busyMainThread(end) { while (Date.now() < end) {} })', { filename: 'app.js' });
+  busy(Date.now() + 1500);
+  // Before the heartbeat sees the gap: the saved hang stays for the next launch.
+  client.destroy();
+  client = init({ ...options, release: 'r2' });
+  await client.flush();
+  const hang = events().find(e => e.props.$error_type === 'Hang')!;
+  expect(hang.props).toMatchObject({ $fatal: true, $release: 'r1', $screen_name: 'Busy' });
+  expect(hang.props.$trail.map((crumb: { message: string }) => crumb.message).sort()).toEqual(['Busy', 'before']);
 });
 
 it('installs no watchdog or heartbeat when hangs are disabled', () => {
