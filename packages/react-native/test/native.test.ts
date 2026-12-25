@@ -1,0 +1,280 @@
+import { Client } from '../../web/src/client';
+import { AppState } from './mocks/react-native';
+import { afterEach, expect, it, vi } from 'vitest';
+import { expoStorage } from '../src/storage';
+import { current } from '../src/current';
+import { init } from '../src/index';
+import { kvStore } from './mocks/expo-sqlite-kv-store';
+import { installModules, restoreModules } from './mocks/modules';
+
+const options = { key: 'test_key', performance: { hangs: false, frames: false } };
+
+function install(requireOptionalNativeModule: (name: string) => unknown) {
+  installModules({ 'expo-modules-core': { requireOptionalNativeModule } });
+}
+
+afterEach(() => {
+  current.client?.destroy();
+  restoreModules();
+  kvStore.clear();
+});
+
+it('starts DuckpanelNative once per opted-in period and stops on destroy', () => {
+  const native = { start: vi.fn(), stop: vi.fn() };
+  const lookup = vi.fn(() => native);
+  install(lookup);
+  const client = init({
+    ...options,
+    beforeSend: () => null,
+    storage: expoStorage(),
+    performanceSampleRate: 0,
+    hangThresholdMs: 750,
+  });
+  const payload = {
+    captureErrors: true, appStart: true, frames: false, hangs: false,
+    hangThresholdMs: 750, hangErrorMs: 2000, sampled: false,
+  };
+  expect(lookup).toHaveBeenCalledWith('DuckpanelNative');
+  expect(native.start.mock.calls).toStrictEqual([[payload]]);
+  client.optOut();
+  expect(native.stop).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(native.start).toHaveBeenCalledTimes(2);
+  expect(native.start).toHaveBeenLastCalledWith(payload);
+  client.destroy();
+  expect(native.stop).toHaveBeenCalledTimes(2);
+});
+
+it('waits for consent and ignores a destroyed client', () => {
+  const native = { start: vi.fn(), stop: vi.fn() };
+  install(() => native);
+  const client = init({ ...options, optOutByDefault: true });
+  expect(native.start).not.toHaveBeenCalled();
+  client.optIn();
+  client.optIn();
+  client.destroy();
+  client.optIn();
+  expect(native.start).toHaveBeenCalledOnce();
+});
+
+function fail(): never { throw new Error('native failure'); }
+
+it.each([
+  ['absent', (): null => null],
+  ['lookup throws', fail],
+  ['hooks throw', () => ({ start: fail, stop: fail })],
+] as const)('keeps JS working when native is unavailable (%s)', (_, lookup) => {
+  install(lookup);
+  const client = init(options);
+  client.optOut();
+  client.optIn();
+  client.track('still working');
+  expect(kvStore.dump()).toContain('still working');
+  client.destroy();
+});
+
+it('queues one app start per native event and detaches between consent periods', () => {
+  const remove = vi.fn();
+  const addListener = vi.fn((_name: string, _receive: (event: { ms: number; kind: string }) => void) => ({ remove }));
+  install(() => ({ start: vi.fn(), stop: vi.fn(), addListener }));
+  const client = init(options);
+  expect(addListener).toHaveBeenCalledWith('start', expect.any(Function));
+  addListener.mock.calls[0]![1]({ ms: 321, kind: 'cold' });
+  expect(kvStore.dump().match(/\$app_start/g)).toHaveLength(1);
+  expect(kvStore.dump()).toContain('"$duration_ms":321');
+  expect(kvStore.dump()).toContain('"$start_kind":"cold"');
+  client.optOut();
+  expect(remove).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(addListener).toHaveBeenCalledTimes(2);
+  addListener.mock.calls[1]![1]({ ms: 24, kind: 'warm' });
+  expect(kvStore.dump()).toContain('"$start_kind":"warm"');
+  client.destroy();
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
+it('disables native start measurement and subscription together', () => {
+  const native = { start: vi.fn(), stop: vi.fn(), addListener: vi.fn() };
+  install(() => native);
+  init({ ...options, performance: { hangs: false, frames: false, appStart: false } });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ appStart: false }));
+  expect(native.addListener).not.toHaveBeenCalled();
+  expect(kvStore.dump()).not.toContain('$app_start');
+});
+
+it('sends the cold start native buffered since launch once, when start() delivers it', async () => {
+  const sent: { event: string; props: Record<string, unknown> }[] = [];
+  vi.stubGlobal('CompressionStream', undefined);
+  vi.stubGlobal('fetch', async (_: unknown, request: { body: string }) => {
+    sent.push(...JSON.parse(request.body).events);
+    return { ok: true, status: 200 };
+  });
+  let receive: ((event: { ms: number; kind: string }) => void) | undefined;
+  const native = {
+    addListener: vi.fn((_name: string, listener: typeof receive) => { receive = listener; return { remove: vi.fn() }; }),
+    // Native measured the cold start at launch and emits it as soon as JS starts measuring.
+    start: vi.fn(() => receive?.({ ms: 812, kind: 'cold' })),
+    stop: vi.fn(),
+  };
+  install(() => native);
+  const client = init({ ...options, endpoint: 'https://dp.test' });
+  await client.flush();
+  vi.unstubAllGlobals();
+  const starts = sent.filter(e => e.event === '$app_start');
+  expect(starts.map(e => [e.props.$start_kind, e.props.$duration_ms])).toStrictEqual([['cold', 812]]);
+});
+
+it.each([0, 1])('subscribes to frame batches only when sampled (rate %i)', rate => {
+  const remove = vi.fn();
+  const addListener = vi.fn((_name: string, _receive: (event: unknown) => void) => ({ remove }));
+  const native = { start: vi.fn(), stop: vi.fn(), addListener };
+  install(() => native);
+  const client = init({ key: 'test_key', performanceSampleRate: rate,
+    performance: { appStart: false, hangs: false, frames: true } });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ frames: !!rate }));
+  if (!rate) {
+    expect(addListener).not.toHaveBeenCalled();
+    return;
+  }
+  expect(addListener).toHaveBeenCalledWith('frames', expect.any(Function));
+  const receive = addListener.mock.calls[0]![1];
+  const record = vi.spyOn(Client.prototype, 'recordFrame');
+  client.screen('Cart');
+  receive(null);
+  receive({ durations: '16' });
+  receive({ durations: [16.1, '20', -1, NaN, 720] });
+  expect(record.mock.calls).toEqual([[16.1], [720]]);
+  record.mockRestore();
+  const flush = vi.spyOn(Client.prototype, 'flush').mockResolvedValue(undefined);
+  AppState.emit('background');
+  flush.mockRestore();
+  AppState.emit('active');
+  expect(kvStore.dump().match(/\$frame_stats/g)).toHaveLength(1);
+  expect(kvStore.dump()).toContain('"$scene":"Cart"');
+  client.optOut();
+  expect(remove).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(addListener).toHaveBeenCalledTimes(2);
+  client.destroy();
+  expect(remove).toHaveBeenCalledTimes(2);
+});
+
+const hangFrames = [{ kind: 'native', addr: '0x1a2b', module: 0, in_app: true }];
+const hangModules = [{ name: 'Fixture', base: '0x1000', debug_id: 'c0ffee00-0000-4000-8000-000000000001', arch: 'arm64' }];
+const savedHang = JSON.stringify({ $frames: hangFrames, $modules: hangModules });
+
+function hangNative(saved: string | null = null) {
+  const remove = vi.fn();
+  let receive: ((event: unknown) => void) | undefined;
+  const calls: string[] = [];
+  const native = {
+    addListener: vi.fn((name: string, listener: (event: unknown) => void) => {
+      if (name === 'hang') receive = listener;
+      return { remove };
+    }),
+    start: vi.fn(() => { calls.push('start'); }),
+    stop: vi.fn(),
+    savedHang: vi.fn(() => { calls.push('savedHang'); return saved; }),
+    clearHang: vi.fn(() => { calls.push('clearHang'); }),
+  };
+  install(() => native);
+  return { native, remove, calls, emit: (event: unknown) => receive?.(event) };
+}
+
+const hangOptions = { key: 'test_key', performance: { appStart: false, frames: false } };
+
+/** The `$error` events stored in the queue or in an outbox batch's body. */
+function errors(): { event: string; props: Record<string, unknown> }[] {
+  return kvStore.dump().split('\n').flatMap(value => {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }).flatMap(e => typeof e?.body === 'string' ? JSON.parse(e.body).events : [e])
+    .filter(e => e?.event === '$error');
+}
+
+it('records the native hang number and sends the recovered UI-thread hang as a non-fatal error', () => {
+  const { native, emit } = hangNative();
+  const hang = vi.spyOn(Client.prototype, 'recordHang');
+  const client = init({ ...hangOptions, beforeSend: report => ({ ...report, seen: true }) });
+  expect(native.addListener).toHaveBeenCalledWith('hang', expect.any(Function));
+  client.screen('Feed');
+  emit(null);
+  emit({ ms: 'slow' });
+  emit({ ms: 600 });
+  emit({ ms: 2600, error: savedHang });
+  emit({ ms: 2600, error: '{not json' });
+  emit({ ms: 2600, error: JSON.stringify({ $frames: [] }) });
+  expect(hang.mock.calls).toEqual([[600], [2600], [2600], [2600]]);
+  hang.mockRestore();
+  const sent = errors();
+  expect(sent).toHaveLength(1);
+  const props = sent[0]!.props;
+  expect(props).toMatchObject({
+    $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: false,
+    $frames: hangFrames, $modules: hangModules, $screen_name: 'Feed', seen: true,
+  });
+  expect(props.$error_message).toBe('Main thread blocked for at least 2000 ms');
+  expect(props).not.toHaveProperty('$debug_id');
+  expect(native.clearHang).not.toHaveBeenCalled();
+});
+
+it('sends a hang saved by a killed run as fatal at the next start, then clears it', () => {
+  const { native, calls } = hangNative(savedHang);
+  init(hangOptions);
+  expect(calls).toEqual(['savedHang', 'clearHang', 'start']);
+  const sent = errors();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.props).toMatchObject({
+    $error_type: 'Hang', $mechanism: 'hang', $handled: false, $fatal: true, $frames: hangFrames, $modules: hangModules,
+  });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangs: true, hangErrorMs: 2000 }));
+});
+
+it('with hangs off tells native, listens to nothing and drops a saved hang', () => {
+  const { native, calls } = hangNative(savedHang);
+  init({ ...hangOptions, performance: { ...hangOptions.performance, hangs: false } });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangs: false }));
+  expect(native.addListener).not.toHaveBeenCalledWith('hang', expect.any(Function));
+  expect(calls).toEqual(['savedHang', 'clearHang', 'start']);
+  expect(errors()).toHaveLength(0);
+});
+
+it('detaches the hang listener on opt-out and destroy, and reattaches on opt-in', () => {
+  const { native, remove, emit } = hangNative();
+  const client = init(hangOptions);
+  client.optOut();
+  expect(remove).toHaveBeenCalledOnce();
+  expect(native.stop).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(native.addListener.mock.calls.filter(([name]) => name === 'hang')).toHaveLength(2);
+  client.destroy();
+  expect(remove).toHaveBeenCalledTimes(2);
+  emit({ ms: 2600, error: savedHang });
+  expect(errors()).toHaveLength(0);
+});
+
+it.each([
+  ['defaults to 2000 ms', {}, 2000],
+  ['defaults to the hang threshold above 2000 ms', { hangThresholdMs: 3000 }, 3000],
+  ['passes hangErrorMs through', { hangErrorMs: 3500 }, 3500],
+  ['raises hangErrorMs to the hang threshold', { hangThresholdMs: 1000, hangErrorMs: 600 }, 1000],
+] as const)('hangErrorMs %s', (_, opts, expected) => {
+  const native = { start: vi.fn(), stop: vi.fn() };
+  install(() => native);
+  init({ ...options, ...opts });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangErrorMs: expected }));
+});
+
+it('falls back to 2000 ms with one warning when hangErrorMs is not a number', () => {
+  const native = { start: vi.fn(), stop: vi.fn() };
+  install(() => native);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  init({ ...options, hangErrorMs: '3500' as unknown as number });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangErrorMs: 2000 }));
+  expect(warn.mock.calls).toStrictEqual([['duckpanel: hangErrorMs must be a finite number, using 2000']]);
+  warn.mockRestore();
+});

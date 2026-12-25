@@ -12,6 +12,9 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "ios",
+    "android",
+    "expo-module.config.json",
     "metro.js",
     "app.plugin.js",
     "README.md",
@@ -31,6 +34,7 @@
     "expo-constants": "*",
     "expo-crypto": "*",
     "expo-device": "*",
+    "expo-modules-core": "*",
     "expo-router": "*",
     "expo-sqlite": "*",
     "expo-updates": "*",

@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.duckpanel.rn'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
+
+android {
+  namespace 'io.duckpanel.rn'
+  ndkVersion rootProject.ext.ndkVersion
+
+  externalNativeBuild {
+    cmake {
+      path file('CMakeLists.txt')
+      version '3.22.1'
+    }
+  }
+}

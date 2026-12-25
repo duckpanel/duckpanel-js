@@ -6,6 +6,7 @@ import { type DuckpanelClient, type InitOptions as WebInitOptions, type TrackOpt
 import { type BeforeSend, startCapture } from './capture';
 import { current } from './current';
 import { deviceProps } from './device';
+import { nativeHooks } from './native';
 import { newId } from './ids';
 import { installWebGlobals } from './shim';
 import { expoStorage } from './storage';
@@ -19,10 +20,14 @@ export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
   captureConsole?: boolean;
   /** Last look at a report: return it, edit it, or `null` to drop it. */
   beforeSend?: BeforeSend;
+  /** A UI-thread stall this long saves the main thread's stack for a hang error (default 2000 ms, never below `hangThresholdMs`). */
+  hangErrorMs?: number;
 }
 
 /** The web SDK's client, plus what only a phone can do. */
 export interface DuckpanelReactNativeClient extends DuckpanelClient {
+  /** @internal */
+  recordAppStart(ms: number, kind: 'cold' | 'warm'): void;
   /** @internal */
   recordLog(line: string): void;
   /** Reports an error the app caught itself, as handled. */
@@ -81,7 +86,6 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
-  const stopMeasuring = startMeasuring(client);
   const capture = startCapture({
     client,
     release: opts.release,
@@ -89,11 +93,15 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
   });
+  const native = nativeHooks(client, capture.reportHang);
+  if (!client.hasOptedOut()) native.start();
+  const stopMeasuring = startMeasuring(client);
 
   // Whatever a previous launch left queued — a crash before its first flush — goes now.
   void client.flush();
 
   const active: DuckpanelReactNativeClient = {
+    recordAppStart: (ms, kind) => client.recordAppStart(ms, kind),
     recordLog: (line) => client.recordLog(line),
     time: (name) => client.time(name),
     screen: (name) => client.screen(name),
@@ -118,11 +126,14 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     },
     // The phone capture keeps its own crumbs, so clear them on both transitions.
     optOut: () => {
+      if (current.client === active && !client.hasOptedOut()) native.stop();
       client.optOut();
       capture.reset();
     },
     optIn: () => {
+      const restart = current.client === active && client.hasOptedOut();
       client.optIn();
+      if (restart) native.start();
       // An opted-out start dropped the device properties registered at init.
       client.register(appProps());
       capture.reset();
@@ -133,6 +144,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     destroy: () => {
       if (current.client !== active) return;
       delete current.client;
+      if (!client.hasOptedOut()) native.stop();
       stopMeasuring();
       capture.stop();
       restoreConsole?.();
