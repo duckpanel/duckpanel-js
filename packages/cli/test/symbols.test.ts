@@ -9,6 +9,7 @@ import { elf, fakeSymbols } from './fake-symbols';
 
 const token = 'dp_up_private_test';
 const hash = createHash('sha256').update('BSJB').digest('hex');
+let elapsed: number;
 let dir: string;
 let app: string;
 let fake: Awaited<ReturnType<typeof fakeSymbols>>;
@@ -18,6 +19,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'symbols-'));
   app = join(dir, 'App');
   writeFileSync(app, 'BSJB');
+  elapsed = 0;
   options = { token };
   fake = await fakeSymbols(options);
 });
@@ -138,9 +140,11 @@ test.each([
 });
 
 async function timedUpload(...args: string[]) {
-  let elapsed = 0;
   vi.spyOn(clock, 'now').mockImplementation(() => elapsed);
-  vi.spyOn(clock, 'sleep').mockImplementation(async ms => { elapsed += ms; });
+  vi.spyOn(clock, 'sleep').mockImplementation(async ms => {
+    if (!ms) throw new Error('zero delay would loop forever');
+    elapsed += ms;
+  });
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
@@ -187,6 +191,21 @@ test('busy server waits share one budget across uploads and polling', async () =
   expect(result).toMatchObject({ code: 1, elapsed: 600000 });
   expect(result.stdout.match(/at most \d+ more minutes/g)).toEqual(['at most 10 more minutes', 'at most 9 more minutes']);
   expect(result.stderr).toContain('503 the server is busy');
+});
+
+test('busy server with Retry-After zero waits one second per retry', async () => {
+  options.spoolFull = Infinity;
+  options.busyRetryAfter = 0;
+  expect(await timedUpload()).toMatchObject({ code: 1, elapsed: 600000, stderr: expect.stringContaining('503 the server is busy') });
+  expect(fake.requests.filter(r => r.method === 'PUT')).toHaveLength(601);
+});
+
+test('busy server response arriving at the polling deadline prints no busy line', async () => {
+  options.busyPoll = true;
+  options.onBusyPoll = () => { elapsed += 60000; };
+  const result = await timedUpload('--wait', '--timeout', '60');
+  expect(result.stdout).not.toContain('the server is busy');
+  expect(result).toMatchObject({ code: 1, stderr: expect.stringContaining('still waiting ' + app) });
 });
 
 test('busy server polling respects --timeout', async () => {

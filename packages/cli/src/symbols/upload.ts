@@ -116,7 +116,8 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
       const answer = await call();
       const seconds = retrySeconds(answer.retryAfter);
       if (answer.status === 503 && seconds !== undefined) {
-        const delay = Math.min(seconds * 1000, 30000, remaining());
+        const delay = Math.min(Math.max(seconds, 1) * 1000, 30000, remaining());
+        if (!delay) throw expired;
         if (delay > busyLeft || busyLeft <= 0) return answer;
         if (!busy) {
           say(`the server is busy (symbol spool is full), waiting for it to catch up (at most ${Math.ceil(busyLeft / 60000)} more minutes)`);

@@ -19,6 +19,8 @@ export async function fakeSymbols(options: {
   limit?: boolean;
   spoolFull?: number;
   busyPoll?: boolean;
+  onBusyPoll?: () => void;
+  busyRetryAfter?: number;
   throttlePut?: boolean;
   throttlePoll?: boolean;
 } = {}) {
@@ -54,7 +56,8 @@ export async function fakeSymbols(options: {
     }
     if ((held && options.busyPoll && req.method === 'GET') ||
         (req.method === 'PUT' && ++puts <= (options.spoolFull ?? 0))) {
-      res.setHeader('Retry-After', '600');
+      if (req.method === 'GET') options.onBusyPoll?.();
+      res.setHeader('Retry-After', String(options.busyRetryAfter ?? 600));
       return reply(503, { error: 'symbol spool is full' });
     }
     if (req.method === 'GET' && pathname === '/v1/symbols/check') {
