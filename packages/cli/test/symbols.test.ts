@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -301,7 +301,7 @@ test('uploads the Dart map after symbols in distinct build order', async () => {
   const result = await upload(dir, flag, map);
   expect(result.code).toBe(0);
   const puts = fake.requests.filter(r => r.method === 'PUT').map(r => r.url);
-  expect(puts.slice(4)).toEqual([id, other].map(i => '/v1/symbols?name=map.json&fingerprint=' + sha + '&debug_id=' + i));
+  expect(puts.slice(3)).toEqual([other, id].map(i => '/v1/symbols?name=map.json&fingerprint=' + sha + '&debug_id=' + i));
   for (const i of [id, other]) expect(result.stdout).toContain('uploaded ' + map + ' for build ' + i);
 });
 
@@ -363,4 +363,27 @@ test('the token is never printed on the Dart map path', async () => {
   const refused = await upload(dir, flag, map);
   expect(refused.code).toBe(2);
   expect(refused.stderr).toContain(label + ' is not a Dart obfuscation map');
+});
+
+test('summarizes build files and copies once before uploading', async () => {
+  writeFileSync(join(dir, 'demo.o'), elf('.symtab', true, true, '', 1));
+  mkdirSync(join(dir, 'CMakeFiles'));
+  writeFileSync(join(dir, 'CMakeFiles/probe.bin'), 'BSJB2');
+  writeFileSync(join(dir, 'weak.so'), elf('.symtab', true, true, id));
+  const data = elf('.debug_info', true, true, id);
+  const lib = join(dir, 'lib.so');
+  writeFileSync(lib, data);
+  const result = await upload(dir);
+  expect(result.stdout).toBe('skipped 3 files not worth sending (2 object or CMake build files, 1 extra copies of a library)\n' +
+    'uploaded ' + app + ' (4 bytes)\nuploaded ' + lib + ' (' + data.length + ' bytes)\n');
+  expect(fake.requests.filter(r => r.method === 'PUT').map(r => r.url)).toEqual([
+    '/v1/symbols?name=App&fingerprint=' + hash,
+    '/v1/symbols?name=lib.so&fingerprint=' + createHash('sha256').update(data).digest('hex'),
+  ]);
+});
+
+test('summarizes objects even when nothing remains', async () => {
+  writeFileSync(app, elf('.symtab', true, true, '', 1));
+  expect((await upload(dir)).stdout).toBe('skipped 1 files not worth sending (1 object or CMake build files)\n' +
+    'no symbol files under ' + dir + ', nothing uploaded\n');
 });

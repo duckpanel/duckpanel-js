@@ -81,7 +81,7 @@ export async function fakeSymbols(options: {
   return { url, requests, uploads, close: () => server.close() };
 }
 
-export function elf(section: string, wide = true, little = true, id = '') {
+export function elf(section: string, wide = true, little = true, id = '', type = 3) {
   const stride = wide ? 64 : 40;
   const names = Buffer.from('\0.shstrtab\0' + section + '\0');
   const count = id ? 4 : 3;
@@ -94,6 +94,7 @@ export function elf(section: string, wide = true, little = true, id = '') {
     if (wide) view.setBigUint64(at, BigInt(value), little);
     else view.setUint32(at, value, little);
   }
+  view.setUint16(16, type, little);
   word(wide ? 40 : 32, 64);
   view.setUint16(wide ? 58 : 46, stride, little);
   view.setUint16(wide ? 60 : 48, count, little);

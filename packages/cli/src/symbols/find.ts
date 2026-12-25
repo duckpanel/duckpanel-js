@@ -1,10 +1,10 @@
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { Refused } from '../../../web/src/upload/flatten';
 
 export type SymbolKind = 'dsym' | 'elf' | 'pdb' | 'portablepdb' | 'proguard';
 export interface SymbolFile { path: string; kind: SymbolKind; bytes: number; buildId?: string }
-export interface Found { files: SymbolFile[]; skipped: { path: string; reason: string }[] }
+export interface Found { ignored: { build: number; copies: number }; files: SymbolFile[]; skipped: { path: string; reason: string }[] }
 
 const pdb = Buffer.from('Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0');
 const thin = ['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe'];
@@ -36,9 +36,9 @@ function machUuid(fd: number, header: Buffer, bytes: number) {
   }
 }
 
-function elfReason(fd: number, header: Buffer, file: SymbolFile): string | undefined {
-  const { bytes } = file;
-  const dart = file.path.endsWith('.symbols');
+interface ElfInfo { id?: string; debug: boolean }
+
+function elfReason(fd: number, header: Buffer, bytes: number, elf: ElfInfo): string | undefined {
   const invalid = 'not a readable ELF';
   const stripped = 'stripped: no symbols';
   const wide = header[4] === 2;
@@ -72,6 +72,7 @@ function elfReason(fd: number, header: Buffer, file: SymbolFile): string | undef
     }
   }
 
+  if (half(16) === 1) return 'object';
   const table = word(header, wide ? 40 : 32);
   const stride = half(wide ? 58 : 46);
   const count = half(wide ? 60 : 48);
@@ -88,30 +89,33 @@ function elfReason(fd: number, header: Buffer, file: SymbolFile): string | undef
   if (names + size > bytes) return invalid;
   let found = false;
   for (let i = 0; i < count; i++) {
-    const length = dart ? (wide ? 40 : 24) : 4;
+    const length = wide ? 40 : 24;
     const field = read(fd, table + i * stride, length);
     if (field.length !== length) return invalid;
-    if (dart && !file.buildId && uint(field, 4) === 7) {
+    if (!elf.id && uint(field, 4) === 7) {
       const id = buildId(word(field, wide ? 24 : 16), word(field, wide ? 32 : 20));
-      if (id) file.buildId = id;
+      if (id) elf.id = id;
     }
     const offset = uint(field, 0);
     if (offset >= size) return invalid;
     const name = read(fd, names + offset, Math.min(13, size - offset)).toString('latin1');
-    if (/^\.(?:z?debug_info|symtab)\0/.test(name)) found = true;
+    if (/^\.z?debug_info\0/.test(name)) elf.debug = true;
+    if (name.startsWith('.symtab\0')) found = true;
   }
-  return found ? undefined : stripped;
+  return found || elf.debug ? undefined : stripped;
 }
 
 export function findSymbolFiles(paths: string[]): Found {
-  const result: Found = { files: [], skipped: [] };
+  const best = new Map<string, { file: SymbolFile; debug: boolean }>();
+  const result: Found = { ignored: { build: 0, copies: 0 }, files: [], skipped: [] };
+  const roots = new Set(paths.map(path => resolve(path)));
   const seen = new Set<string>();
-  function visit(path: string, topLevel = false) {
+  function visit(path: string, topLevel = false, build = false) {
     const key = resolve(path);
     if (seen.has(key)) return;
     seen.add(key);
     try {
-      inspect(path);
+      inspect(path, roots.has(key), build);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (!code) throw error;
@@ -120,14 +124,19 @@ export function findSymbolFiles(paths: string[]): Found {
     }
   }
 
-  function inspect(path: string) {
+  function inspect(path: string, topLevel: boolean, build: boolean) {
     const stat = lstatSync(path);
     if (stat.isDirectory()) {
-      for (const child of readdirSync(path)) visit(join(path, child));
+      const ignored = !topLevel && (build || ['CMakeFiles', '.cxx'].includes(basename(path)));
+      for (const child of readdirSync(path)) visit(join(path, child), false, ignored);
       return;
     }
     if (!stat.isFile()) return;
 
+    if (build && !topLevel) {
+      result.ignored.build++;
+      return;
+    }
     const fd = openSync(path, 'r');
     try {
       const header = read(fd, 0, 64);
@@ -135,12 +144,30 @@ export function findSymbolFiles(paths: string[]): Found {
       let kind: SymbolKind;
       if (magic === '\x7fELF') {
         const file: SymbolFile = { path, kind: 'elf', bytes: stat.size };
-        const reason = elfReason(fd, header, file);
+        const elf: ElfInfo = { debug: false };
+        const reason = elfReason(fd, header, stat.size, elf);
+        if (reason === 'object') {
+          result.ignored.build++;
+          return;
+        }
         if (reason) {
           result.skipped.push({ path, reason });
           return;
         }
-        result.files.push(file);
+        const { id, debug } = elf;
+        if (!id) {
+          result.files.push(file);
+          return;
+        }
+        if (path.endsWith('.symbols')) file.buildId = id;
+        const previous = best.get(id);
+        if (previous) {
+          result.ignored.copies++;
+          const old = previous.file;
+          const rank = Number(debug) - Number(previous.debug) || file.bytes - old.bytes;
+          if (rank < 0 || (rank === 0 && path > old.path)) return;
+        }
+        best.set(id, { file, debug });
         return;
       } else if (magic === 'BSJB') kind = 'portablepdb';
       else if (header.subarray(0, pdb.length).equals(pdb)) kind = 'pdb';
@@ -175,6 +202,7 @@ export function findSymbolFiles(paths: string[]): Found {
   }
 
   for (const path of paths) visit(path, true);
+  for (const { file } of best.values()) result.files.push(file);
   const byPath = (a: { path: string }, b: { path: string }) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   result.files.sort(byPath);
   result.skipped.sort(byPath);

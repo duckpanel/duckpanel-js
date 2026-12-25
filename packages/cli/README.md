@@ -90,6 +90,9 @@ links and identifies files by their contents. It checks each file's SHA-256 fing
 with the server and streams new files with gzip compression.
 HTTP 401, 409 and 503 end the run immediately, while a 429 makes the command print how long it will wait before retrying.
 
+The command skips object files and CMake build folders because they contain temporary files
+the app never loads. It skips extra copies of the same library, keeping the copy with debug info.
+
 | Kind | What the command looks for |
 |---|---|
 | dSYM | Mach-O files under `*.dSYM/Contents/Resources/DWARF/` |
