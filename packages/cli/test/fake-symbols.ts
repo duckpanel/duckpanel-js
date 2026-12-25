@@ -17,12 +17,14 @@ export async function fakeSymbols(options: {
   tooMany?: number;
   states?: Record<string, State | State[]>;
   limit?: boolean;
-  full?: boolean;
+  spoolFull?: number;
+  busyPoll?: boolean;
   throttlePut?: boolean;
   throttlePoll?: boolean;
 } = {}) {
   const uploads = new Map<string, State | State[]>();
   const requests: { method?: string; url?: string; headers: IncomingHttpHeaders; bytes: number }[] = [];
+  let puts = 0;
   const server = createServer(async (req, res) => {
     const call = { method: req.method, url: req.url, headers: req.headers, bytes: 0 };
     requests.push(call);
@@ -50,16 +52,17 @@ export async function fakeSymbols(options: {
       res.setHeader('Retry-After', '0');
       return reply(429, { error: 'too many symbol uploads' });
     }
+    if ((held && options.busyPoll && req.method === 'GET') ||
+        (req.method === 'PUT' && ++puts <= (options.spoolFull ?? 0))) {
+      res.setHeader('Retry-After', '600');
+      return reply(503, { error: 'symbol spool is full' });
+    }
     if (req.method === 'GET' && pathname === '/v1/symbols/check') {
       if (Array.isArray(stored) && stored.length > 1) uploads.set(fingerprint, stored.slice(1));
       return held ? reply(200, { ...record, ...held }) : reply(404, { error: 'unknown fingerprint' });
     }
     if (req.method !== 'PUT' || pathname !== '/v1/symbols') return reply(400, { error: 'bad route' });
     if (options.noWorker) return reply(503, { error: 'symbol conversion is not set up on this server' });
-    if (options.full) {
-      res.setHeader('Retry-After', '600');
-      return reply(503, { error: 'symbol spool is full' });
-    }
     if (options.limit) return reply(409, { error: 'storage limit reached' });
     const hash = createHash('sha256');
     try {

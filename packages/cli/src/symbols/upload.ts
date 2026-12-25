@@ -93,6 +93,9 @@ function dartMap(path: string) {
   }
 }
 
+export const clock = { now: () => Date.now(), sleep: (ms: number) => sleep(ms) };
+
+const busyLimitMs = 10 * 60 * 1000;
 const name = 'duckpanel symbols upload';
 
 export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
@@ -102,17 +105,34 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   const warn = (line: string) => console.error(clean(line));
 
   let deadline = Infinity;
-  const remaining = () => Math.max(0, deadline - Date.now());
+  const remaining = () => Math.max(0, deadline - clock.now());
   const expired = new Error();
 
+  let busyLeft = busyLimitMs;
   async function retry(call: () => Promise<Answer>) {
-    for (let tries = 0; ; tries++) {
+    let busy = false;
+    let repeats = 0;
+    for (;;) {
       const answer = await call();
-      if (answer.status !== 429 || tries === 5) return answer;
-      const seconds = retrySeconds(answer.retryAfter) ?? 20;
-      const wait = Math.min(seconds, 60, remaining() / 1000);
-      warn(`rate limited by the server, waiting ${Math.ceil(wait)} s`);
-      await sleep(wait * 1000);
+      const seconds = retrySeconds(answer.retryAfter);
+      if (answer.status === 503 && seconds !== undefined) {
+        const delay = Math.min(seconds * 1000, 30000, remaining());
+        if (delay > busyLeft || busyLeft <= 0) return answer;
+        if (!busy) {
+          say(`the server is busy (symbol spool is full), waiting for it to catch up (at most ${Math.ceil(busyLeft / 60000)} more minutes)`);
+          busy = true;
+        }
+        const start = clock.now();
+        await clock.sleep(delay);
+        busyLeft -= Math.max(delay, clock.now() - start);
+      } else {
+        if (answer.status !== 429 || repeats === 5) return answer;
+        repeats++;
+        busy = false;
+        const wait = Math.min(seconds ?? 20, 60, remaining() / 1000);
+        warn(`rate limited by the server, waiting ${Math.ceil(wait)} s`);
+        await clock.sleep(wait * 1000);
+      }
       if (!remaining()) throw expired;
     }
   }
@@ -243,7 +263,7 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
       failed++;
     }
   }
-  deadline = Date.now() + (timeout ?? 600) * 1000;
+  deadline = clock.now() + (timeout ?? 600) * 1000;
   polling: while (pending.size && remaining()) {
     for (const sent of pending) {
       if (!remaining()) break;
@@ -265,7 +285,11 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
         pending.delete(sent);
       }
     }
-    if (pending.size && remaining()) await sleep(Math.min(5000, remaining()));
+    const left = remaining();
+    if (pending.size && left) {
+      await clock.sleep(Math.min(5000, left));
+      if (left <= 5000) break;
+    }
   }
   for (const { label } of pending) warn(`still waiting ${label}`);
   failed += pending.size;

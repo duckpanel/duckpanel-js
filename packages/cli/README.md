@@ -88,7 +88,8 @@ npx duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--stric
 Pass one or more files or folders. The command walks folders recursively, skips symbolic
 links and identifies files by their contents. It checks each file's SHA-256 fingerprint
 with the server and streams new files with gzip compression.
-HTTP 401, 409 and 503 end the run immediately, while a 429 makes the command print how long it will wait before retrying.
+When the server says it is busy, the command waits up to 10 minutes in total for it to catch up, then stops with exit 1.
+HTTP 401, 409 and 503 without a Retry-After header end the run immediately, while a 429 makes the command print how long it will wait before retrying.
 
 The command skips object files and CMake build folders because they contain temporary files
 the app never loads. It skips extra copies of the same library, keeping the copy with debug info.

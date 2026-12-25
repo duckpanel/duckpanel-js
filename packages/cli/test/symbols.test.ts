@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { clock, runSymbolsUpload } from '../src/symbols/upload';
 import { elf, fakeSymbols } from './fake-symbols';
 
 const token = 'dp_up_private_test';
@@ -128,13 +129,71 @@ test('wrong token stops the run and the token is never printed', async () => {
 test.each([
   ['noWorker', 'symbol conversion is not set up on this server'],
   ['limit', 'storage limit reached'],
-  ['full', 'the server is busy (symbol spool is full); try again in about 10 minutes'],
 ] as const)('%s stops the run even for a 503 before the body is read', async (key, reason) => {
   second();
   options[key] = true;
   truncateSync(app, 50_000_000);
   expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining(reason) });
   expect(fake.requests).toHaveLength(2);
+});
+
+async function timedUpload(...args: string[]) {
+  let elapsed = 0;
+  vi.spyOn(clock, 'now').mockImplementation(() => elapsed);
+  vi.spyOn(clock, 'sleep').mockImplementation(async ms => { elapsed += ms; });
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const code = await runSymbolsUpload([dir, ...args], { DUCKPANEL_URL: fake.url, DUCKPANEL_UPLOAD_TOKEN: token });
+    const stdout = log.mock.calls.flat().join('\n');
+    const stderr = error.mock.calls.flat().join('\n');
+    expect(stdout + stderr).not.toContain(token);
+    return { code, elapsed, stdout, stderr };
+  } finally {
+    vi.restoreAllMocks();
+  }
+}
+
+test('busy server retries the same upload until it succeeds', async () => {
+  second();
+  options.spoolFull = 3;
+  const result = await timedUpload();
+  expect(result).toMatchObject({ code: 0, elapsed: 90000, stderr: '' });
+  expect(result.stdout.split('\n').filter(line => line.includes('waiting for it to catch up'))).toEqual([
+    'the server is busy (symbol spool is full), waiting for it to catch up (at most 10 more minutes)',
+  ]);
+  expect(fake.uploads.size).toBe(2);
+});
+
+test('busy server stops the run after ten minutes', async () => {
+  second();
+  options.spoolFull = Infinity;
+  expect(await timedUpload()).toMatchObject({
+    code: 1, elapsed: 600000,
+    stderr: 'duckpanel symbols upload: 503 the server is busy (symbol spool is full); try again in about 10 minutes',
+  });
+  expect(new Set(fake.requests.filter(r => r.method === 'PUT').map(r => r.url)).size).toBe(1);
+});
+
+test('busy server handling never waits for a missing worker', async () => {
+  options.noWorker = true;
+  expect(await timedUpload()).toMatchObject({ code: 1, elapsed: 0, stdout: '' });
+});
+
+test('busy server waits share one budget across uploads and polling', async () => {
+  options.spoolFull = 3;
+  options.busyPoll = true;
+  const result = await timedUpload('--wait');
+  expect(result).toMatchObject({ code: 1, elapsed: 600000 });
+  expect(result.stdout.match(/at most \d+ more minutes/g)).toEqual(['at most 10 more minutes', 'at most 9 more minutes']);
+  expect(result.stderr).toContain('503 the server is busy');
+});
+
+test('busy server polling respects --timeout', async () => {
+  options.busyPoll = true;
+  expect(await timedUpload('--wait', '--timeout', '60')).toMatchObject({
+    code: 1, elapsed: 60000, stderr: expect.stringContaining('still waiting ' + app),
+  });
 });
 
 test('429 is waited out', async () => {
