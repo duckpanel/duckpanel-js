@@ -7,7 +7,7 @@
  *
  *   node test/device/run.mjs [--platform ios|android] [--keep] [scenario …]
  *
- * The crash scenarios (`sigsegv`, `abort`, `systemcrash`, `jvmcrash`; Android only for now) crash the app
+ * The crash scenarios (`sigsegv`, `abort`, `systemcrash`, `jvmcrash`, `exitcrash`; Android only for now) crash the app
  * from the fixture's own native library or Kotlin code, relaunch it and check the report it sends about
  * the crashed run. The Expo template's Release build runs R8 (`android.enableMinifyInReleaseBuilds`): the
  * JVM crash's frames then carry R8's map id, and its mapping file names the fixture's hook.
@@ -55,6 +55,7 @@ const CRASHES = {
   abort: { type: 'SIGABRT', message: 'Abort', abortMessage: 'duckpanel test abort' },
   // API 31+ only: no record of ours, so Android's record alone, with the run file's context.
   systemcrash: { type: 'SIGSEGV', message: 'Invalid memory access', system: true },
+  exitcrash: { type: 'CRASH', system: true, exit: true },
   jvmcrash: { type: 'IllegalStateException', message: 'duckpanel test JVM crash', jvm: true },
 };
 const HOOKS_LIB = 'libduckpanel_test_hooks.so';
@@ -79,6 +80,10 @@ function crashChecks(events, name) {
       ? ['no screen or trail saved: none sent', p.$screen_name === undefined && Array.isArray(p.$trail) && p.$trail.length === 0]
       : ["the crashed run's screen and trail", p.$screen_name === 'Crash test' &&
         Array.isArray(p.$trail) && JSON.stringify(p.$trail).includes('device scenario')],
+  ];
+  if (crash.exit) return [...context,
+    ['fatal unhandled exit', p.$mechanism === 'exit' && p.$fatal === true && p.$handled === false],
+    ['no duplicate report', events.filter(e => e.event === '$error').length === 1],
   ];
   if (crash.jvm) return [...context, ...jvmChecks(events, p, frames)];
   const checks = [
@@ -204,6 +209,7 @@ const SCENARIOS = {
   abort: crashChecks,
   systemcrash: crashChecks,
   jvmcrash: crashChecks,
+  exitcrash: crashChecks,
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -483,7 +489,8 @@ try {
       for (const name of names) {
         console.log(`android ${name}`);
         launchedAt = events.length;
-        if (CRASHES[name]?.system && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
+        if (name === 'exitcrash' && target.api < 30) { console.log('  skipped: API 30+ only'); continue; }
+        if (name === 'systemcrash' && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
         if (CRASHES[name]) adb('logcat', '-b', 'crash', '-c');
         run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);

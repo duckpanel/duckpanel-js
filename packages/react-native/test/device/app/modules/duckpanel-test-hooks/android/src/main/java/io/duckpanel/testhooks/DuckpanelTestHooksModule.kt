@@ -13,6 +13,7 @@ class DuckpanelTestHooksModule : Module() {
     OnCreate { FixtureCrash.chain() }
 
     // An uncaught Kotlin exception on another thread; returns once the crash has started.
+    Function("exitForTest") { -> FixtureCrash.bypass() }
     Function("throwForTest") { -> FixtureCrash.crash() }
 
     Function("blockFrameForTest") { ->

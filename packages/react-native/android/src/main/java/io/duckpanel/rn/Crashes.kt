@@ -52,6 +52,8 @@ internal object Crashes {
         ?: if (previous.debugger) null else runCatching { systemCrash(context, previous) }.getOrNull()
       val report = crash?.let { fields(it) to it.time } ?: runCatching {
         JvmCrashes.read(File(dir, "${previous.pid}.jvm"), contextKeys)
+      }.getOrNull() ?: if (previous.debugger) null else runCatching {
+        ExitRecords.read(context, previous.pid, previous.start, previous.fields)
       }.getOrNull()
       report?.let { (fields, time) ->
         records.add(mapOf("id" to previous.pid.toString(), "fields" to plain(fields), "time" to time))

@@ -237,7 +237,7 @@ it('records the native hang number and sends the recovered UI-thread hang as a n
 it('sends a hang saved by a killed run as fatal at the next start, then clears it', () => {
   const { native, calls } = hangNative(savedHang);
   init(hangOptions);
-  expect(calls).toEqual(['savedHang', 'clearHang', 'start']);
+  expect(calls).toEqual(['savedHang', 'start', 'clearHang']);
   const sent = errors();
   expect(sent).toHaveLength(1);
   expect(sent[0]!.props).toMatchObject({
@@ -251,7 +251,7 @@ it('with hangs off tells native, listens to nothing and drops a saved hang', () 
   init({ ...hangOptions, performance: { ...hangOptions.performance, hangs: false } });
   expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangs: false }));
   expect(native.addListener).not.toHaveBeenCalledWith('hang', expect.any(Function));
-  expect(calls).toEqual(['savedHang', 'clearHang', 'start']);
+  expect(calls).toEqual(['savedHang', 'start', 'clearHang']);
   expect(errors()).toHaveLength(0);
 });
 
@@ -419,4 +419,15 @@ it('builds and sends nothing once native says an uncaught crash started', async 
   // The event stays queued on disk for the next launch; no batch was built from it.
   expect(kvStore.get('dp_test_key_outbox')).toBe('[]');
   expect(kvStore.get('dp_test_key_queue')).toContain('after_crash');
+});
+
+it.each(['anr', 'oom', 'exit', 'signal', 'exception'])('prefers a %s record to a saved hang', mechanism => {
+  const clearHang = vi.fn();
+  install(() => ({
+    savedHang: () => savedHang, clearHang, clearRecord: vi.fn(),
+    start: () => [{ id: '42', fields: { $mechanism: mechanism, $error_type: 'Crash' } }],
+  }));
+  init(hangOptions);
+  expect(errors().map(e => e.props.$mechanism)).toEqual([mechanism]);
+  expect(clearHang).toHaveBeenCalledOnce();
 });

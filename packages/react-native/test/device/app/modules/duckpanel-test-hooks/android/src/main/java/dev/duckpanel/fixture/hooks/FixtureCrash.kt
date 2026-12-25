@@ -13,10 +13,13 @@ object FixtureCrash {
   @Volatile private var chained = false
   @Volatile private var slow = false
 
+  private var original: Thread.UncaughtExceptionHandler? = null
+
   @Synchronized fun chain() {
     if (chained) return
     chained = true
     val previous = Thread.getDefaultUncaughtExceptionHandler()
+    original = previous
     Thread.setDefaultUncaughtExceptionHandler { thread, error ->
       if (slow) {
         started.countDown()
@@ -31,6 +34,14 @@ object FixtureCrash {
     slow = true
     Thread({ fail() }, "fixture-crash").start()
     started.await(5, TimeUnit.SECONDS)
+  }
+
+  // Deliver directly to the pre-SDK handler so only Android records the crash.
+  fun bypass() {
+    Thread({ fail() }, "fixture-exit").apply {
+      uncaughtExceptionHandler = original
+      start()
+    }
   }
 
   private fun fail(): Nothing = throw IllegalStateException("duckpanel test JVM crash")

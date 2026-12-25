@@ -109,16 +109,8 @@ export function nativeHooks(
     changed, refresh,
     start() {
       retainHang = false;
-      try {
-        const saved = native?.savedHang?.();
-        if (saved) {
-          const hang = options.hangs ? hangReport(saved, options.hangErrorMs) : undefined;
-          let context = {};
-          try { context = JSON.parse(storage.get(hangKey) ?? '{}'); } catch { /* Missing context. */ }
-          retainHang = !!hang && !capture.reportNative({ ...context, ...hang.fields }, true, hang.time);
-          if (!retainHang) native?.clearHang();
-        }
-      } catch { /* No saved hang. */ }
+      let saved;
+      try { saved = native?.savedHang?.(); } catch { /* No saved hang. */ }
       if (options.hangs) {
         try {
           hangs = native?.addListener('hang', event => {
@@ -151,13 +143,24 @@ export function nativeHooks(
           });
         } catch { /* Other hooks can still start. */ }
       }
+      let hasRecord = false;
       try {
         for (const { id, fields, time } of native?.start(options) ?? []) {
+          hasRecord = true;
           try {
             if (capture.reportNative(fields, true, time)) native?.clearRecord(id);
           } catch { /* Keep this record and continue recovery. */ }
         }
       } catch { /* JS capture stays active. */ }
+      try {
+        if (saved) {
+          const hang = !hasRecord && options.hangs ? hangReport(saved, options.hangErrorMs) : undefined;
+          let context = {};
+          try { context = JSON.parse(storage.get(hangKey) ?? '{}'); } catch { /* Missing context. */ }
+          retainHang = !!hang && !capture.reportNative({ ...context, ...hang.fields }, true, hang.time);
+          if (!retainHang) native?.clearHang();
+        }
+      } catch { /* No saved hang. */ }
       active = true;
       refresh();
     },

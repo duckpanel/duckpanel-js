@@ -32,6 +32,7 @@ const scenarios: Record<string, () => void> = {
   systemcrash: () => crash('systemcrash'),
   // An uncaught Kotlin exception. Once it has started, JavaScript keeps tracking and flushing for 2.5 s:
   // nothing may leave this process; those events go at the next launch.
+  exitcrash: () => crash('exitcrash'),
   jvmcrash: () => crash('jvmcrash'),
   report: () => {},
   appstart: () => {},
@@ -55,16 +56,17 @@ const scenarios: Record<string, () => void> = {
   },
 };
 
-const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash']);
+const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcrash']);
 
 async function crash(name: string): Promise<never> {
-  const native = requireOptionalNativeModule<{ crashForTest(kind: string): void; throwForTest(): void }>('DuckpanelTestHooks');
+  const native = requireOptionalNativeModule<{ crashForTest(kind: string): void; exitForTest(): void; throwForTest(): void }>('DuckpanelTestHooks');
   duckpanel.screen('Crash test');
   duckpanel.track('device scenario', { scenario: name, known: true });
   await duckpanel.flush();
   // The context push is throttled to 250 ms.
   await new Promise(resolve => setTimeout(resolve, 1000));
-  if (name !== 'jvmcrash') native?.crashForTest(name);
+  if (name === 'exitcrash') native?.exitForTest();
+  else if (name !== 'jvmcrash') native?.crashForTest(name);
   else {
     native?.throwForTest();
     for (let i = 0; i < 10; i++) {
@@ -87,7 +89,7 @@ void scenarioName().then(async (name) => {
   // `latestart` starts the SDK 3 s after launch, long after the first native frame.
   if (name === 'latestart') await new Promise(resolve => setTimeout(resolve, 3000));
   // The hooks module chains its uncaught-exception handler when created: before the SDK's, so it runs after it.
-  if (name === 'jvmcrash') requireOptionalNativeModule('DuckpanelTestHooks');
+  if (name === 'jvmcrash' || name === 'exitcrash') requireOptionalNativeModule('DuckpanelTestHooks');
   duckpanel.init({
     key: 'device-test', flushIntervalMs: 1000, endpoint: process.env.EXPO_PUBLIC_DUCKPANEL_ENDPOINT,
     // A crashing run has its own release and version: the report must carry these, not the next run's.
