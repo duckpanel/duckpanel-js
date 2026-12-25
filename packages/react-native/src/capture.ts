@@ -17,13 +17,15 @@ export interface CaptureOptions {
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
   captureConsole?: boolean;
   beforeSend?: BeforeSend;
+  changed?: () => void;
 }
 
 export interface Capture {
   /** An error the app caught itself. */
   captureError(err: unknown, context?: Record<string, unknown>): void;
-  /** A UI-thread hang: the native fields replace the built report's. */
-  reportHang(fields: Record<string, unknown>, fatal: boolean): void;
+  /** Native reports return true only once queued. Fatal records describe an earlier run. */
+  reportNative(fields: Record<string, unknown>, fatal: boolean): boolean;
+  snapshot(): Crumb[];
   /** A crumb from outside the client: a screen change, a log line, a failed request. */
   addCrumb(crumb: Crumb): void;
   /** Forgets the crumbs this capture keeps: a logout clears them along with the client's own. */
@@ -63,7 +65,7 @@ export function addCrumb(crumb: Crumb): void {
  */
 export function startCapture(opts: CaptureOptions): Capture {
   const { client } = opts;
-  const trail = new Trail(MAX_CRUMBS);
+  const trail = new Trail(MAX_CRUMBS, opts.changed);
   const limiter = new Limiter(5, Date.now);
   crumbs.current = trail;
 
@@ -77,19 +79,20 @@ export function startCapture(opts: CaptureOptions): Capture {
    */
   function capture(
     err: unknown, handled: boolean, fatal: boolean, context?: Record<string, unknown>, fields?: Record<string, unknown>,
-  ): void {
-    if (stopped || client.hasOptedOut()) return;
+  ): boolean {
+    if (stopped || client.hasOptedOut()) return false;
+    const previous = !!fields && fatal;
     try {
       const device = deviceProps();
       const report = buildReport(err, {
         handled,
         fatal,
-        screenName: client.currentScreen?.(),
-        trail: snapshot(),
+        screenName: previous ? undefined : client.currentScreen?.(),
+        trail: previous ? [] : snapshot(),
         context,
         debugId: text(device.$debug_id),
-        release: opts.release ?? text(device.$release),
-        updateId: text(device.$update_id),
+        release: previous ? undefined : opts.release ?? text(device.$release),
+        updateId: previous ? undefined : text(device.$update_id),
         environment: opts.environment,
       });
       if (fields) {
@@ -99,16 +102,18 @@ export function startCapture(opts: CaptureOptions): Capture {
       }
 
       const edited = opts.beforeSend ? opts.beforeSend(report) : report;
-      if (!edited) return;
+      if (!edited) return false;
 
       const admit = limiter.admit(limitKey(edited));
-      if (!admit.send) return;
+      if (!admit.send) return false;
 
       // The queue is saved synchronously even when attachments are still being prepared.
-      client.sendError({ ...edited, $repeats: admit.repeats }, fatal || fields || edited.$fatal === true ? undefined : client.attachFor(edited));
+      const attachments = fatal || fields || edited.$fatal === true ? undefined : client.attachFor(edited);
+      const queued = client.sendError({ ...edited, $repeats: admit.repeats }, attachments, previous);
       void client.flush();
+      return queued;
     } catch {
-      // The SDK's own failure: swallowed, and never fed back to the handlers below.
+      return false; // The SDK's own failure: swallowed, and never fed back to the handlers below.
     }
   }
 
@@ -231,7 +236,8 @@ export function startCapture(opts: CaptureOptions): Capture {
 
   const captureHandle: Capture = {
     captureError: (err, context) => capture(err, true, false, context),
-    reportHang: (fields, fatal) => capture(undefined, false, fatal, undefined, fields),
+    snapshot,
+    reportNative: (fields, fatal) => capture(undefined, false, fatal, undefined, fields),
     addCrumb,
     reset: () => trail.clear(),
     stop() {

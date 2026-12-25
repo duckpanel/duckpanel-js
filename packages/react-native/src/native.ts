@@ -1,3 +1,6 @@
+import type { Capture } from './capture';
+import type { KeyValueStorage } from '../../web/src/storage';
+import { byteLength } from '../../internal/errors/trail';
 import type { NativeClient } from './measure';
 
 type NativeOptions = ReturnType<NativeClient['nativeOptions']>;
@@ -8,10 +11,12 @@ interface DuckpanelNative {
   addListener(name: 'hang', receive: (event: { ms: number; error?: string }) => void): { remove(): void };
   version(): string;
   /** The hang a killed run saved (JSON with `$frames` and `$modules`), or null. */
-  savedHang(): string | null;
+  savedHang?(): string | null;
   clearHang(): void;
   started(): boolean;
-  start(options: NativeOptions): void;
+  start(options: NativeOptions): { id: string; fields: Record<string, unknown> }[] | void;
+  clearRecord(id: string): void;
+  setContext(json: string): void;
   stop(): void;
 }
 
@@ -23,9 +28,6 @@ function nativeModule(): DuckpanelNative | undefined {
     return undefined;
   }
 }
-
-/** Sends a UI-thread hang's stack as an error report. */
-export type ReportHang = (fields: Record<string, unknown>, fatal: boolean) => void;
 
 /** The native stack of a hang error, or nothing if the saved JSON is unusable. */
 function hangFields(json: unknown, hangErrorMs: number): Record<string, unknown> | undefined {
@@ -44,21 +46,64 @@ function hangFields(json: unknown, hangErrorMs: number): Record<string, unknown>
   }
 }
 
-export function nativeHooks(client: NativeClient, reportHang: ReportHang) {
+export function nativeHooks(
+  client: NativeClient, capture: Capture, storage: KeyValueStorage, key: string,
+  release: unknown, appVersion: unknown,
+) {
   const options = client.nativeOptions();
   let subscription: { remove(): void } | undefined;
   let frames: { remove(): void } | undefined;
   let hangs: { remove(): void } | undefined;
   const native = nativeModule();
+  // Older watchdogs save only frames. Keep their context across a process kill.
+  const hangKey = 'duckpanel.hang.' + key;
+  let retainHang = false;
+  let active = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending = false;
+  function refresh() {
+    if (!active || !native) return;
+    try {
+      const context = {
+        $release: release, $app_version: appVersion, $session_id: client.currentSession(),
+        $screen_name: client.currentScreen(), $trail: capture.snapshot(),
+      };
+      // Count each crumb once, including the separator between entries.
+      const trail = context.$trail;
+      context.$trail = [];
+      let remaining = 12 * 1024 - byteLength(JSON.stringify(context));
+      for (let i = trail.length - 1; i >= 0; i--) {
+        remaining -= byteLength(JSON.stringify(trail[i])) + (context.$trail.length ? 1 : 0);
+        if (remaining < 0) break;
+        context.$trail.unshift(trail[i]!);
+      }
+      let json = JSON.stringify(context);
+      if (byteLength(json) > 12 * 1024) json = JSON.stringify({ $session_id: context.$session_id, $trail: [] });
+      native.setContext?.(json);
+      if (options.hangs && native.savedHang && !retainHang) storage.set(hangKey, json);
+    } catch { /* Optional crash capture must never interrupt the app. */ }
+  }
+  function changed() {
+    if (!active || !native) return;
+    if (timer !== undefined) { pending = true; return; }
+    refresh();
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (pending) { pending = false; changed(); }
+    }, 250);
+  }
   return {
+    changed, refresh,
     start() {
+      retainHang = false;
       try {
-        // A hang still held when the last run was killed: sent fatal, then forgotten.
-        const saved = native?.savedHang();
+        const saved = native?.savedHang?.();
         if (saved) {
           const fields = options.hangs ? hangFields(saved, options.hangErrorMs) : undefined;
-          if (fields) reportHang(fields, true);
-          native?.clearHang();
+          let context = {};
+          try { context = JSON.parse(storage.get(hangKey) ?? '{}'); } catch { /* Missing context. */ }
+          retainHang = !!fields && !capture.reportNative({ ...context, ...fields }, true);
+          if (!retainHang) native?.clearHang();
         }
       } catch { /* No saved hang. */ }
       if (options.hangs) {
@@ -67,7 +112,7 @@ export function nativeHooks(client: NativeClient, reportHang: ReportHang) {
             try {
               if (Number.isFinite(event.ms)) client.recordHang(event.ms);
               const fields = event.error ? hangFields(event.error, options.hangErrorMs) : undefined;
-              if (fields) reportHang(fields, false);
+              if (fields) capture.reportNative(fields, false);
             } catch { /* Ignore malformed events. */ }
           });
         } catch { /* Other hooks can still start. */ }
@@ -93,9 +138,24 @@ export function nativeHooks(client: NativeClient, reportHang: ReportHang) {
           });
         } catch { /* Other hooks can still start. */ }
       }
-      try { native?.start(options); } catch { /* JS capture stays active. */ }
+      try {
+        for (const { id, fields } of native?.start(options) ?? []) {
+          try {
+            if (capture.reportNative(fields, true)) native?.clearRecord(id);
+          } catch { /* Keep this record and continue recovery. */ }
+        }
+      } catch { /* JS capture stays active. */ }
+      active = true;
+      refresh();
     },
-    stop() {
+    stop(optOut = false) {
+      if (optOut) {
+        try { storage.set(hangKey, '{}'); } catch { /* Storage unavailable. */ }
+        try { native?.clearHang(); } catch { /* No watchdog. */ }
+      }
+      active = pending = false;
+      clearTimeout(timer);
+      timer = undefined;
       try { subscription?.remove(); } catch { /* Continue cleanup. */ }
       subscription = undefined;
       try { frames?.remove(); } catch { /* Continue cleanup. */ }

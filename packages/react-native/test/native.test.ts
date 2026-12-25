@@ -1,3 +1,4 @@
+import { addCrumb } from '../src/capture';
 import { Client } from '../../web/src/client';
 import { AppState } from './mocks/react-native';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -277,4 +278,73 @@ it('falls back to 2000 ms with one warning when hangErrorMs is not a number', ()
   expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ hangErrorMs: 2000 }));
   expect(warn.mock.calls).toStrictEqual([['duckpanel: hangErrorMs must be a finite number, using 2000']]);
   warn.mockRestore();
+});
+
+it('queues launch records with only saved context before acknowledging them', () => {
+  const previous = { $release: 'old', $app_version: '1', $session_id: 'old-session', $screen_name: 'Cart',
+    $trail: [{ kind: 'event', t: 1, message: 'checkout' }] };
+  const fields = { $error_type: 'ANR', $mechanism: 'anr', $frames: [] };
+  const clearRecord = vi.fn();
+  install(() => ({
+    start() {
+      addCrumb({ kind: 'custom', t: Date.now(), message: 'new launch' });
+      return [{ id: 'a', fields: { ...fields, ...previous } }, { id: 'b', fields: { ...fields, $error_type: 'Exit' } }];
+    },
+    clearRecord,
+  }));
+  const seen = vi.fn(report => report);
+  init({ ...options, release: 'new', appVersion: '2', beforeSend: seen });
+  expect(seen).toHaveBeenCalledWith(expect.objectContaining(previous));
+  expect(errors()[0]?.props).toMatchObject({ ...previous, $fatal: true, $handled: false });
+  const missing = errors()[1]!.props;
+  expect(missing.$trail).toEqual([]);
+  for (const key of Object.keys(previous).slice(0, 4)) expect(missing).not.toHaveProperty(key);
+  expect(clearRecord.mock.calls).toEqual([['a'], ['b']]);
+});
+
+it('retains rejected records and bounds throttled context to the newest crumbs', () => {
+  vi.useFakeTimers();
+  try {
+    const setContext = vi.fn();
+    const clearRecord = vi.fn();
+    install(() => ({ start: () => [{ id: 'a', fields: { $error_type: 'ANR' } }], setContext, clearRecord }));
+    const client = init({ ...options, beforeSend: () => null, release: 'old', appVersion: '1' });
+    client.screen('Cart');
+    for (let i = 0; i < 25; i++) client.track('step' + i, { text: '猫'.repeat(500) });
+    vi.advanceTimersByTime(1000);
+    expect(setContext.mock.calls.length).toBeLessThan(5);
+    const json = setContext.mock.calls.at(-1)![0];
+    expect(Buffer.byteLength(json)).toBeLessThanOrEqual(12288);
+    const context = JSON.parse(json);
+    expect(context).toMatchObject({ $release: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Cart' });
+    expect(context.$trail.at(-1).message).toBe('step24');
+    expect(clearRecord).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('recovers a killed watchdog with the prior session, version, screen and trail', () => {
+  hangNative();
+  const first = init({ ...hangOptions, release: 'previous', appVersion: '1' });
+  first.screen('Account');
+  first.destroy();
+  const { native } = hangNative(savedHang);
+  native.savedHang.mockImplementation(() => {
+    addCrumb({ kind: 'custom', t: Date.now(), message: 'new launch' });
+    return savedHang;
+  });
+  const next = init({ ...hangOptions, release: 'current', appVersion: '2' });
+  next.captureError(new Error('current'));
+  const [old, currentError] = errors();
+  expect(old!.props).toMatchObject({
+    $release: 'previous', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
+    $trail: [expect.objectContaining({ message: 'Account' })],
+  });
+  expect(old!.props.$session_id).not.toEqual(currentError!.props.$session_id);
+});
+
+it('keeps the native record when synchronous queue storage fails', () => {
+  const clearRecord = vi.fn();
+  install(() => ({ start: () => [{ id: 'a', fields: { $error_type: 'ANR' } }], clearRecord }));
+  init({ ...options, storage: { ...expoStorage(), set() { throw new Error('full'); } } });
+  expect(clearRecord).not.toHaveBeenCalled();
 });

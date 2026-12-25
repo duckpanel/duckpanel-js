@@ -27,13 +27,14 @@ export class Trail {
   private readonly max: number;
   private crumbs: Crumb[] = [];
 
-  constructor(max = MAX_CRUMBS) {
+  constructor(max = MAX_CRUMBS, private readonly changed?: () => void) {
     this.max = max;
   }
 
   add(crumb: Crumb): void {
     this.crumbs.push(fit(crumb));
     if (this.crumbs.length > this.max) this.crumbs.splice(0, this.crumbs.length - this.max);
+    this.changed?.();
   }
 
   /** A copy, oldest first, so a report never edits the trail it came from. */

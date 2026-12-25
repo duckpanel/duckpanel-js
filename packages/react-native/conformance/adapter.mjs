@@ -61,13 +61,26 @@ globalThis.cancelAnimationFrame = id => frames.delete(id);
 // it over on recovery and keeps it for the next launch if the process is killed first.
 const listeners = {};
 const hangFile = join(process.env.DUCKPANEL_CONFORMANCE_STATE_DIR, 'hang');
+const recordFile = join(process.env.DUCKPANEL_CONFORMANCE_STATE_DIR, 'record');
+let context = {};
 let nativeOptions;
 const native = {
   addListener(name, receive) {
     listeners[name] = receive;
     return { remove() { if (listeners[name] === receive) delete listeners[name]; } };
   },
-  start(options) { nativeOptions = options; },
+  start(options) {
+    nativeOptions = options;
+    if (!options.captureErrors || !existsSync(recordFile)) return [];
+    return [JSON.parse(readFileSync(recordFile, 'utf8'))];
+  },
+  setContext(json) { context = JSON.parse(json); },
+  clearRecord() { unlinkSync(recordFile); },
+  save(fields) {
+    if (!nativeOptions?.captureErrors) return;
+    this.clearHang();
+    writeFileSync(recordFile, JSON.stringify({ id: 'record', fields: { ...context, ...fields } }));
+  },
   stop() { nativeOptions = undefined; },
   savedHang: () => existsSync(hangFile) ? readFileSync(hangFile, 'utf8') : null,
   clearHang() { if (existsSync(hangFile)) unlinkSync(hangFile); },
@@ -145,6 +158,23 @@ async function execute(command) {
         key: command.key,
       });
       return;
+    case 'crash':
+      native.save({
+        $error_type: 'SIGABRT', $error_message: 'Aborted', $mechanism: 'signal',
+        $frames: [{ kind: 'native', addr: '0x100010', module: 0, in_app: true }],
+        $modules: [{ name: 'libapp.so', base: '0x100000', debug_id: 'b'.repeat(40), arch: 'arm64' }],
+      });
+      return;
+    case 'last_exit': {
+      const reason = command.reason;
+      const oom = reason === 'oom' || reason === 'oom_probable';
+      native.save({
+        $error_type: oom ? 'OutOfMemory' : reason === 'anr' ? 'ANR' : reason,
+        $mechanism: oom ? 'oom' : reason, $frames: [], $error_message: reason,
+        ...(reason === 'oom_probable' && { $probable: true }),
+      });
+      return;
+    }
     case 'attachment_source':
       for (const line of command.log ?? []) client.recordLog(line);
       return;
@@ -229,5 +259,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   } catch (error) {
     send({ id, ok: false, error: String(error) });
   }
+  if (command.cmd === 'crash') process.exit(1);
   if (command.cmd === 'close') process.exit(0);
 }

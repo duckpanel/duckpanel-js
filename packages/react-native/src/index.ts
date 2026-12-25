@@ -57,6 +57,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     return props;
   }
   const device = appProps();
+  const storage = opts.storage ?? expoStorage();
   const client = new NativeClient({
     ...opts,
     // Every id on a phone comes from the SDK's own source, so no path ever reaches for the
@@ -64,7 +65,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     newId,
     // The server records this in `sdk.name`, so a phone's report does not claim to be a web page.
     sdkName: opts.sdkName ?? 'react-native',
-    storage: opts.storage ?? expoStorage(),
+    storage,
     // The web client's auto props say `$platform: "web"`, `$os: detectOs()`, for every
     // event including the ones it builds itself (`$identify`, `$set`): the phone's answer
     // replaces them here, so no path can send a phone's report as a web page's.
@@ -86,14 +87,17 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     console.warn('duckpanel: screenshots need the native module, which this version does not include');
   }
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
+  let changed: (() => void) | undefined;
   const capture = startCapture({
+    changed: () => changed?.(),
     client,
     release: opts.release,
     environment: environment(opts.environment),
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
   });
-  const native = nativeHooks(client, capture.reportHang);
+  const native = nativeHooks(client, capture, storage, opts.key, opts.release ?? device.$release, device.$app_version);
+  changed = native.changed;
   if (!client.hasOptedOut()) native.start();
   const stopMeasuring = startMeasuring(client);
 
@@ -104,9 +108,9 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     recordAppStart: (ms, kind) => client.recordAppStart(ms, kind),
     recordLog: (line) => client.recordLog(line),
     time: (name) => client.time(name),
-    screen: (name) => client.screen(name),
+    screen: (name) => { client.screen(name); native.changed(); },
     timeEnd: (name, props) => client.timeEnd(name, props),
-    track: (event, props, options) => client.track(event, props, options),
+    track: (event, props, options) => { client.track(event, props, options); native.changed(); },
     sendError: (props, attachments) => client.sendError(props, attachments),
     captureError: (err, context) => capture.captureError(err, context),
     trailSnapshot: () => client.trailSnapshot(),
@@ -123,10 +127,11 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
       client.reset();
       client.register(appProps());
       capture.reset();
+      native.refresh();
     },
     // The phone capture keeps its own crumbs, so clear them on both transitions.
     optOut: () => {
-      if (current.client === active && !client.hasOptedOut()) native.stop();
+      if (current.client === active && !client.hasOptedOut()) native.stop(true);
       client.optOut();
       capture.reset();
     },

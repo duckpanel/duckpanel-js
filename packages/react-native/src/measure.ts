@@ -5,10 +5,12 @@ import { Client, type InitOptions } from '../../web/src/client';
 declare const __DEV__: boolean | undefined;
 
 export class NativeClient extends Client {
+  private readonly captureNativeErrors: boolean;
   private readonly hangErrorMs: number;
 
   constructor(opts: InitOptions & { hangErrorMs?: number }) {
     super(opts);
+    this.captureNativeErrors = opts.captureErrors !== false;
     const fallback = Math.max(2000, this.hangThresholdMs);
     const { hangErrorMs = fallback } = opts;
     if (!Number.isFinite(hangErrorMs)) {
@@ -19,9 +21,11 @@ export class NativeClient extends Client {
     }
   }
 
+  currentSession() { return this.sessionId; }
+
   nativeOptions() {
     return {
-      captureErrors: true,
+      captureErrors: this.captureNativeErrors,
       appStart: this.measures('appStart'),
       frames: this.measures('frames'),
       hangs: this.measures('hangs'),

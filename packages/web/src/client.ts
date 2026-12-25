@@ -202,7 +202,7 @@ export class Client implements DuckpanelClient {
   private optedOut: boolean;
   private destroyed = false;
 
-  private sessionId: string;
+  protected sessionId: string;
   private lastTrackAt = Date.now();
   private sending: Promise<void> = Promise.resolve();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -524,8 +524,8 @@ export class Client implements DuckpanelClient {
   }
 
   /** @internal */
-  sendError(props: Record<string, unknown>, attachments?: Attachments): void {
-    if (this.optedOut || this.destroyed) return;
+  sendError(props: Record<string, unknown>, attachments?: Attachments, previousRun = false): boolean {
+    if (this.optedOut || this.destroyed) return false;
     const report = { ...props };
     const around = { ...this.superProps, ...this.auto, $session_id: this.sessionId };
     // Reserve the listing before trimming the trail, frames and context. If the
@@ -533,7 +533,16 @@ export class Client implements DuckpanelClient {
     const budget = MAX_REPORT_BYTES - (this.capture.logs || this.capture.screenshots ? 1024 : 0);
     holdToBudget(report, budget - sizeOf(around));
     const fits = sizeOf({ ...around, ...report }) <= budget;
-    this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()), attachments);
+    if (previousRun) {
+      // Only saved values may supply the previous run's context.
+      const defaults: Record<string, unknown> = this.mergedProps({}, fits);
+      for (const key of ['$release', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) delete defaults[key];
+      const now = Date.now();
+      return this.queueEvent(ERROR_EVENT, { ...defaults, ...report }, now, this.ttlFor(ERROR_EVENT, now), undefined, true);
+    } else {
+      this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()), attachments);
+    }
+    return true;
   }
 
   /** @internal */
@@ -690,7 +699,7 @@ export class Client implements DuckpanelClient {
     this.lastTrackAt = now;
   }
 
-  private queueEvent(event: string, props: Record<string, unknown>, now: number, ttlDays?: number, attachments?: Attachments): void {
+  private queueEvent(event: string, props: Record<string, unknown>, now: number, ttlDays?: number, attachments?: Attachments, requireStorage = false): boolean {
     const queued = {
       event,
       time: now,
@@ -703,7 +712,12 @@ export class Client implements DuckpanelClient {
     const before = this.dropped;
     this.trim();
     if (this.dropped !== before) this.write('dropped', this.dropped);
-    this.write('queue', this.queue);
+    const saved = this.write('queue', this.queue);
+    if (requireStorage && !saved) {
+      // The original record is still on disk. Don't also send a volatile copy.
+      this.queue.pop();
+      return false;
+    }
 
     if (Array.isArray(attachments)) this.listAttachments(queued, attachments);
     else if (attachments) {
@@ -714,6 +728,7 @@ export class Client implements DuckpanelClient {
       this.pending.set(queued, { done, slots: capture?.slots ?? 1, finish: capture?.finish });
     }
     if (this.queue.length >= this.flushAt) void this.flush();
+    return true;
   }
 
   register(props: Record<string, unknown>): void {
@@ -1007,11 +1022,13 @@ export class Client implements DuckpanelClient {
     }
   }
 
-  private write(name: string, value: unknown): void {
+  private write(name: string, value: unknown): boolean {
     try {
       this.storage.set(this.prefix + name, JSON.stringify(value));
+      return true;
     } catch {
       // A full or blocked storage must not break the app: the in-memory state goes on.
+      return false;
     }
   }
 }
