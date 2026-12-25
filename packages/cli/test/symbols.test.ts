@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { clock, runSymbolsUpload } from '../src/symbols/upload';
-import { elf, fakeSymbols } from './fake-symbols';
+import { elf, fakeSymbols, fatMach } from './fake-symbols';
 
 const token = 'dp_up_private_test';
 const hash = createHash('sha256').update('BSJB').digest('hex');
@@ -464,4 +464,91 @@ test('summarizes objects even when nothing remains', async () => {
   writeFileSync(app, elf('.symtab', true, true, '', 1));
   expect((await upload(dir)).stdout).toBe('skipped 1 file not worth sending (1 object or CMake build file)\n' +
     'no symbol files under ' + dir + ', nothing uploaded\n');
+});
+
+const lineFlag = '--il2cpp-line-map';
+const lineName = 'LineNumberMappings.json';
+const lineData = ' \n{}';
+const lineSha = createHash('sha256').update(lineData).digest('hex');
+const library = 'libil2cpp.so';
+function lineMap() {
+  const path = join(dir, lineName);
+  writeFileSync(path, lineData);
+  return path;
+}
+
+test('IL2CPP uploads and waits per ABI, then skips existing maps', async () => {
+  const map = lineMap();
+  const ids = ['01'.repeat(20), id] as const;
+  for (const [abi, build] of [['arm64-v8a', id], ['armeabi-v7a', ids[0]]] as const) {
+    mkdirSync(join(dir, abi));
+    writeFileSync(join(dir, abi, library), elf('.symtab', true, true, build));
+  }
+  options.states = { App: { state: 'done' }, [library]: { state: 'done' }, [lineName]: { state: 'done' } };
+  const result = await upload(dir, lineFlag, map, '--wait', '--timeout', '2');
+  expect(result.code).toBe(0);
+  const puts = fake.requests.filter(r => r.method === 'PUT');
+  expect(puts.slice(3).map(r => r.url)).toEqual(ids.map(i =>
+    '/v1/symbols?name=' + lineName + '&fingerprint=' + lineSha + '&debug_id=' + i));
+  fake.requests.length = 0;
+  const again = await upload(dir, lineFlag, map);
+  expect(again.code).toBe(0);
+  expect(fake.requests.some(r => r.method === 'PUT')).toBe(false);
+  for (const [index, build] of ids.entries()) {
+    const label = map + ' for ' + library + ' ' + build;
+    expect(puts[index + 3]).toMatchObject({ bytes: lineData.length, headers: { 'content-encoding': 'gzip' } });
+    expect(result.stdout).toContain('uploaded ' + label + ' (4 bytes)');
+    expect(result.stdout).toContain('done ' + label);
+    expect(again.stdout).toContain('already there ' + label + ' (done)');
+    expect(fake.requests.map(r => r.url)).toContain('/v1/symbols/check?fingerprint=' + lineSha + '&debug_id=' + build);
+  }
+});
+
+const assembly = 'GameAssembly.dylib';
+const first = '11111111-2222-3333-4444-555555555555';
+const last = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+test('IL2CPP sends each dSYM slice after the Dart map', async () => {
+  const dwarf = join(dir, assembly + '.dSYM/Contents/Resources/DWARF');
+  mkdirSync(dwarf, { recursive: true });
+  writeFileSync(join(dwarf, assembly), fatMach(last, first));
+  const result = await upload(dir, lineFlag, lineMap(), flag, dart());
+  expect(result.code).toBe(0);
+  expect(fake.requests.filter(r => r.method === 'PUT' && r.url?.includes('debug_id')).map(r => r.url)).toEqual([
+    '/v1/symbols?name=map.json&fingerprint=' + sha + '&debug_id=' + id,
+    ...[first, last].map(i => '/v1/symbols?name=' + lineName + '&fingerprint=' + lineSha + '&debug_id=' + i),
+  ]);
+});
+
+test('IL2CPP refuses invalid arguments and absent libraries before upload', async () => {
+  for (const args of [[], ['--wait'], [dir], [app + '.missing'], [app]]) {
+    const result = await upload(app, lineFlag, ...args);
+    expect(result.code).toBe(2);
+    if (args[0] === app) expect(result.stderr).toContain(app + ' is not an IL2CPP line map (a JSON object)');
+  }
+  expect(await upload(app, lineFlag, lineMap())).toMatchObject({
+    code: 2, stdout: '',
+    stderr: 'duckpanel symbols upload: --il2cpp-line-map needs libil2cpp.so, GameAssembly.dylib or UnityFramework (or their dSYMs) under the given paths, to read their debug id; none found, nothing uploaded. Run it after the build (for an exported Android project, after Gradle has built libil2cpp.so)\n',
+  });
+  expect(fake.requests).toHaveLength(0);
+});
+
+test('IL2CPP skips reading the map without a token', async () => {
+  expect((await run(['symbols', 'upload', app, lineFlag, app + '.missing'], '')).code).toBe(0);
+  expect(fake.requests).toHaveLength(0);
+});
+
+test('IL2CPP retries a busy map PUT and stops on 401 without printing the token', async () => {
+  writeFileSync(join(dir, assembly), fatMach(first, last));
+  fake.uploads.set(hash, { state: 'done' });
+  options.spoolFull = 1;
+  const map = join(dir, token + '.json');
+  writeFileSync(map, lineData);
+  expect(await timedUpload(lineFlag, map)).toMatchObject({ code: 0, elapsed: 30000 });
+  expect(fake.requests.filter(r => r.method === 'PUT').map(r => r.url?.split('debug_id=')[1])).toEqual([first, first, last]);
+  options.token = 'different';
+  fake.requests.length = 0;
+  expect((await upload(join(dir, assembly), lineFlag, map)).code).toBe(1);
+  expect(fake.requests).toHaveLength(1);
+  expect(fake.requests[0]?.url).toContain('debug_id=' + first);
 });

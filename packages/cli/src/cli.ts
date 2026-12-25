@@ -12,7 +12,8 @@ const HELP = `duckpanel ${CLI_VERSION}, the duckpanel command line
 Usage: duckpanel <command> <subcommand> [options]
 
 Commands:
-  symbols upload      Upload a build's native symbol files [--dart-obfuscation-map <file>]
+  symbols upload      Upload a build's native symbol files
+                      [--dart-obfuscation-map <file>] [--il2cpp-line-map <file>]
   sourcemaps upload   Upload a build's source maps, so errors read as your own files
 
 Options:
@@ -37,9 +38,12 @@ Environment:
 Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
 `;
 
-const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict] [--dart-obfuscation-map <file>]
+const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict]
+       [--dart-obfuscation-map <file>] [--il2cpp-line-map <file>]
 
   Files or folders containing dSYM, ELF, PDB or Portable PDB symbols.
+  Object files, CMake build folders and extra copies of a library are skipped and counted on one line.
+  A busy server (503 with Retry-After) is waited out for up to 10 minutes in all.
   R8 / ProGuard mapping — text whose leading # lines carry # pg_map_id: <hex>
   (Android Gradle Plugin 8+ writes app/build/outputs/mapping/release/mapping.txt)
   --url U    Override DUCKPANEL_URL (default https://ingest.duckpanel.io)
@@ -47,6 +51,10 @@ const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wai
              or if a file sent by this run ends as failed or too large.
   --timeout S  Limit --wait to S seconds (non-negative integer, default 600).
   --dart-obfuscation-map <file>  Upload the map once per distinct Dart .symbols build ID.
+  --il2cpp-line-map <file>  Upload a Unity IL2CPP line map (LineNumberMappings.json) once per
+                            libil2cpp.so, GameAssembly.dylib or UnityFramework debug id found
+                            under the paths. None found is an error (exit 2). For Android,
+                            run it after Gradle has built libil2cpp.so.
   --strict   Exit 1 for skipped failed or too large files (otherwise warn and exit 0)
              Too large files are re-sent only when the server asks for another upload.
 
