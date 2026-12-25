@@ -9,28 +9,35 @@ import OSLog
  within 1.5 s, the attachment's own wait for it. Never throws.
  */
 enum Logs {
-  private static let lock = NSLock()
-  private static var reading = false
-  private static var prepared = false
+  private static let reader = LogReader()
+  static func prepare() { reader.prepare() }
+  static func read(_ done: @escaping ([String]) -> Void) { reader.read(done) }
+}
 
-  /**
-   The first query of the store in a process takes much longer than the next ones (seconds on a busy device), long
-   enough to miss the read's deadline at the first report. One query at start, off the main thread, whose entries are
-   not read, makes that report's read quick. Once per process.
-   */
-  static func prepare() {
-    lock.lock()
-    let first = !prepared
-    prepared = true
-    lock.unlock()
-    guard first else { return }
-    DispatchQueue.global(qos: .utility).async {
-      guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else { return }
-      _ = try? store.getEntries(at: store.position(date: Date().addingTimeInterval(-600)), matching: predicate)
-    }
+final class LogReader {
+  private let queue = DispatchQueue(label: "Duckpanel.Logs", qos: .utility)
+  private let now: () -> Date
+  private let query: (Date) throws -> AnySequence<LogEntry?>
+  private var lines: [(date: Date, message: String, text: String)] = []
+
+  init(now: @escaping () -> Date = Date.init, query: @escaping (Date) throws -> AnySequence<LogEntry?> = systemQuery()) {
+    self.now = now
+    self.query = query
   }
 
-  static func read(_ done: @escaping ([String]) -> Void) {
+  private let lock = NSLock()
+  private var reading = false
+  private var prepared = false
+
+  func prepare() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !prepared else { return }
+    prepared = true
+    queue.async { _ = self.refresh() }
+  }
+
+  func read(_ done: @escaping ([String]) -> Void) {
     // A read still stuck in the store from an earlier report: nothing, rather than a second one.
     lock.lock()
     let busy = reading
@@ -47,8 +54,8 @@ enum Logs {
       once.unlock()
       if first { done(lines) }
     }
-    DispatchQueue.global(qos: .userInitiated).async {
-      let lines = readLog()
+    queue.async { [self] in
+      let lines = refresh()
       lock.lock()
       reading = false
       lock.unlock()
@@ -56,54 +63,39 @@ enum Logs {
     }
     DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(1500)) { finish([]) }
   }
-}
 
-private let reactConsole = "com.facebook.react.log"
-private let predicate = NSPredicate(format: "NOT (subsystem BEGINSWITH %@)", "com.apple.")
-
-func readLog(store: () throws -> OSLogStore = { try OSLogStore(scope: .currentProcessIdentifier) })
-  -> [String]
-{
-  guard let store = try? store() else { return [] }
-  let start = store.position(date: Date().addingTimeInterval(-600))
-  guard let entries = try? store.getEntries(at: start, matching: predicate) else {
-    return []
-  }
-  return readLog(
-    entries: entries.lazy.map { entry -> LogEntry? in
-      guard let log = entry as? OSLogEntryLog, log.subsystem != reactConsole else { return nil }
-      return LogEntry(
-        date: log.date, level: log.level, subsystem: log.subsystem,
-        category: log.category, composedMessage: log.composedMessage)
-    })
-}
-
-struct LogEntry: Equatable {
-  let date: Date
-  let level: OSLogEntryLog.Level
-  let subsystem: String
-  let category: String
-  let composedMessage: String
-}
-
-func readLog(entries: some Sequence<LogEntry?>) -> [String] {
-  let deadline = DispatchTime.now() + 1
-  var newest = [LogEntry]()
-  for entry in entries {
-    guard DispatchTime.now() < deadline else { break }
-    guard let log = entry else { continue }
-    guard !newest.contains(log) else { continue }
-    if newest.count == 500 {
-      guard log.date >= newest[0].date else { continue }
-      newest.removeFirst()
+  // Only the serial queue touches the store or cached lines. The last line is the cursor.
+  private func refresh() -> [String] {
+    let cutoff = now().addingTimeInterval(-600)
+    lines.removeAll { $0.date < cutoff }
+    let cursor = lines.last?.date
+    guard let entries = try? query(cursor ?? cutoff) else { return [] }
+    let deadline = DispatchTime.now() + 1
+    for entry in entries {
+      guard DispatchTime.now() < deadline else { break }
+      guard let log = entry, log.date >= cutoff, cursor.map({ log.date > $0 }) ?? true,
+            !log.subsystem.hasPrefix("com.apple."), log.subsystem != "com.facebook.react.log",
+            !lines.contains(where: { $0.date == log.date && $0.message == log.composedMessage })
+      else { continue }
+      if lines.count == 500 {
+        guard log.date >= lines[0].date else { continue }
+        lines.removeFirst()
+      }
+      let previous = lines.lastIndex { $0.date <= log.date } ?? -1
+      lines.insert((log.date, log.composedMessage, format(log)), at: previous + 1)
     }
-    let previous = newest.lastIndex { $0.date <= log.date } ?? -1
-    newest.insert(log, at: previous + 1)
+    let latestCutoff = now().addingTimeInterval(-600)
+    lines.removeAll { $0.date < latestCutoff }
+    return lines.map(\.text)
   }
 
-  let date = ISO8601DateFormatter()
-  date.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  return newest.map { log in
+  private let date: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+  }()
+
+  private func format(_ log: LogEntry) -> String {
     let level: String
     switch log.level {
     case .debug: level = "debug"
@@ -119,4 +111,28 @@ func readLog(entries: some Sequence<LogEntry?>) -> [String] {
     ).joined(separator: " ")
     return "\(date.string(from: log.date)) \(level) \(source)\(message)"
   }
+}
+
+private func systemQuery() -> (Date) throws -> AnySequence<LogEntry?> {
+  var store: OSLogStore?
+  let predicate = NSPredicate(format: "NOT (subsystem BEGINSWITH %@)", "com.apple.")
+  return { since in
+    if store == nil { store = try OSLogStore(scope: .currentProcessIdentifier) }
+    guard let store else { return AnySequence([]) }
+    let entries = try store.getEntries(at: store.position(date: since), matching: predicate)
+    return AnySequence(entries.lazy.map { entry -> LogEntry? in
+      guard let log = entry as? OSLogEntryLog else { return nil }
+      return LogEntry(
+        date: log.date, level: log.level, subsystem: log.subsystem,
+        category: log.category, composedMessage: log.composedMessage)
+    })
+  }
+}
+
+struct LogEntry: Equatable {
+  let date: Date
+  let level: OSLogEntryLog.Level
+  let subsystem: String
+  let category: String
+  let composedMessage: String
 }

@@ -4,6 +4,7 @@
 
 - React Native can now attach screenshots with `attachScreenshot: true`. Masking is on by default. Use `DuckpanelMask`, `DuckpanelUnmask` and `DuckpanelNoCapture` to control what appears. The new conformance capabilities are `screenshot` and `masking`.
 - React Native now merges the app’s native logs with JavaScript console lines when `attachLogs: true`. If the native read fails or times out, the report still includes available console lines.
+- React Native on iOS now reuses recent system logs in memory so early reports are more likely to include native lines.
 
 - React Native reports about an earlier run now carry that run’s environment when it was saved.
 - React Native now catches native signals, uncaught JVM exceptions and iOS `NSException` crashes. It reads Android exit records including ANRs and reports probable out-of-memory kills on iOS. The new conformance capabilities are `native_frames` and `exit_reasons`.
