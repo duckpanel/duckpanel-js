@@ -13,6 +13,7 @@
 - React Native now ships the Expo module `DuckpanelNative` for cold and warm `$app_start` events and UI-thread frame stats. Native measurements are off in Expo Go.
 - React Native now adds a UI-thread watchdog alongside the JavaScript heartbeat for `$hang`. The `hangErrorMs` option sets how long a UI stall must last to produce a hang error (default 2,000 ms, at least `hangThresholdMs`). Hang errors include the UI thread’s stack as Java text frames on Android and sampled native frames with `$modules` on iOS. The new conformance capabilities are `app_start`, `frames` and `hang_errors`.
 - Electron: a hang reported as fatal on the next launch now carries the release, app version, session, screen and breadcrumbs of the run that hung, where it sent the new run's; values a saved hang did not keep, including one saved by an earlier version, are left out and its breadcrumbs sent empty.
+- Electron: a hang reported as fatal on the next launch now also carries the time it happened and the environment of the run that hung.
 - Electron: renderer page errors (uncaught errors and unhandled rejections) now report as unhandled (`$handled: false`); they were reported as handled before.
 
 - The CLI now uploads native symbol files with `duckpanel symbols upload`.
