@@ -123,3 +123,30 @@ export function elf(section: string, wide = true, little = true, id = '', type =
   }
   return bytes;
 }
+
+export function mach(id: string) {
+  const data = Buffer.alloc(56);
+  data.writeUInt32LE(0xfeedfacf);
+  data.writeUInt32LE(1, 16);
+  data.writeUInt32LE(24, 20);
+  data.writeUInt32LE(0x1b, 32);
+  data.writeUInt32LE(24, 36);
+  data.write(id.replaceAll('-', ''), 40, 'hex');
+  return data;
+}
+
+export function fatMach(a: string, b: string, wide = false) {
+  const stride = wide ? 32 : 20;
+  const header = Buffer.alloc(8 + 2 * stride);
+  header.writeUInt32BE(wide ? 0xcafebabf : 0xcafebabe);
+  header.writeUInt32BE(2, 4);
+  const slices = [mach(a), mach(b)];
+  let offset = header.length;
+  slices.forEach((slice, i) => {
+    const at = 16 + i * stride;
+    header.writeUInt32BE(offset, at + (wide ? 4 : 0));
+    header.writeUInt32BE(slice.length, at + (wide ? 12 : 4));
+    offset += slice.length;
+  });
+  return Buffer.concat([header, ...slices]);
+}
