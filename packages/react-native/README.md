@@ -61,21 +61,17 @@ Each call produces one line with an ISO timestamp, level and space-separated arg
 
 ## Screenshots
 
-Screenshots require a native module that this version does not include. Setting `attachScreenshot: true` warns once and attaches no screenshot.
+This version does not include screenshot capture. Setting `attachScreenshot: true` warns once and attaches no screenshot.
 
 ## Performance
 
-Pass `performance` to `init`. Set any of `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads and network requests only.
+Pass `performance` to `init`. Set any of `appStart`, `frames`, `screenLoad`, `hangs` or `network` to `false` to disable it. The separate `performanceSampleRate` option selects a fraction of installations from 0 to 1 (default 1) for screen loads, frame stats and network requests only.
 
 - **Custom timings** use a monotonic clock. Call `time(name)` and then `timeEnd(name)` to send the elapsed time as `$timing`.
 - **Screen names** come from `useDuckpanelScreens()` with Expo Router. For other navigators such as React Navigation, call `screen(routeName(path))`.
 - **Screen load** measures from `screen(name)` to the next frame.
-- **Hangs** occur when the JS thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration.
+- **Hangs** occur when the JS or UI thread does not run for at least `hangThresholdMs` (default 500 ms). `$hang` reports the duration.
 - **Network summaries** count each call to global `fetch` (including Expo's `expo/fetch`) or `XMLHttpRequest` once.
-
-### Hangs
-
-The SDK ignores time in the background and the first tick after the app returns. In development builds it also ignores hangs while a debugger is attached. Detecting hangs on the UI (main) thread needs native code and will come in a later release.
 
 ### Network
 
@@ -85,10 +81,33 @@ Pass `networkName(url, method, name)` to `init`. Return a new name to rename the
 
 When the app enters the background, the SDK closes the one-minute summary window and flushes queued events.
 
-### What is unavailable
+## Native measurements
 
-With the native module installed, `$app_start` measures cold starts from process start to the first native frame and warm starts from foreground entry to the next native frame. The native module measures the cold start from launch and sends it when `init()` runs, so a later `init()` does not miss it. A launch that starts in the background, for a push or a background fetch, and is then opened by the person within 60 s may report a long cold start. Set `performance: { appStart: false }` to disable both. Expo Go cannot load the native module.
+The package ships its own Expo module, `DuckpanelNative`. App starts, frame stats and UI-thread hang detection require a build that includes it. Expo Go cannot load the module. JavaScript features keep working without it, with no exception or repeated warning. You can use the package without enabling any native features.
+
+- **Expo** — Rebuild your development client with Expo prebuild (`npx expo prebuild` followed by a native build) or EAS Build. Expo autolinking includes the module. Keep the existing Expo plugin entry unchanged.
+- **Bare React Native** — With Expo modules set up, run `pod install` in the iOS directory after updating and rebuild. Android autolinks the module. The Android NDK must be installed at build time, as already required by React Native 0.76 and later.
+
+Neither platform needs new permissions or manifest changes. Call `init()` at the top of your app entry file so the watchdog starts as early as possible.
+
+### App starts
+
+With the native module installed, `$app_start` measures cold starts from process start to the first native frame and warm starts from foreground entry to the next native frame. The native module measures the cold start from launch and sends it when `init()` runs, so a later `init()` does not miss it. A launch that starts in the background, for a push or a background fetch, and is then opened by the person within 60 s may report a long cold start. Set `performance: { appStart: false }` to disable both.
 
 In React Native the first native frame usually shows the splash screen or native root view. The first screen’s `$screen_load` runs from the `screen()` call to the next frame. Neither metric measures the time from launch to the first JavaScript screen.
 
-Frame stats, UI-thread hang errors with a stack, native crashes, screenshots and native device logs are planned for a later release.
+### Frame stats
+
+On installations selected by `performanceSampleRate` with `frames` enabled, the module batches UI-thread frame durations once a second while the app is active. It stops in the background and drops the first frame after each return.
+
+### Hangs
+
+The JavaScript heartbeat and the native UI-thread watchdog share a limit of one `$hang` event every 10 seconds. The heartbeat ignores background time and the first tick after the app returns. In development builds it also ignores hangs while a debugger is attached. The native watchdog is off under a debugger.
+
+Only the UI thread produces hang errors. When a stall reaches `hangErrorMs` (default 2,000 ms), the watchdog saves the main thread’s stack. Android reports Java text frames. iOS reports sampled native frames with `$modules`. The SDK sends the saved report as non-fatal on recovery or as fatal on the next launch if the process was killed during the hang.
+
+Set `performance: { hangs: false }` to stop both sources of `$hang` events and disable hang errors.
+
+### Planned features
+
+Native crash handlers for signals, uncaught JVM exceptions and NSException, exit records for ANRs and out-of-memory kills, screenshots and native device logs are planned for later releases.
