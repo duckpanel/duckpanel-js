@@ -1,18 +1,21 @@
 import Foundation
+import UIKit
 
 /**
  Signals and uncaught NSExceptions. While installed, each run has a record file `<id>.fatal`: a fixed
  region holding the crash context JavaScript last pushed (that run's release, app version, session,
  screen and trail), then whatever the handlers write when the run crashes. At the next start a record
- with a crash becomes a report with that run's context and the time of the crash; one without is
- deleted. A record stays until JavaScript has queued its report.
+ with a crash takes precedence over a probable memory kill inferred from the run state.
+ A record stays until JavaScript has queued its report.
  */
 final class Crashes: @unchecked Sendable {
   static let shared = Crashes()
-  private static let region = 16 * 1024
+  private static let region = CrashRun.region
   private static let contextKeys = ["$release", "$app_version", "$session_id", "$screen_name", "$trail"]
 
   private let lock = NSLock()
+  private var run: CrashRun?
+  private var observers: [NSObjectProtocol] = []
   private var writer: OpaquePointer?
   private var descriptor: Int32 = -1
   private var context = Data("{}".utf8)
@@ -42,11 +45,12 @@ final class Crashes: @unchecked Sendable {
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       try? dir.setResourceValues(values)
+      if capture { run = CrashRun.start(.main) }
       var records: [[String: Any]] = []
       let files = (try? FileManager.default.contentsOfDirectory(
         at: dir, includingPropertiesForKeys: nil)) ?? []
       for url in files where url.pathExtension == "fatal" {
-        if capture, let record = Self.recover(url) {
+        if let run, let record = Self.recover(url, current: run) {
           records.append(record)
         } else {
           try? FileManager.default.removeItem(at: url)
@@ -60,10 +64,36 @@ final class Crashes: @unchecked Sendable {
   func setContext(_ json: String) {
     lock.withLock {
       context = Data(json.utf8)
-      // Once an exception has started, its record is written: the file's time stays the crash's.
-      guard descriptor >= 0, !Self.crashed, let header = Self.header(context) else { return }
-      // The handlers write after the region, at the descriptor's own offset.
-      _ = header.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
+      saveHeader()
+    }
+  }
+
+  private func saveHeader() {
+    // Preserve the handler's timestamp after an exception starts.
+    guard descriptor >= 0, !Self.crashed, let header = CrashRun.header(context, run) else { return }
+    _ = header.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
+  }
+
+  private func observeLifecycle() {
+    for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
+                 UIApplication.willTerminateNotification] {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
+        [weak self] notification in
+        self?.activity(notification.name == UIApplication.didBecomeActiveNotification,
+                       ended: notification.name == UIApplication.willTerminateNotification)
+      })
+    }
+    DispatchQueue.main.async {
+      self.activity(UIApplication.shared.applicationState == .active)
+    }
+  }
+
+  private func activity(_ foreground: Bool, ended: Bool = false) {
+    lock.withLock {
+      guard run?.ended == false else { return }
+      run?.foreground = foreground
+      run?.ended = ended
+      saveHeader()
     }
   }
 
@@ -94,7 +124,7 @@ final class Crashes: @unchecked Sendable {
     let url = dir.appendingPathComponent(UUID().uuidString.lowercased() + ".fatal")
     let fd = open(url.path, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
     guard fd >= 0 else { return }
-    let header = Self.header(context) ?? Self.header(Data("{}".utf8))!
+    let header = CrashRun.header(context, run) ?? CrashRun.header(Data("{}".utf8), nil)!
     guard header.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == header.count,
       let handle = DPInstall(fd, nil, nil)
     else {
@@ -104,39 +134,63 @@ final class Crashes: @unchecked Sendable {
     }
     descriptor = fd
     writer = handle
+    observeLifecycle()
   }
 
   private func stopLocked() {
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    observers.removeAll()
+    run = nil
     guard let writer else { return }
+    saveHeader()
     // Closes the descriptor once no handler is using it.
     DPRemove(writer)
     self.writer = nil
     descriptor = -1
   }
 
-  /** The context JSON, space-padded, ending in a newline at the end of the region. */
-  private static func header(_ json: Data) -> Data? {
-    guard json.count < region else { return nil }
-    var data = json
-    data.append(Data(repeating: 0x20, count: region - 1 - json.count))
-    data.append(10)
-    return data
-  }
-
-  private static func recover(_ url: URL) -> [String: Any]? {
+  private static func recover(_ url: URL, current: CrashRun) -> [String: Any]? {
     guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-      size > region, size <= 1024 * 1024,
+      size >= region, size <= 1024 * 1024,
       let data = try? Data(contentsOf: url)
     else { return nil }
     let id = url.deletingPathExtension().lastPathComponent
-    let context =
-      (try? JSONSerialization.jsonObject(with: data.prefix(region))) as? [String: Any] ?? [:]
-    let fields = data.dropFirst(region).split(separator: 0, omittingEmptySubsequences: false)
+    let (context, previous) = CrashRun.read(data)
+    var report: [String: Any]
+    if size == region {
+      #if targetEnvironment(simulator)
+      let simulator = true
+      #else
+      let simulator = false
+      #endif
+      let process = ProcessInfo.processInfo
+      guard let previous,
+        let oom = previous.oom(current: current, simulator: simulator,
+          onMac: process.isMacCatalystApp || process.isiOSAppOnMac, hang: Hangs.saved() != nil)
+      else { return nil }
+      report = oom
+    } else {
+      guard let crash = crashFields(data.dropFirst(region)) else { return nil }
+      report = crash
+    }
+    for key in contextKeys { if let value = context[key], !(value is NSNull) { report[key] = value } }
+
+    var record: [String: Any] = ["id": id, "fields": report]
+    // The last handler, context or activity write is the last time seen alive.
+    if let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+      .contentModificationDate
+    {
+      record["time"] = (modified.timeIntervalSince1970 * 1000).rounded()
+    }
+    return record
+  }
+
+  private static func crashFields(_ data: Data) -> [String: Any]? {
+    let fields = data.split(separator: 0, omittingEmptySubsequences: false)
     guard fields.count >= 3, fields.contains(where: { !$0.isEmpty }) else { return nil }
     let signal = fields[0] == Data([0xff]) + Data("SIG".utf8)
     let offset = signal ? 1 : 0
     var report: [String: Any] = [:]
-    for key in contextKeys { if let value = context[key], !(value is NSNull) { report[key] = value } }
     report["$error_type"] = String(decoding: fields[offset], as: UTF8.self)
     report["$error_message"] = String(decoding: fields[offset + 1], as: UTF8.self)
     report["$mechanism"] = signal ? "signal" : "exception"
@@ -150,14 +204,7 @@ final class Crashes: @unchecked Sendable {
       }
       report["$frames"] = Array(frames.drop { $0["in_app"] as? Bool != true })
     }
-    var record: [String: Any] = ["id": id, "fields": report]
-    // The handler's write is the file's last.
-    if let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-      .contentModificationDate
-    {
-      record["time"] = (modified.timeIntervalSince1970 * 1000).rounded()
-    }
-    return record
+    return report
   }
 
   private static func recoverStack(_ fields: ArraySlice<Data>, into report: inout [String: Any]) {

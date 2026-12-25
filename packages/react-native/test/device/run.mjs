@@ -458,6 +458,10 @@ async function waitFor(name) {
   do {
     await sleep(1000);
     checks = SCENARIOS[name](launched(name), name);
+    // Run "start start" for a normal relaunch. Recovered errors carry the previous session.
+    if (target.platform === 'ios' && name === 'start') {
+      checks.push(['no recovered error', !events.slice(launchedAt).some(e => e.event === '$error')]);
+    }
   } while (checks.some(([, ok]) => !ok) && Date.now() < deadline);
   for (const [what, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${name}: ${what}`);
   if (CRASHES[name]) {
