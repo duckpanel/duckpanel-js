@@ -16,13 +16,15 @@
  * ~/Library/Logs/DiagnosticReports: the runner lists that folder before and after and deletes only the app's
  * new reports.
  *
- * The screenshot scenarios (iOS) draw a text, a text field, an image, a view marked masked, a layer of a class the
+ * The screenshot scenarios draw a text, a text field, an image, a view marked masked, a layer of a class the
  * SDK does not know and a view marked safe, raise an unhandled error and take the screenshot the SDK uploads: each
  * hidden rectangle must be one dark colour and the safe one must not (`screenshotraw`, with masking off, shows what
  * was drawn there). The pictures are kept in `DUCKPANEL_PROOF_DIR` (default `duckpanel-screenshots` in the system
- * temp dir). The `shot…` scenarios make masking unprovable (too many layers, a rect that is not finite, the main
- * thread busy past the deadline, a view marked no-capture, no window in the foreground): no screenshot while that
- * holds, one once it is undone.
+ * temp dir). The `shot…` scenarios make masking unprovable (too many layers or views, a rect that is not finite, the main
+ * thread busy past the deadline, a view marked no-capture, no window in the foreground; on Android also a
+ * `FLAG_SECURE` window and a view animation in progress): no screenshot while that holds, one once it is undone.
+ * `shotrect` is iOS only (Android's rects are whole pixels, clipped to the window); `shotsecure` and `shotanim`
+ * are Android only.
  *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
@@ -349,7 +351,10 @@ const CONDITIONS = {
   shotdeadline: applied => applied === 'true',
   shotnocapture: applied => applied === 'true',
   shotwindow: applied => applied === 'background',
+  shotsecure: applied => applied === 'true',
+  shotanim: applied => applied === 'true',
 };
+const SHOT_PLATFORMS = { shotrect: ['ios'], shotsecure: ['android'], shotanim: ['android'] };
 
 function failClosedChecks(events, name) {
   const error = message => events.find(e => e.event === '$error' && e.props?.$error_message === message);
@@ -362,8 +367,6 @@ function failClosedChecks(events, name) {
     ['a screenshot once it is undone', !!second.listed && isJpeg(second)],
   ];
 }
-
-const SHOTS = new Set(['screenshot', 'screenshotraw', ...Object.keys(CONDITIONS)]);
 
 const hangErrors = events => events.filter(e => e.event === '$error' && e.props?.$error_type === 'Hang');
 
@@ -580,16 +583,23 @@ async function returnToApp(name, udid) {
   }
 }
 
-/** iOS: once the app says it is ready, sends it to the background for a while and brings it back. */
+/** Once the app says it is ready, sends it to the background for a while and brings it back. */
 async function backgroundWhenReady(udid) {
   const deadline = Date.now() + WAIT_MS;
   while (!events.slice(launchedAt).some(e => e.event === 'shot step' && e.props?.step === 'ready')) {
     if (Date.now() >= deadline) throw new Error('shotwindow: never ready');
     await sleep(250);
   }
-  run('xcrun', ['simctl', 'launch', udid, 'com.apple.Preferences']);
-  await sleep(4000);
-  run('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
+  if (udid) {
+    run('xcrun', ['simctl', 'launch', udid, 'com.apple.Preferences']);
+    await sleep(4000);
+    run('xcrun', ['simctl', 'launch', udid, BUNDLE_ID]);
+  } else {
+    // The activity is paused (no resumed window) as soon as the launcher comes up.
+    adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+    await sleep(4000);
+    adb('shell', 'am', 'start', '-W', '-n', `${BUNDLE_ID}/.MainActivity`);
+  }
 }
 
 /** Waits for the crashed process to be gone, keeps Android's crash log, then launches `report`. */
@@ -782,6 +792,7 @@ try {
       for (const name of names) {
         console.log(`ios ${name}`);
         if (CRASHES[name] && !CRASHES[name].platforms.includes('ios')) { console.log('  skipped: Android only'); continue; }
+        if (SHOT_PLATFORMS[name] && !SHOT_PLATFORMS[name].includes('ios')) { console.log('  skipped: Android only'); continue; }
         launchedAt = events.length;
         target.launchTime = Date.now();
         const launch = out('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
@@ -837,13 +848,14 @@ try {
         if (name === 'exitcrash' && target.api < 30) { console.log('  skipped: API 30+ only'); continue; }
         if (name === 'systemcrash' && target.api < 31) { console.log('  skipped: API 31+ only'); continue; }
         if (CRASHES[name] && !CRASHES[name].platforms.includes('android')) { console.log('  skipped: iOS only'); continue; }
-        if (SHOTS.has(name)) { console.log('  skipped: iOS only'); continue; }
+        if (SHOT_PLATFORMS[name] && !SHOT_PLATFORMS[name].includes('android')) { console.log('  skipped: iOS only'); continue; }
         if (CRASHES[name]) adb('logcat', '-b', 'crash', '-c');
         target.launchTime = Date.now();
         run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start', '-W', '-S', '-a', 'android.intent.action.VIEW',
           '-d', `'duckpanel-fixture://?scenario=${name}'`, '-n', `${BUNDLE_ID}/.MainActivity`]);
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
         if (CRASHES[name]) await relaunchAfterCrash(name);
+        if (name === 'shotwindow') await backgroundWhenReady();
         if (!(await waitFor(name))) failed++;
         if (CRASHES[name] && !(await relaunchAgain(name, () => run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start',
           '-W', '-S', '-a', 'android.intent.action.VIEW', '-d', `'duckpanel-fixture://?scenario=report'`, '-n', `${BUNDLE_ID}/.MainActivity`])))) failed++;

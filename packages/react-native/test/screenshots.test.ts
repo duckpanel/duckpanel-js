@@ -128,6 +128,24 @@ it('drops a screenshot above 300 KiB that has no smaller encoding', async () => 
   expect(reports[0]).not.toHaveProperty('$attachments');
 });
 
+it.each([
+  ['true', { attachScreenshot: true }, true],
+  ['not set', {}, false],
+  ['not exactly true', { attachScreenshot: 'yes' as unknown as boolean }, false],
+])('tells native to get ready for screenshots only when attachScreenshot is %s', (_, extra, ready) => {
+  const native = nativeWith(() => Promise.resolve([jpeg(10)]));
+  install(native);
+  const client = init({ ...options, ...extra });
+  expect(native.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ screenshots: ready }));
+  // Stopping (opt-out, destroy) releases what native holds for screenshots, and opting in again restores it.
+  client.optOut();
+  expect(native.stop).toHaveBeenCalledOnce();
+  client.optIn();
+  expect(native.start).toHaveBeenLastCalledWith(expect.objectContaining({ screenshots: ready }));
+  client.destroy();
+  expect(native.stop).toHaveBeenCalledTimes(2);
+});
+
 it('warns once when the native module has no screenshot function', async () => {
   const native = nativeWith(() => null) as Record<string, unknown>;
   delete native.screenshot;

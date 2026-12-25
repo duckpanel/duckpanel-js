@@ -48,8 +48,10 @@ const scenarios: Record<string, () => void> = {
   shotlayers: () => failClosed(() => hooks()!.addLayersForTest(20001), () => hooks()!.removeLayersForTest()),
   shotrect: () => failClosed(() => hooks()!.addBadRectForTest(), () => hooks()!.removeLayersForTest()),
   shotdeadline: () => failClosed(async () => {
-    hooks()!.blockMainForTest(1600);
-    await sleep(100);
+    // Android runs JS timers from the main thread's frames, so there is no sleep before the error; a busy emulator
+    // can take a second or more to start the screenshot, so the block there is longer.
+    hooks()!.blockMainForTest(Platform.OS === 'ios' ? 1600 : 4000);
+    if (Platform.OS === 'ios') await sleep(100);
     return true;
   }, async () => true),
   shotnocapture: () => failClosed(async () => {
@@ -61,12 +63,15 @@ const scenarios: Record<string, () => void> = {
     await sleep(800);
     return true;
   }),
+  // Android: the window is FLAG_SECURE, or a view animation runs.
+  shotsecure: () => failClosed(() => hooks()!.secureForTest(true), () => hooks()!.secureForTest(false)),
+  shotanim: () => failClosed(() => hooks()!.animateForTest(true), () => hooks()!.animateForTest(false)),
   // The runner sends the app to the background once `ready` arrives, and brings it back.
   shotwindow: () => failClosed(async () => {
     duckpanel.track('shot step', { step: 'ready' });
     await duckpanel.flush();
-    for (let i = 0; i < 300 && AppState.currentState !== 'background'; i++) await sleep(100);
-    return AppState.currentState;
+    // Android pauses JS timers in the background, so wait for the change itself rather than poll.
+    return appState('background');
   }, async () => {
     for (let i = 0; i < 300 && AppState.currentState !== 'active'; i++) await sleep(100);
     return AppState.currentState;
@@ -99,9 +104,25 @@ type Hooks = {
   addUnknownLayerForTest(x: number, y: number, width: number, height: number): Promise<boolean>;
   removeLayersForTest(): Promise<number>;
   blockMainForTest(ms: number): void;
+  secureForTest(on: boolean): Promise<boolean>;
+  animateForTest(on: boolean): Promise<boolean>;
 };
 const hooks = () => requireOptionalNativeModule<Hooks>('DuckpanelTestHooks');
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Resolves with the app state once it is `target`, or with what it is after 30 s. */
+function appState(target: string) {
+  return new Promise<string>(resolve => {
+    if (AppState.currentState === target) return resolve(target);
+    const done = (state: string) => {
+      subscription.remove();
+      clearTimeout(timer);
+      resolve(state);
+    };
+    const subscription = AppState.addEventListener('change', state => { if (state === target) done(state); });
+    const timer = setTimeout(() => done(AppState.currentState), 30_000);
+  });
+}
 
 /** An 8×8 checkerboard of four colours, stretched. */
 const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAMElEQVR4nGO4IycHRHILNEDI5g4QfTghAkQMOCUwhSBK8UhgCEGU4pbAFIIoxSkBAE+5UAF6nNg0AAAAAElFTkSuQmCC';
@@ -140,13 +161,21 @@ const styles = StyleSheet.create({
 async function layout() {
   show({ noCapture: false });
   await sleep(2000);
-  const rects: Record<string, number[]> = {};
-  for (const [name, ref] of Object.entries(shown)) {
-    rects[name] = await new Promise(resolve => ref ? ref.measureInWindow((...rect) => resolve(rect)) : resolve([]));
+  let rects: Record<string, number[]> = {};
+  // A busy device can take longer to mount the screen: measure until every view has a size, for up to 20 s more.
+  for (let i = 0; i < 40; i++) {
+    rects = {};
+    for (const name of ['text', 'field', 'image', 'masked', 'unknown', 'safe']) {
+      const ref = shown[name];
+      rects[name] = await new Promise(resolve => ref ? ref.measureInWindow((...rect) => resolve(rect)) : resolve([]));
+    }
+    if (Object.values(rects).every(rect => (rect[2] ?? 0) > 0 && (rect[3] ?? 0) > 0)) break;
+    await sleep(500);
   }
   const [x, y, width, height] = rects.unknown ?? [];
   const unknown = x !== undefined && await hooks()?.addUnknownLayerForTest(x, y!, width!, height!);
-  const window = Dimensions.get('window');
+  // The screenshot is of the whole window: on Android that is the screen (edge to edge).
+  const window = Dimensions.get(Platform.OS === 'android' ? 'screen' : 'window');
   duckpanel.track('shot layout', { rects: JSON.stringify(rects), width: window.width, height: window.height, unknown: !!unknown });
   await sleep(300);
 }

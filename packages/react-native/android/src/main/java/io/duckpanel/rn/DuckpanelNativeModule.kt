@@ -30,6 +30,7 @@ class DuckpanelNativeModule : Module() {
       isStarted = true
       measure(options["appStart"] == true, options["frames"] == true)
       hangs(options["hangs"] == true, (options["hangErrorMs"] as? Number)?.toLong() ?: 2000L)
+      screenshots(options["screenshots"] == true)
       val context = appContext.reactContext
       if (context == null) emptyList<Map<String, Any?>>() else runCatching { Crashes.start(context, options["captureErrors"] == true) }.getOrElse { emptyList() }
     }
@@ -38,6 +39,8 @@ class DuckpanelNativeModule : Module() {
     Function("markFatal") { -> runCatching { Crashes.markFatal() }; Unit }
     Function("clearRecord") { id: String -> runCatching { Crashes.clear(id) }; Unit }
     Function("clearRecords") { -> runCatching { appContext.reactContext?.let(Crashes::clearAll) }; Unit }
+    // Off the main thread: the drawing hops to it within a 1 s deadline, the encoding does not.
+    AsyncFunction("screenshot") { mask: Boolean -> runCatching { Screenshots.capture(mask) }.getOrNull() }
     Function("stop") { -> stop() }
     OnDestroy { stop() }
   }
@@ -47,6 +50,14 @@ class DuckpanelNativeModule : Module() {
     runCatching { Crashes.stop() }
     measure(false, false)
     hangs(false, 0)
+    screenshots(false)
+  }
+
+  private fun screenshots(enabled: Boolean) {
+    runCatching {
+      val context = appContext.reactContext?.applicationContext
+      Handler(Looper.getMainLooper()).post { runCatching { Screenshots.enable(enabled, context) } }
+    }
   }
 
   private fun dir() = runCatching { appContext.reactContext?.noBackupFilesDir }.getOrNull()
@@ -186,9 +197,20 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
   }
 
   override fun onActivityCreated(activity: Activity, state: Bundle?) {}
-  override fun onActivityResumed(activity: Activity) = Frames.resume(activity)
-  override fun onActivityPaused(activity: Activity) = Frames.pause(activity)
-  override fun onActivityDestroyed(activity: Activity) = Frames.pause(activity)
+  override fun onActivityResumed(activity: Activity) {
+    Frames.resume(activity)
+    runCatching { Screenshots.resume(activity) }
+  }
+
+  override fun onActivityPaused(activity: Activity) {
+    Frames.pause(activity)
+    runCatching { Screenshots.pause(activity) }
+  }
+
+  override fun onActivityDestroyed(activity: Activity) {
+    Frames.pause(activity)
+    runCatching { Screenshots.pause(activity) }
+  }
   override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
 }
 

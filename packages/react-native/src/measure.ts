@@ -7,10 +7,12 @@ declare const __DEV__: boolean | undefined;
 export class NativeClient extends Client {
   private readonly captureNativeErrors: boolean;
   private readonly hangErrorMs: number;
+  private readonly screenshots: boolean;
 
   constructor(opts: InitOptions & { hangErrorMs?: number }) {
     super(opts);
     this.captureNativeErrors = opts.captureErrors !== false;
+    this.screenshots = opts.attachScreenshot === true;
     const fallback = Math.max(2000, this.hangThresholdMs);
     const { hangErrorMs = fallback } = opts;
     if (!Number.isFinite(hangErrorMs)) {
@@ -48,6 +50,8 @@ export class NativeClient extends Client {
       hangThresholdMs: this.hangThresholdMs,
       hangErrorMs: this.hangErrorMs,
       sampled: this.sampled,
+      // Android follows what is drawn from now on, so a screenshot can prove its masking.
+      screenshots: this.screenshots,
     };
   }
 

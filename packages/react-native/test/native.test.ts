@@ -33,7 +33,7 @@ it('starts DuckpanelNative once per opted-in period and stops on destroy', () =>
   });
   const payload = {
     captureErrors: true, appStart: true, frames: false, hangs: false,
-    hangThresholdMs: 750, hangErrorMs: 2000, sampled: false,
+    hangThresholdMs: 750, hangErrorMs: 2000, sampled: false, screenshots: false,
   };
   expect(lookup).toHaveBeenCalledWith('DuckpanelNative');
   expect(native.start.mock.calls).toStrictEqual([[payload]]);

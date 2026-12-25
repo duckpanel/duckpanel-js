@@ -26,8 +26,9 @@ interface DuckpanelNative {
   markFatal?(): void;
   stop(): void;
   /**
-   * The key window as JPEG: quality 0.7, then 0.4 when the first is above 300 KiB. Null whenever masking cannot be
-   * proven (no window, a no-capture view shown, too many layers, a bad rect, the main thread busy past the deadline).
+   * The key (iOS) or resumed (Android) window as JPEG: quality 0.7, then 0.4 when the first is above 300 KiB. Null
+   * whenever masking cannot be proven (no window, a no-capture view shown, too many layers or views, a bad rect, the
+   * main thread busy past the deadline; on Android also below API 26, `FLAG_SECURE` or a view animation running).
    */
   screenshot?(mask: boolean): Promise<unknown>;
 }
