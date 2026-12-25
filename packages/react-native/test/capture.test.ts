@@ -430,7 +430,7 @@ it('timings include only performance device properties and the session', async (
   client.destroy();
 
   expect(sentEvents(calls).find(event => event.event === '$timing')?.props).toEqual({
-    $name: 'load', $duration_ms: 27, $session_id: expect.any(String),
+    $name: 'load', $duration_ms: 27, $session_id: expect.any(String), $session_start: true,
     $platform: 'android', $os: 'android', $os_version: '14',
     $device_model: 'Pixel 7', $app_version: '1.4.2',
   });

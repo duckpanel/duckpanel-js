@@ -293,12 +293,14 @@ test('reserved properties warn and are removed from stored, registered and track
   expect(warn).toHaveBeenCalledTimes(2);
   expect(JSON.parse(localStorage.getItem(`dp_${KEY}_super`)!)).toEqual({ tier: 3, plan: 'pro' });
 
-  client.track('opened', { $utm_source: 'x'.repeat(9000), page: 2 });
-  expect(warn).toHaveBeenCalledTimes(3);
+  client.track('opened', { $utm_source: 'x'.repeat(9000), page: 2, $session_start: false });
+  client.track('second', { $session_start: true });
+  expect(warn).toHaveBeenCalledTimes(4);
   await client.flush();
   const [body] = await bodies(fetchMock);
   const props = body.events[0].props;
-  expect(props).toMatchObject({ tier: 3, plan: 'pro', page: 2 });
+  expect(body.events[1].props).not.toHaveProperty('$session_start');
+  expect(props).toMatchObject({ $session_start: true, tier: 3, plan: 'pro', page: 2 });
   expect(props).not.toHaveProperty('$groups');
   expect(props).not.toHaveProperty('$utm_source');
 });
@@ -346,6 +348,7 @@ test('session_rotates_after_30_min', async () => {
   await client.flush();
 
   const sessions = (await bodies(fetchMock)).map((body) => body.events[0].props.$session_id);
+  expect((await bodies(fetchMock)).map(body => body.events[0].props.$session_start)).toEqual([true, undefined, true]);
   expect(sessions).toHaveLength(3);
   expect(sessions[1]).toBe(sessions[0]);
   expect(sessions[2]).not.toBe(sessions[1]);
@@ -1299,7 +1302,7 @@ test('timings include only performance properties and the init lifetime', async 
   expect((await bodies(fetch))[0].events).toEqual([expect.objectContaining({
     event: '$timing', ttl_days: 3,
     props: {
-      $platform: 'web', $session_id: expect.any(String), $os: 'os', $os_version: '1',
+      $platform: 'web', $session_id: expect.any(String), $session_start: true, $os: 'os', $os_version: '1',
       $name: 'checkout', $duration_ms: 1234, cart: 3,
     },
   })]);
@@ -1444,7 +1447,10 @@ test('summaries share a minute from the first measurement', async () => {
   await client.flush();
   const [{ events }] = await bodies(fetch);
   expect(events).toHaveLength(4);
-  for (const { props } of events) expect(props).not.toHaveProperty('$session_id');
+  for (const { props } of events) {
+    expect(props).not.toHaveProperty('$session_id');
+    expect(props).not.toHaveProperty('$session_start');
+  }
   const zeros = Array(14).fill(0);
   expect(events).toMatchObject([
     { event: '$frame_stats', props: { $scene: 'unknown', $buckets: [1,0,...zeros] } },
@@ -1628,11 +1634,13 @@ test.each([0, 1])('cold start includes only performance properties at sample rat
   const client = makeClient({ performanceSampleRate: rate, autoProps });
   client.register({ extra: true });
   client.recordAppStart(812, 'cold');
+  client.track('next');
   await client.flush();
   expect((await bodies(fetch))[0].events).toEqual([expect.objectContaining({
     event: '$app_start',
-    props: { ...autoProps, $session_id: expect.any(String), $duration_ms: 812, $start_kind: 'cold' },
-  })]);
+    props: { ...autoProps, $session_id: expect.any(String), $session_start: true, $duration_ms: 812, $start_kind: 'cold' },
+  }), expect.objectContaining({ event: 'next' })]);
+  expect((await bodies(fetch))[0].events[1].props).not.toHaveProperty('$session_start');
 });
 
 test('drops late, invalid, opted-out and disabled starts', async () => {
@@ -1646,10 +1654,62 @@ test('drops late, invalid, opted-out and disabled starts', async () => {
   await client.flush();
   client.optOut();
   client.recordAppStart(812, 'cold');
+  client.track('next');
   client.optIn();
   await client.flush();
   const disabled = makeClient({ performance: { appStart: false } });
   disabled.recordAppStart(812, 'cold');
   await disabled.flush();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test('only the first queued event after init, reset or restart marks the session', async () => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  client.track('a');
+  client.track('b');
+  client.reset();
+  client.track('c');
+  await client.flush();
+  const restarted = makeClient();
+  restarted.track('d');
+  await restarted.flush();
+  const events = (await bodies(fetch)).flatMap(body => body.events);
+  expect(events.map(e => e.props.$session_start)).toEqual([true, undefined, true, true]);
+});
+
+test.each(['invalid name', '255 properties'])('session mark survives refusal for %s', async reason => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  if (reason === 'invalid name') client.track('');
+  else client.track('full', Object.fromEntries(Array.from({ length: 255 }, (_, i) => [i, i])));
+  client.track('accepted');
+  await client.flush();
+  expect((await bodies(fetch))[0].events).toMatchObject([{ event: 'accepted', props: { $session_start: true } }]);
+});
+
+test('a previous report leaves the session mark for the current error', async () => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  client.sendError({ $session_id: 'old' }, undefined, true);
+  client.sendError({});
+  client.track('next');
+  await client.flush();
+  const [{ events }] = await bodies(fetch);
+  expect(events[0].props).not.toHaveProperty('$session_start');
+  expect(events[1].props.$session_start).toBe(true);
+  expect(events[2].props).not.toHaveProperty('$session_start');
+});
+
+test('opting out discards the marked event without rearming the mark', async () => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  client.track('discarded');
+  client.optOut();
+  client.optIn();
+  client.track('kept');
+  await client.flush();
+  const [{ events }] = await bodies(fetch);
+  expect(events).toMatchObject([{ event: 'kept' }]);
+  expect(events[0].props).not.toHaveProperty('$session_start');
 });

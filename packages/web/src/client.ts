@@ -204,6 +204,7 @@ export class Client implements DuckpanelClient {
   private destroyed = false;
 
   protected sessionId: string;
+  private marked = false;
   private lastTrackAt = Date.now();
   private sending: Promise<void> = Promise.resolve();
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -288,15 +289,17 @@ export class Client implements DuckpanelClient {
       return;
     }
     props = callerProps(props);
-    const reason = validateEvent(event, this.mergedProps(props));
+    const now = Date.now();
+    const merged = { ...this.superProps, ...this.auto, ...this.sessionProps(now), ...props };
+    const reason = validateEvent(event, merged);
     if (reason) {
       this.dropped += 1;
       this.write('dropped', this.dropped);
       console.warn(`duckpanel: ${reason}; event dropped`);
       return;
     }
-    this.trail.add({ t: Date.now(), kind: 'event', message: event, data: props });
-    this.enqueue(event, props, true, this.ttlFor(event, Date.now(), options));
+    this.trail.add({ t: now, kind: 'event', message: event, data: props });
+    this.queueSessionEvent(event, merged, now, this.ttlFor(event, now, options));
   }
 
   currentScreen(): string | undefined {
@@ -511,41 +514,41 @@ export class Client implements DuckpanelClient {
     }
     const now = Date.now();
     const summary = event === '$frame_stats' || event === '$network_stats';
-    if (!summary) props.$session_id = this.sessionId;
+    if (!summary) Object.assign(props, this.sessionProps(now));
     const merged = { ...props, ...caller, ...fields };
     const reason = validateEvent(event, merged);
     if (reason) {
       console.warn(`duckpanel: ${reason}; event dropped`);
       return;
     }
-    if (!summary) {
-      this.touchSession(now);
-      merged.$session_id = this.sessionId;
-    }
-    this.queueEvent(event, merged, now, this.ttlFor(event, now));
+    const ttl = this.ttlFor(event, now);
+    if (summary) this.queueEvent(event, merged, now, ttl);
+    else this.queueSessionEvent(event, merged, now, ttl);
   }
 
   /** @internal */
   sendError(props: Record<string, unknown>, attachments?: Attachments, previousRun = false, at?: number): boolean {
     if (this.optedOut || this.destroyed) return false;
     const report = { ...props };
-    const around = { ...this.superProps, ...this.auto, $session_id: this.sessionId };
+    const now = Date.now();
+    const defaults = previousRun ? { ...this.auto } : { ...this.auto, ...this.sessionProps(now) };
+    const around = { ...this.superProps, ...defaults };
     // Reserve the listing before trimming the trail, frames and context. If the
     // merged props still exceed the budget, omit super properties for this event.
     const budget = MAX_REPORT_BYTES - (this.capture.logs || this.capture.screenshots ? 1024 : 0);
     holdToBudget(report, budget - sizeOf(around));
-    const fits = sizeOf({ ...around, ...report }) <= budget;
+    const merged = { ...around, ...report };
+    const eventProps: Record<string, unknown> = sizeOf(merged) <= budget ? merged : { ...defaults, ...report };
     if (previousRun) {
       // Only saved values may supply the previous run's context.
-      const defaults: Record<string, unknown> = this.mergedProps({}, fits);
-      for (const key of ['$release', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) delete defaults[key];
-      const now = Date.now();
+      delete eventProps.$session_start;
+      for (const key of ['$release', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) {
+        if (!(key in report)) delete eventProps[key];
+      }
       const time = at !== undefined && Number.isFinite(at) && at <= now ? at : now;
-      return this.queueEvent(ERROR_EVENT, { ...defaults, ...report }, time, this.ttlFor(ERROR_EVENT, time), undefined, true);
-    } else {
-      this.enqueue(ERROR_EVENT, report, fits, this.ttlFor(ERROR_EVENT, Date.now()), attachments);
+      return this.queueEvent(ERROR_EVENT, eventProps, time, this.ttlFor(ERROR_EVENT, time), undefined, true);
     }
-    return true;
+    return this.queueSessionEvent(ERROR_EVENT, eventProps, now, this.ttlFor(ERROR_EVENT, now), attachments);
   }
 
   /** @internal */
@@ -680,31 +683,25 @@ export class Client implements DuckpanelClient {
     return Math.min(own, init);
   }
 
-  // Auto and session properties sit under the caller's, so the caller always wins.
-  private mergedProps(props: Record<string, unknown>, withSuper = true) {
-    return {
-      ...(withSuper ? this.superProps : {}),
-      ...this.auto,
-      $session_id: this.sessionId,
-      ...props,
-    };
+  private sessionProps(now: number) {
+    if (this.marked && now - this.lastTrackAt > SESSION_TIMEOUT_MS) {
+      this.sessionId = this.newId();
+      this.marked = false;
+    }
+    return { $session_id: this.sessionId, ...(!this.marked && { $session_start: true }) };
   }
 
-  private enqueue(
+  private queueSessionEvent(
     event: string,
     props: Record<string, unknown>,
-    withSuper = true,
+    now: number,
     ttlDays?: number,
     attachments?: Attachments,
-  ): void {
-    const now = Date.now();
-    this.touchSession(now);
-    this.queueEvent(event, this.mergedProps(props, withSuper), now, ttlDays, attachments);
-  }
-
-  private touchSession(now: number): void {
-    if (now - this.lastTrackAt > SESSION_TIMEOUT_MS) this.sessionId = this.newId();
+  ): boolean {
+    if (!this.queueEvent(event, props, now, ttlDays, attachments)) return false;
+    this.marked = true;
     this.lastTrackAt = now;
+    return true;
   }
 
   private queueEvent(event: string, props: Record<string, unknown>, now: number, ttlDays?: number, attachments?: Attachments, requireStorage = false): boolean {
@@ -787,7 +784,7 @@ export class Client implements DuckpanelClient {
     this.superProps = {};
     this.clearTrail();
     this.sessionId = this.newId();
-    this.lastTrackAt = Date.now();
+    this.marked = false;
     this.write('distinct_id', this.distinct);
     this.write('anon_id', this.anon);
     this.write('super', this.superProps);
