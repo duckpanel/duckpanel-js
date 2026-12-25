@@ -164,7 +164,6 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
   override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
 }
 
-// MIT License
 // Lifecycle changes run on main. Each window owns a separate worker and batch.
 private object Frames {
   private var resumed: Activity? = null

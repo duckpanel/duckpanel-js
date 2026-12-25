@@ -145,7 +145,6 @@ public class DuckpanelAppDelegate: ExpoAppDelegateSubscriber {
   }
 }
 
-// MIT License
 @MainActor private final class Frames: NSObject {
   static let shared = Frames()
   private var emit: (([Double]) -> Void)?
