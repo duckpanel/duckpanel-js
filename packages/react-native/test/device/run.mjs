@@ -26,9 +26,9 @@
  * `shotrect` is iOS only (Android's rects are whole pixels, clipped to the window); `shotsecure` and `shotanim`
  * are Android only.
  *
- * The `logs` scenario writes one line to the OS log from the fixture's native code and one JS `console.log` line,
- * then raises an unhandled error with `attachLogs`: the uploaded log must carry both, the JS line once (React
- * Native's own copy of it in the OS log left out). The log is kept as `<platform>-logs.txt` in `DUCKPANEL_PROOF_DIR`.
+ * The `logs` and `logsearly` scenarios write one line to the OS log from the fixture's native code and one JS `console.log` line,
+ * then raise an unhandled error with `attachLogs`: the uploaded log must carry both, the JS line once (React
+ * Native's own copy of it in the OS log left out). The log is kept as `<platform>-<scenario>.txt` in `DUCKPANEL_PROOF_DIR`.
  *
  * Everything is built in one fresh directory under the system temp dir, deleted at the end
  * (`--keep` leaves it for a look). It boots its own simulator (`dp-rn-native`, created if missing,
@@ -463,6 +463,7 @@ const SCENARIOS = {
   screenshot: pictureChecks,
   screenshotraw: pictureChecks,
   logs: logChecks,
+  logsearly: logChecks,
   ...Object.fromEntries(Object.keys(CONDITIONS).map(name => [name, failClosedChecks])),
   sigsegv: crashChecks,
   abort: crashChecks,
@@ -763,10 +764,10 @@ async function waitFor(name) {
     const p = launched(name).find(e => e.event === '$error' && e.props?.$error_type === CRASHES[name].type)?.props;
     console.log(`  retraced top frame: ${retrace(p?.$frames?.[0]).join(' < ') || 'nothing'}`);
   }
-  if (name === 'logs') {
+  if (name === 'logs' || name === 'logsearly') {
     const { lines } = logOf(launched(name));
     mkdirSync(PROOF_DIR, { recursive: true });
-    const file = join(PROOF_DIR, `${target.platform}-logs.txt`);
+    const file = join(PROOF_DIR, `${target.platform}-${name}.txt`);
     writeFileSync(file, lines.join('\n'));
     console.log(`  saved ${file} (${lines.length} lines); the fixture's lines:`);
     for (const line of lines.filter(l => l.includes('duckpanel fixture'))) console.log(`    ${line}`);
