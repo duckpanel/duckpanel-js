@@ -74,22 +74,25 @@ function put(url: string, authorization: string, path: string): Promise<Answer> 
   });
 }
 
-function dartMap(path: string) {
+function readMap(path: string, first: '[' | '{') {
+  const [article, kind, shape] = first === '['
+    ? ['a', 'Dart obfuscation map', 'array']
+    : ['an', 'IL2CPP line map', 'object'];
   try {
     const stat = statSync(path);
     if (!stat.isFile()) throw new Refused(path + ' is not a regular file');
     const fd = openSync(path, 'r');
     try {
       const prefix = Buffer.alloc(8192);
-      if (!prefix.toString('latin1', 0, readSync(fd, prefix)).trimStart().startsWith('['))
-        throw new Refused(path + ' is not a Dart obfuscation map (a JSON array)');
+      if (!prefix.toString('latin1', 0, readSync(fd, prefix)).trimStart().startsWith(first))
+        throw new Refused(`${path} is not ${article} ${kind} (a JSON ${shape})`);
       return { path, bytes: stat.size };
     } finally {
       closeSync(fd);
     }
   } catch (error) {
     if (error instanceof Refused) throw error;
-    throw new Refused('cannot read Dart obfuscation map: ' + path);
+    throw new Refused('cannot read ' + kind + ': ' + path);
   }
 }
 
@@ -143,6 +146,7 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
   let wait = false;
   let timeout: number | undefined;
   let strict = false;
+  let linePath: string | undefined;
   let mapPath: string | undefined;
   let found: Found;
   const files: { path: string; bytes: number; label: string; extra: string }[] = [];
@@ -155,9 +159,11 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
         const value = argv[++i];
         if (!value || !/^\d+$/.test(value)) throw new Refused('--timeout needs a non-negative integer');
         timeout = Number(value);
-      } else if (arg === '--dart-obfuscation-map') {
-        mapPath = argv[++i];
-        if (!mapPath || mapPath.startsWith('-')) throw new Refused(arg + ' needs a value');
+      } else if (arg === '--dart-obfuscation-map' || arg === '--il2cpp-line-map') {
+        const value = argv[++i];
+        if (!value || value.startsWith('-')) throw new Refused(arg + ' needs a value');
+        if (arg === '--il2cpp-line-map') linePath = value;
+        else mapPath = value;
       } else if (arg === '--url') {
         flag = argv[++i];
         if (!flag || flag.startsWith('-')) throw new Refused('--url needs a value');
@@ -170,7 +176,8 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
       say(`${name}: ${TOKEN_ENV} is not set, so no symbol files were uploaded`);
       return 0;
     }
-    const map = mapPath && dartMap(mapPath);
+    const map = mapPath && readMap(mapPath, '[');
+    const lineMap = linePath && readMap(linePath, '{');
     found = findSymbolFiles(paths);
     for (const file of found.files) files.push({ ...file, label: file.path, extra: '' });
     if (map) {
@@ -179,6 +186,15 @@ export async function runSymbolsUpload(argv: string[], env: NodeJS.ProcessEnv): 
       if (!ids.size) throw new Refused('--dart-obfuscation-map needs the Dart .symbols files under the given paths, to read their build id');
       for (const id of ids) {
         files.push({ ...map, label: map.path + ' for build ' + id, extra: '&debug_id=' + encodeURIComponent(id) });
+      }
+    }
+    if (lineMap) {
+      if (!found.il2cpp.length) throw new Refused(
+        '--il2cpp-line-map needs libil2cpp.so, GameAssembly.dylib or UnityFramework (or their dSYMs) ' +
+        'under the given paths, to read their debug id; none found, nothing uploaded. ' +
+        'Run it after the build (for an exported Android project, after Gradle has built libil2cpp.so)');
+      for (const { id, library } of found.il2cpp) {
+        files.push({ ...lineMap, label: `${lineMap.path} for ${library} ${id}`, extra: '&debug_id=' + encodeURIComponent(id) });
       }
     }
   } catch (error) {

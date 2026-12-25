@@ -18,6 +18,7 @@
 - The CLI now uploads native symbol files with `duckpanel symbols upload`.
 - `duckpanel symbols upload` now uploads R8/ProGuard mappings identified by their `pg_map_id` header and, with `--dart-obfuscation-map`, a Dart obfuscation map for each distinct Dart `.symbols` build ID.
 - `duckpanel symbols upload` now skips object files, CMake build folders and extra copies of a library, and waits up to 10 minutes for a busy server instead of stopping.
+- `duckpanel symbols upload --il2cpp-line-map` uploads a Unity IL2CPP line map for each libil2cpp.so, GameAssembly.dylib or UnityFramework found, for exported Android Gradle and Xcode projects.
 
 - Device stack frames and failed `file:` request crumbs now send only the file name with a leading slash where 0.1.0 sent the full local path.
 - With `captureErrors: false`, the Electron SDK no longer reports renderer or child processes that exit abnormally.
