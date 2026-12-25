@@ -27,11 +27,24 @@ With just the project key, the SDK sends events to `https://ingest.duckpanel.io`
 
 In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set.
 
+## Crash reports
+
+Call `init()` early in your app entry file. With error capture enabled, the SDK saves fatal JavaScript errors for the next launch. In builds that include `DuckpanelNative`, it also catches fatal signals on both platforms. Expo Go has no native module, so native crash and exit capture silently do nothing there. JavaScript error capture still works.
+
+- **Android** also catches uncaught JVM exceptions. On Android 11 and later, the SDK reads system exit records for application not responding (ANR) errors, low-memory kills and other abnormal exits. On Android 12 and later it prefers the stack and modules from the system’s native crash record when the process, thread and signal match.
+- **iOS** also catches uncaught `NSException` exceptions. On a device, the SDK can infer a probable out-of-memory kill when a foreground run ends unexpectedly. It marks the report with `$probable: true`.
+
+On the next launch, the SDK sends one report per death. A saved fatal JavaScript error takes precedence over a native crash caused by that error. A crash or Android exit record replaces a saved UI-thread hang from the same run. Otherwise, a hang still in progress when the app died is reported as fatal.
+
 ## Native symbols
 
 Install the CLI with `npm install --save-dev duckpanel`. Set `DUCKPANEL_UPLOAD_TOKEN` in the build environment and `DUCKPANEL_URL` for self-hosting. With the Expo plugin enabled, run `npx expo prebuild` to add both upload steps. Release builds upload iOS dSYMs or Android merged native libraries for all built ABIs and, when minified, the R8 mapping file.
 
-A busy server can make a release build wait up to 10 minutes in the upload step. Set `DUCKPANEL_UPLOAD_SYMBOLS=false` to turn the step off. Missing credentials, an unavailable CLI and upload failures leave the build successful.
+The plugin enables `duckpanel symbols upload` by default after release builds. R8 includes the map ID in each obfuscated JVM frame’s file name (`r8-map-id-…`). The server uses that ID to find the uploaded `mapping.txt` and retrace the stack.
+
+A busy server can make a release build wait up to 10 minutes in the upload step. Set `DUCKPANEL_UPLOAD_SYMBOLS=false` to turn the step off. Upload failures never fail the build.
+
+The Xcode phase runs the CLI through `npx --no-install` using `npx` and `node` from the build’s `PATH`. Without a token it prints a skip message. With a token but no dSYM directory it exits silently. If Xcode cannot find Node, npx or the CLI, the upload is skipped with the same warning as a failed upload (`duckpanel: symbol upload failed or CLI unavailable`).
 
 For bare React Native without prebuild, add a final Run Script phase to the Xcode app target, disable “Based on dependency analysis”, and use this script with the Release debug information format set to DWARF with dSYM File.
 
@@ -128,4 +141,4 @@ Set `performance: { hangs: false }` to stop both sources of `$hang` events and d
 
 ### Planned features
 
-Native crash handlers for signals, uncaught JVM exceptions and NSException, exit records for ANRs and out-of-memory kills, screenshots and native device logs are planned for later releases.
+Screenshots and native device logs are planned for later releases.

@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- React Native now catches native signals, uncaught JVM exceptions and iOS `NSException` crashes. It reads Android exit records including ANRs and reports probable out-of-memory kills on iOS. The new conformance capabilities are `native_frames` and `exit_reasons`.
+- React Native now reports each death once, even when a fatal JavaScript error also triggers a native crash. Recovered crashes, exits and saved hangs use the previous run’s release, app version, session, screen, breadcrumbs and recorded time when available. Missing context stays empty.
+- The React Native Expo plugin now uploads dSYMs, Android native libraries and R8 mappings after release builds. Set `DUCKPANEL_UPLOAD_SYMBOLS=false` to disable uploads.
+
 - React Native now ships the Expo module `DuckpanelNative` for cold and warm `$app_start` events and UI-thread frame stats. Native measurements are off in Expo Go.
-- React Native now adds a UI-thread watchdog alongside the JavaScript heartbeat for `$hang`. Hang errors include the UI thread’s stack as Java text frames on Android and sampled native frames with `$modules` on iOS. The new conformance capabilities are `app_start`, `frames` and `hang_errors`.
+- React Native now adds a UI-thread watchdog alongside the JavaScript heartbeat for `$hang`. The `hangErrorMs` option sets how long a UI stall must last to produce a hang error (default 2,000 ms, at least `hangThresholdMs`). Hang errors include the UI thread’s stack as Java text frames on Android and sampled native frames with `$modules` on iOS. The new conformance capabilities are `app_start`, `frames` and `hang_errors`.
 - Electron: a hang reported as fatal on the next launch now carries the release, app version, session, screen and breadcrumbs of the run that hung, where it sent the new run's; values a saved hang did not keep, including one saved by an earlier version, are left out and its breadcrumbs sent empty.
 - Electron: renderer page errors (uncaught errors and unhandled rejections) now report as unhandled (`$handled: false`); they were reported as handled before.
 

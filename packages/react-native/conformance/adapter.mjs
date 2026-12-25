@@ -112,10 +112,11 @@ send({
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
       'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames',
-      'hang_errors'
+      'hang_errors', 'native_frames', 'exit_reasons'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
+      'C-NAT-4': 'Native crash handlers require device tests.'
     },
   },
 });

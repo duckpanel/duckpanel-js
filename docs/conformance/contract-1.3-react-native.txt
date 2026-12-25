@@ -41,7 +41,7 @@ PASS C-NAT-1
 PASS C-NAT-2
 PASS C-NAT-3
 PASS C-ERR-2
-SKIP C-NAT-4 missing capability native_frames
+SKIP C-NAT-4 Native crash handlers require device tests.
 PASS C-ERR-1
 PASS C-ERR-3
 PASS C-ERR-4
@@ -67,7 +67,7 @@ PASS C-PERF-3
 PASS C-PERF-4
 PASS C-PERF-6
 PASS C-HANG-1
-SKIP C-HANG-2 missing capability exit_reasons
+PASS C-HANG-2
 PASS C-ATT-1
 SKIP C-ATT-2 missing capability screenshot
 SKIP C-ATT-3 missing capability screenshot
