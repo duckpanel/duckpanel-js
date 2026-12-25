@@ -54,6 +54,21 @@ globalThis.requestAnimationFrame = callback => {
 };
 globalThis.cancelAnimationFrame = id => frames.delete(id);
 
+// Frame batches enter through the optional native module, just as on device.
+let receiveFrames;
+const native = {
+  addListener(name, receive) {
+    if (name === 'frames') receiveFrames = receive;
+    return { remove() { if (name === 'frames') receiveFrames = undefined; } };
+  },
+  start() {},
+  stop() {},
+};
+globalThis.require = id => {
+  if (id === 'expo-modules-core') return { requireOptionalNativeModule: () => native };
+  throw new Error('Unavailable module: ' + id);
+};
+
 register('./loader.mjs', import.meta.url);
 const sdk = await import('../dist/index.js');
 
@@ -66,7 +81,7 @@ send({
     capabilities: [
       'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
-      'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start'
+      'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames'
     ],
     skips: {
       'C-PLAT-11': 'Automatic hooks require native tests.',
@@ -135,7 +150,7 @@ async function execute(command) {
     case 'perf_start':
       return client.recordAppStart(command.duration_ms, command.kind);
     case 'perf_frames':
-      for (const duration of command.durations_ms) client.recordFrame(duration);
+      receiveFrames?.({ durations: command.durations_ms });
       return;
     case 'perf_hang':
       frameTime += command.duration_ms + 100;

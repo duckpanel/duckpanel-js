@@ -10,7 +10,7 @@ declare const process: { env: Record<string, string | undefined> };
 /** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
 const scenarios: Record<string, () => void> = {
   frames: async () => {
-    const native = requireOptionalNativeModule<{ blockFrameForTest(): void }>('DuckpanelNative');
+    const native = requireOptionalNativeModule<{ blockFrameForTest(): void }>('DuckpanelTestHooks');
     await new Promise(resolve => setTimeout(resolve, 2500));
     duckpanel.screen('Frame test');
     native?.blockFrameForTest();

@@ -8,10 +8,6 @@ public class DuckpanelNativeModule: Module {
     Name("DuckpanelNative")
     Events("start", "frames")
 
-    Function("blockFrameForTest") {
-      DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.72) }
-    }
-
     Function("version") { "1" }
     Function("started") { self.isStarted }
     Function("start") { (options: [String: Any]) in

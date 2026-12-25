@@ -22,29 +22,6 @@ class DuckpanelNativeModule : Module() {
     Name("DuckpanelNative")
     Events("start", "frames")
 
-    Function("blockFrameForTest") { ->
-      runCatching {
-        Handler(Looper.getMainLooper()).post {
-          runCatching {
-            val view = appContext.currentActivity?.window?.decorView ?: return@post
-            // Draw once first, then block inside a frame that will actually render.
-            view.postOnAnimation {
-              runCatching {
-                view.invalidate()
-                view.postOnAnimation {
-                  runCatching {
-                    view.invalidate()
-                    SystemClock.sleep(720)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      Unit
-    }
-
     Function("version") { -> "1" }
     Function("started") { -> isStarted }
     Function("start") { options: Map<String, Any?> ->

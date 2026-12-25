@@ -169,6 +169,7 @@ try {
     filter: src => !/\/(node_modules|dist|\.duckpanel|\.expo|ios|android)$/.test(src),
   });
   cpSync(join(pkg, 'test/device/app/_layout.tsx'), join(app, 'app/_layout.tsx'));
+  cpSync(join(pkg, 'test/device/app/modules'), join(app, 'modules'), { recursive: true });
   writeFileSync(join(app, '.env'), `EXPO_PUBLIC_DUCKPANEL_ENDPOINT=http://127.0.0.1:${port}\n`);
   run('npm', ['pack', '--pack-destination', work], pkg);
   const tarball = join(work, readdirSync(work).find(f => f.endsWith('.tgz')));
