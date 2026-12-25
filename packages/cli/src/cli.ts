@@ -38,11 +38,12 @@ Environment:
 Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
 `;
 
-const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]] [--strict]
-       [--dart-obfuscation-map <file>] [--il2cpp-line-map <file>]
+const SYMBOLS_HELP = `Usage: duckpanel symbols upload <path…> [--url U] [--wait [--timeout S]]
+       [--strict] [--dart-obfuscation-map <file>] [--il2cpp-line-map <file>]
 
   Files or folders containing dSYM, ELF, PDB or Portable PDB symbols.
-  Object files, CMake build folders and extra copies of a library are skipped and counted on one line.
+  Object files, CMake build folders and extra copies of a library are skipped
+  and counted on one line.
   A busy server (503 with Retry-After) is waited out for up to 10 minutes in all.
   R8 / ProGuard mapping — text whose leading # lines carry # pg_map_id: <hex>
   (Android Gradle Plugin 8+ writes app/build/outputs/mapping/release/mapping.txt)

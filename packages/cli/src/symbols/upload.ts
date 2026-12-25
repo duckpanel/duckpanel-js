@@ -75,7 +75,9 @@ function put(url: string, authorization: string, path: string): Promise<Answer> 
 }
 
 function readMap(path: string, first: '[' | '{') {
-  const kind = first === '[' ? 'Dart obfuscation map' : 'IL2CPP line map';
+  const [article, kind, shape] = first === '['
+    ? ['a', 'Dart obfuscation map', 'array']
+    : ['an', 'IL2CPP line map', 'object'];
   try {
     const stat = statSync(path);
     if (!stat.isFile()) throw new Refused(path + ' is not a regular file');
@@ -83,7 +85,7 @@ function readMap(path: string, first: '[' | '{') {
     try {
       const prefix = Buffer.alloc(8192);
       if (!prefix.toString('latin1', 0, readSync(fd, prefix)).trimStart().startsWith(first))
-        throw new Refused(path + (first === '[' ? ' is not a Dart obfuscation map (a JSON array)' : ' is not an IL2CPP line map (a JSON object)'));
+        throw new Refused(`${path} is not ${article} ${kind} (a JSON ${shape})`);
       return { path, bytes: stat.size };
     } finally {
       closeSync(fd);
