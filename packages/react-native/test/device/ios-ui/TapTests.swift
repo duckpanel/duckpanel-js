@@ -8,7 +8,7 @@ final class TapTests: XCTestCase {
     app.launchArguments = ["-scenario", "rageclick"]
     app.launch()
 
-    for element in [app.descendants(matching: .any)["pay"], app.textFields.firstMatch] {
+    for element in [app.descendants(matching: .any)["pay"].firstMatch, app.textFields.firstMatch] {
       XCTAssertTrue(element.waitForExistence(timeout: 20))
       element.tap(withNumberOfTaps: 5, numberOfTouches: 1)
     }

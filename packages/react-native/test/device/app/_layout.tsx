@@ -31,7 +31,7 @@ async function reportLogs(early: boolean) {
 
 /** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
 const scenarios: Record<string, () => void> = {
-  // A button with testID `pay` and a text field, for the runner's real taps (Android: `input tap`).
+  // A button with testID `pay` and a text field, for the runner's real taps (Android: `input tap`; iOS: XCUITest).
   rageclick: async () => {
     showTaps(true);
     await sleep(1500);

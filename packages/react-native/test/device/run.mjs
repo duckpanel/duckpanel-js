@@ -495,7 +495,7 @@ const SCENARIOS = {
   exitcrash: crashChecks,
   nsexception: crashChecks,
   jsfatal: crashChecks,
-  // Android: five real taps on the `pay` button, then five on a text field: one rage click, on `pay` only.
+  // Five real taps on the `pay` button, then five on a text field (Android: `input tap`; iOS: XCUITest): one rage click, on `pay` only.
   rageclick: events => {
     const sent = events.filter(e => e.event === '$frustration');
     const p = sent[0]?.props ?? {};
@@ -927,9 +927,14 @@ try {
         target.launchTime = Date.now();
         if (name === 'logtiming') console.log('  uptime at start:', out('uptime', []));
         if (name === 'rageclick') {
-          await build('xcodebuild', ['-workspace', workspace, '-scheme', 'TapTests', '-configuration', 'Release',
-            '-destination', `id=${udid}`, '-parallel-testing-enabled', 'NO',
-            '-derivedDataPath', join(work, 'DerivedData'), '-quiet', 'test'], join(app, 'ios'));
+          // A failed UI test (no element, a runner crash) fails this scenario only; the checks below then fail too.
+          try {
+            await build('xcodebuild', ['-workspace', workspace, '-scheme', 'TapTests', '-configuration', 'Release',
+              '-destination', `id=${udid}`, '-parallel-testing-enabled', 'NO',
+              '-derivedDataPath', join(work, 'DerivedData'), '-quiet', 'test'], join(app, 'ios'));
+          } catch (err) {
+            console.log(`  UI test failed: ${err.message}`);
+          }
           for (const event of launched(name)) {
             if (event.event === '$frustration') console.log('  $frustration', event.props);
           }
