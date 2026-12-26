@@ -46,7 +46,7 @@ export interface ReportOptions {
   screenName?: string;
   /** The Expo OTA update id. */
   updateId?: string;
-  environment: 'production' | 'development';
+  environment: string;
   /** The limiter's `repeats`: this report stands for that many suppressed ones. */
   repeats?: number;
 }

@@ -1303,7 +1303,7 @@ test('timings include only performance properties and the init lifetime', async 
     event: '$timing', ttl_days: 3,
     props: {
       $platform: 'web', $session_id: expect.any(String), $session_start: true, $os: 'os', $os_version: '1',
-      $name: 'checkout', $duration_ms: 1234, cart: 3,
+      $environment: 'development', $name: 'checkout', $duration_ms: 1234, cart: 3,
     },
   })]);
 });
@@ -1638,7 +1638,7 @@ test.each([0, 1])('cold start includes only performance properties at sample rat
   await client.flush();
   expect((await bodies(fetch))[0].events).toEqual([expect.objectContaining({
     event: '$app_start',
-    props: { ...autoProps, $session_id: expect.any(String), $session_start: true, $duration_ms: 812, $start_kind: 'cold' },
+    props: { ...autoProps, $environment: 'development', $session_id: expect.any(String), $session_start: true, $duration_ms: 812, $start_kind: 'cold' },
   }), expect.objectContaining({ event: 'next' })]);
   expect((await bodies(fetch))[0].events[1].props).not.toHaveProperty('$session_start');
 });

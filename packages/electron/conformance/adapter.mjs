@@ -12,7 +12,7 @@ send({
     version: app.getVersion(),
     contract: '1.3',
     capabilities: [
-      'session_start', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'previous_run', 'network', 'logs', 'screenshot', 'masking',
     ],
     skips: {

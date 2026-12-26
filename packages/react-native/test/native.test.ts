@@ -354,15 +354,16 @@ it('omits the environment for a saved hang from an older build', () => {
   hangNative(savedHang);
   const storage = expoStorage();
   storage.set('duckpanel.hang.' + hangOptions.key, JSON.stringify({ $release: 'previous' }));
-  init({ ...hangOptions, storage, environment: 'development' });
+  init({ ...hangOptions, storage, updateId: 'new', environment: 'staging' });
   const [hang] = errors();
   expect(hang!.props.$release).toBe('previous');
   expect(hang!.props).not.toHaveProperty('$environment');
+  expect(hang!.props).not.toHaveProperty('$update_id');
 });
 
 it('recovers a killed watchdog with the prior session, version, screen and trail', () => {
   hangNative();
-  const first = init({ environment: 'production', ...hangOptions, release: 'previous', appVersion: '1' });
+  const first = init({ environment: 'production', ...hangOptions, release: 'previous', updateId: 'old', appVersion: '1' });
   first.screen('Account');
   first.destroy();
   const { native } = hangNative(savedHang);
@@ -375,7 +376,7 @@ it('recovers a killed watchdog with the prior session, version, screen and trail
   const [old, currentError] = errors();
   expect(old!.time).toBe(123456789);
   expect(old!.props).toMatchObject({
-    $environment: 'production', $release: 'previous', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
+    $environment: 'production', $release: 'previous', $update_id: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
     $trail: [expect.objectContaining({ message: 'Account' })],
   });
   expect(currentError!.props.$environment).toBe('development');

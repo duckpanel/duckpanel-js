@@ -1,6 +1,6 @@
 import { AppState } from 'react-native';
 import { clamp } from '../../internal/wire';
-import { Client, type InitOptions } from '../../web/src/client';
+import { Client } from '../../web/src/client';
 
 declare const __DEV__: boolean | undefined;
 
@@ -9,7 +9,7 @@ export class NativeClient extends Client {
   private readonly hangErrorMs: number;
   private readonly screenshots: boolean;
 
-  constructor(opts: InitOptions & { hangErrorMs?: number }) {
+  constructor(opts: ConstructorParameters<typeof Client>[0] & { hangErrorMs?: number }) {
     super(opts);
     this.captureNativeErrors = opts.captureErrors !== false;
     this.screenshots = opts.attachScreenshot === true;

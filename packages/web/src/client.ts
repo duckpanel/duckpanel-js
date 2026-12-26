@@ -3,6 +3,7 @@ import { batchAnswer, parseWanted, putAttachment } from '../../internal/attachme
 import { LogRing } from '../../internal/attachments/log';
 import { endpointName, locationPath, routeName } from '../../internal/route';
 import { resolveEndpoint } from '../../internal/endpoint';
+import { releaseProps } from '../../internal/release';
 import { Summary } from '../../internal/summary';
 import { backoff, clamp, encodeBatch } from '../../internal/wire';
 import { autoProps } from './auto';
@@ -79,12 +80,12 @@ export interface InitOptions extends AttachmentOptions {
   /** Report the page's uncaught errors and unhandled rejections. On by default (§7.1). */
   captureErrors?: boolean;
   /** `development` when the page is served from this machine, unless this says otherwise. */
-  environment?: 'production' | 'development';
+  environment?: string;
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
   captureConsole?: boolean;
   /** Last look at a report: return it, edit it, or `null` to drop it. */
   beforeSend?: BeforeSend;
-  /** `<app version>+<build>`, sent with each report as `$release`. */
+  /** Build identifier sent with every event as `$release`. */
   release?: string;
 }
 
@@ -210,7 +211,11 @@ export class Client implements DuckpanelClient {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private flushTimer?: ReturnType<typeof setInterval>;
 
-  constructor(opts: InitOptions) {
+  /** @internal */
+  readonly releaseFields: ReturnType<typeof releaseProps>;
+
+  constructor(opts: InitOptions & { defaultEnvironment?: string; fallbackRelease?: string; updateId?: string }) {
+    this.releaseFields = releaseProps(opts);
     this.key = opts.key;
     this.networkName = opts.networkName;
     this.clock = opts.clock ?? (() => performance.now());
@@ -290,7 +295,7 @@ export class Client implements DuckpanelClient {
     }
     props = callerProps(props);
     const now = Date.now();
-    const merged = { ...this.superProps, ...this.auto, ...this.sessionProps(now), ...props };
+    const merged = { ...this.superProps, ...this.auto, ...this.releaseFields, ...this.sessionProps(now), ...props };
     const reason = validateEvent(event, merged);
     if (reason) {
       this.dropped += 1;
@@ -515,7 +520,7 @@ export class Client implements DuckpanelClient {
     const now = Date.now();
     const summary = event === '$frame_stats' || event === '$network_stats';
     if (!summary) Object.assign(props, this.sessionProps(now));
-    const merged = { ...props, ...caller, ...fields };
+    const merged = { ...props, ...this.releaseFields, ...caller, ...fields };
     const reason = validateEvent(event, merged);
     if (reason) {
       console.warn(`duckpanel: ${reason}; event dropped`);
@@ -531,7 +536,7 @@ export class Client implements DuckpanelClient {
     if (this.optedOut || this.destroyed) return false;
     const report = { ...props };
     const now = Date.now();
-    const defaults = previousRun ? { ...this.auto } : { ...this.auto, ...this.sessionProps(now) };
+    const defaults = previousRun ? { ...this.auto } : { ...this.auto, ...this.releaseFields, ...this.sessionProps(now) };
     const around = { ...this.superProps, ...defaults };
     // Reserve the listing before trimming the trail, frames and context. If the
     // merged props still exceed the budget, omit super properties for this event.
@@ -542,7 +547,7 @@ export class Client implements DuckpanelClient {
     if (previousRun) {
       // Only saved values may supply the previous run's context.
       delete eventProps.$session_start;
-      for (const key of ['$release', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) {
+      for (const key of ['$release', '$environment', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) {
         if (!(key in report)) delete eventProps[key];
       }
       const time = at !== undefined && Number.isFinite(at) && at <= now ? at : now;

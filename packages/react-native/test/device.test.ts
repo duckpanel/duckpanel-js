@@ -54,7 +54,7 @@ it('device props present', async () => {
     $locale: 'en-GB',
     $device_model: 'Pixel 7',
     $app_version: '1.4.2',
-    $release: '1.4.2+42',
+    $release: '1.4.2 (42)',
     $update_id: 'upd-1',
     $debug_id: 'dbg-1',
   });
@@ -137,7 +137,7 @@ it('a logout keeps the device props and drops what the app registered', async ()
     $os_version: '14',
     $device_model: 'Pixel 7',
     $app_version: '1.4.2',
-    $release: '1.4.2+42',
+    $release: '1.4.2 (42)',
     $debug_id: 'dbg-1',
   });
   expect(event!.props).not.toHaveProperty('plan');

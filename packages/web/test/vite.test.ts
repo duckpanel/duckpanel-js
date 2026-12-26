@@ -77,6 +77,7 @@ function files(dir: string, base = ''): string[] {
 
 interface BuildOptions {
   /** `build.outDir` as the app writes it. Default: the absolute `<root>/dist`. */
+  release?: string;
   outDir?: string;
   /** The plugin's `mapsDir` option, as the app writes it. Default: the plugin's own. */
   mapsDir?: string;
@@ -98,7 +99,7 @@ async function buildAt(root: string, options: BuildOptions = {}): Promise<void> 
       configFile: false,
       root,
       logLevel: 'silent',
-      plugins: [duckpanel(options.mapsDir ? { mapsDir: options.mapsDir } : {})],
+      plugins: [duckpanel({ mapsDir: options.mapsDir, release: options.release })],
       build: {
         outDir: options.outDir ?? outDir,
         emptyOutDir: true,
@@ -565,3 +566,11 @@ test('vite_entry_stays_out_of_the_browser_bundle', () => {
     expect(readFileSync(join(dist, file), 'utf8')).not.toMatch(/["']node:/);
   }
 });
+
+test('stamps a quoted release alongside the debug id', async () => {
+  const release = 'app "beta"';
+  const { outDir } = await buildFixture({ release });
+  const code = readFileSync(join(outDir, entryChunk(outDir)), 'utf8');
+  expect(code.replace(STAMPED, '')).toMatch(/^globalThis\.__DUCKPANEL_RELEASE__=/);
+  expect(code).toContain(JSON.stringify(release));
+}, TIMEOUT);

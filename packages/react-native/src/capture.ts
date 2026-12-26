@@ -13,7 +13,8 @@ export interface CaptureOptions {
   /** The web SDK's client: the queue, the outbox and the trail are its own. */
   client: Client;
   release?: string;
-  environment: 'production' | 'development';
+  updateId?: string;
+  environment: string;
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
   captureConsole?: boolean;
   beforeSend?: BeforeSend;
@@ -97,8 +98,8 @@ export function startCapture(opts: CaptureOptions): Capture {
         trail: previous ? [] : snapshot(),
         context,
         debugId: text(device.$debug_id),
-        release: previous ? undefined : opts.release ?? text(device.$release),
-        updateId: previous ? undefined : text(device.$update_id),
+        release: previous ? undefined : opts.release,
+        updateId: previous ? undefined : opts.updateId,
         environment: opts.environment,
       });
       if (fields) {

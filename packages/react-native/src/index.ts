@@ -17,7 +17,8 @@ declare const __DEV__: boolean | undefined;
 
 export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
   /** `development` in a dev build (`__DEV__`) and `production` otherwise, unless set here. */
-  environment?: 'production' | 'development';
+  environment?: string;
+  updateId?: string;
   /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
   captureConsole?: boolean;
   /** Last look at a report: return it, edit it, or `null` to drop it. */
@@ -52,16 +53,14 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   }
   installWebGlobals();
 
-  const { appVersion } = opts;
-  function appProps() {
-    const props = deviceProps();
-    if (appVersion) props.$app_version = appVersion;
-    return props;
-  }
-  const device = appProps();
+  const { $release, $update_id, ...device } = deviceProps();
+  if (opts.appVersion) device.$app_version = opts.appVersion;
   const storage = opts.storage ?? expoStorage();
   const client = new NativeClient({
     ...opts,
+    defaultEnvironment: typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production',
+    fallbackRelease: typeof $release === 'string' ? $release : undefined,
+    updateId: opts.updateId ?? (typeof $update_id === 'string' ? $update_id : undefined),
     // Every id on a phone comes from the SDK's own source, so no path ever reaches for the
     // app's global `crypto` (`ids.ts`).
     newId,
@@ -101,11 +100,12 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   const restoreConsole = opts.attachLogs === true ? wrapConsole(line => client.recordLog(line)) : undefined;
   let changed: (() => void) | undefined;
   let fatalSaved: (() => void) | undefined;
-  const runEnvironment = environment(opts.environment);
+  const runEnvironment = client.releaseFields.$environment ?? 'production';
   const capture = startCapture({
     changed: () => changed?.(),
     client,
-    release: opts.release,
+    release: client.releaseFields.$release,
+    updateId: client.releaseFields.$update_id,
     environment: runEnvironment,
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,
@@ -113,7 +113,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     crashing: () => { client.fatalStarted = true; },
     fatalSaved: () => fatalSaved?.(),
   });
-  const native = nativeHooks(client, capture, storage, opts.key, opts.release ?? device.$release, device.$app_version, runEnvironment);
+  const native = nativeHooks(client, capture, storage, opts.key, client.releaseFields.$release, device.$app_version, runEnvironment);
   changed = native.changed;
   fatalSaved = native.fatalSaved;
   if (!client.hasOptedOut()) native.start();
@@ -144,7 +144,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     reset: () => {
       client.reset();
       logsSince = Date.now();
-      client.register(appProps());
+      client.register(device);
       capture.reset();
       native.refresh();
     },
@@ -160,7 +160,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
       client.optIn();
       if (restart) native.start();
       // An opted-out start dropped the device properties registered at init.
-      client.register(appProps());
+      client.register(device);
       capture.reset();
     },
     hasOptedOut: () => client.hasOptedOut(),
@@ -187,12 +187,6 @@ export { expoStorage } from './storage';
 export { useDuckpanelScreens } from './screens';
 export type { KeyValueStorage } from '../../web/src/storage';
 export type { DuckpanelClient, TrackOptions } from '../../web/src/client';
-
-/** A dev build counts as `development`: a report from a phone at a desk is not a production one. */
-function environment(chosen: 'production' | 'development' | undefined): 'production' | 'development' {
-  if (chosen) return chosen;
-  return typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production';
-}
 
 const warned = new Set<string>();
 

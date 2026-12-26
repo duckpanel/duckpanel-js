@@ -418,10 +418,11 @@ it('error inside capture never throws', async () => {
   expect(sent[0]!.$error_message).toBe('second');
 });
 
-it('timings include only performance device properties and the session', async () => {
+it('timings include release fields and performance device properties', async () => {
   const calls = installFetch(() => ({ ok: true, status: 200 }));
   let now = 10;
-  const client = init({ key: KEY, endpoint: ENDPOINT, clock: () => now });
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', 'built');
+  const client = init({ key: KEY, endpoint: ENDPOINT, updateId: 'ota', environment: 'staging', clock: () => now });
   client.register({ tier: 'gold', $os_version: 'override' });
   client.time('load');
   now += 27;
@@ -431,6 +432,7 @@ it('timings include only performance device properties and the session', async (
 
   expect(sentEvents(calls).find(event => event.event === '$timing')?.props).toEqual({
     $name: 'load', $duration_ms: 27, $session_id: expect.any(String), $session_start: true,
+    $release: 'built', $update_id: 'ota', $environment: 'staging',
     $platform: 'android', $os: 'android', $os_version: '14',
     $device_model: 'Pixel 7', $app_version: '1.4.2',
   });
@@ -438,10 +440,11 @@ it('timings include only performance device properties and the session', async (
 
 it('uses an explicit release on error reports', async () => {
   const calls = installFetch(() => ({ ok: true, status: 200 }));
-  const client = init({ key: KEY, endpoint: ENDPOINT, release: '1.2.3+4' });
+  const client = init({ key: KEY, endpoint: ENDPOINT, updateId: 'ota', release: '1.2.3+4' });
   client.captureError(new Error('boom'));
   await client.flush();
   client.destroy();
+  expect(reports(calls)[0]!.$update_id).toBe('ota');
   expect(reports(calls)[0]!.$release).toBe('1.2.3+4');
 });
 

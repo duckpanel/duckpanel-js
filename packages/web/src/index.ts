@@ -21,7 +21,7 @@ export function init(opts: InitOptions): DuckpanelClient {
     console.warn('duckpanel: init was already called; the first settings stand');
     return last;
   }
-  const client = new Client(opts);
+  const client = new Client({ ...opts, defaultEnvironment: pageEnvironment() });
   if (client.isDestroyed) return client;
   // The page's own errors go through the same queue, outbox and `$error` report as analytics:
   // one flush sends both, and a report survives the page closing like any other event. The
@@ -29,8 +29,8 @@ export function init(opts: InitOptions): DuckpanelClient {
   // `reset` and `destroy` reach it.
   const capture = startCapture({
     client,
-    environment: opts.environment ?? pageEnvironment(),
-    release: opts.release,
+    environment: client.releaseFields.$environment ?? 'production',
+    release: client.releaseFields.$release,
     captureErrors: opts.captureErrors,
     captureConsole: opts.captureConsole,
     beforeSend: opts.beforeSend,

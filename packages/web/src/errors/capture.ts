@@ -9,7 +9,7 @@ import { type Crumb, MAX_CRUMBS, Trail } from './trail';
 export interface CaptureOptions {
   /** The web SDK's client: the queue, the outbox and the trail are its own. */
   client: Client;
-  environment: 'production' | 'development';
+  environment: string;
   /** `$release`: the app's version and build, from `init({release})`. */
   release?: string;
   /**

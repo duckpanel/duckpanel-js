@@ -281,12 +281,13 @@ it.each([[1000, true], [null, true], [1000, false]] as const)(
     vi.resetModules();
     const { init } = await import('../src/main');
     vi.stubGlobal('process', Object.assign(Object.create(process), { getCreationTime: () => created }));
-    client = init({ ...options, performance: { appStart } });
+    vi.stubGlobal('__DUCKPANEL_RELEASE__', 'built');
+    client = init({ ...options, environment: 'staging', performance: { appStart } });
     for (const wall of [1812, 2000]) handlers.get('duckpanel:call')!({}, { method: 'appStarted', args: [wall] });
     await client.flush();
     if (created && appStart) {
       expect(batches()[0].events).toEqual([expect.objectContaining({
-        event: '$app_start', props: expect.objectContaining({ $duration_ms: 812, $start_kind: 'cold' }),
+        event: '$app_start', props: expect.objectContaining({ $duration_ms: 812, $environment: 'staging', $release: 'built', $start_kind: 'cold' }),
       })]);
     } else expect(send).not.toHaveBeenCalled();
   },

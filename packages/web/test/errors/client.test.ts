@@ -178,3 +178,43 @@ test('super props bigger than the wire leave the report without them', async () 
   // Analytics events keep them: only the report is held to the error cap.
   expect(events.find((event) => event.event === 'level_started').props.big_0).toHaveLength(8000);
 });
+
+test.each([
+  ['chosen', 'staging', 'chosen'],
+  [undefined, 'production', 'built'],
+] as const)('resolves release %s once across events and reports', async (release, environment, expected) => {
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', 'built');
+  const fetchMock = vi.fn().mockResolvedValue({ status: 200 });
+  vi.stubGlobal('fetch', fetchMock);
+  const storage = memoryStorage();
+  client = init({ key: KEY, endpoint: ENDPOINT, storage, release, environment }) as Client;
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', 'later');
+  client.track('open');
+  client.time('load');
+  client.timeEnd('load');
+  client.captureError(new Error('oops'));
+  await client.flush();
+  const events = (await bodies(fetchMock)).flatMap(body => body.events);
+  expect(events.map((e: any) => e.event)).toEqual(['open', '$timing', '$error']);
+  for (const { event, props } of events) {
+    expect(props.$release).toBe(expected);
+    if (event === '$error' || environment !== 'production') expect(props.$environment).toBe(environment);
+    else expect(props).not.toHaveProperty('$environment');
+  }
+});
+
+test('caps release and environment once at UTF-8 boundaries', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const prefix = 'x'.repeat(1023);
+  const value = prefix + '😀';
+  client = init({ key: KEY, endpoint: ENDPOINT, storage: memoryStorage(), release: value, environment: value }) as Client;
+  expect(client.releaseFields).toEqual({ $release: prefix, $environment: prefix });
+  expect(warn).toHaveBeenCalledTimes(2);
+});
+
+test.each(['', 42])('warns and uses the page default for environment %j', environment => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  client = init({ key: KEY, endpoint: ENDPOINT, storage: memoryStorage(), environment: environment as string }) as Client;
+  expect(client.releaseFields.$environment).toBe('development');
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('environment'));
+});

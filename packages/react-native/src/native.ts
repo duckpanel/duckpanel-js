@@ -131,7 +131,7 @@ export function nativeLogs(since: () => number, attachLogs: boolean): LogSource 
 
 export function nativeHooks(
   client: NativeClient, capture: Capture, storage: KeyValueStorage, key: string,
-  release: unknown, appVersion: unknown, environment: 'production' | 'development',
+  release: unknown, appVersion: unknown, environment: string,
 ) {
   const options = client.nativeOptions();
   let subscription: { remove(): void } | undefined;
@@ -149,7 +149,7 @@ export function nativeHooks(
     if (!active || !native) return;
     try {
       const context = {
-        $environment: environment, $release: release, $app_version: appVersion, $session_id: client.currentSession(),
+        $environment: environment, $update_id: client.releaseFields.$update_id, $release: release, $app_version: appVersion, $session_id: client.currentSession(),
         $screen_name: client.currentScreen(), $trail: capture.snapshot(),
       };
       // Count each crumb once, including the separator between entries.

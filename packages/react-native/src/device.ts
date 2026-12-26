@@ -40,7 +40,7 @@ export function deviceProps(): DeviceProps {
   if (Device.osVersion) props.$os_version = Device.osVersion;
   if (Device.modelName) props.$device_model = Device.modelName;
   if (version) props.$app_version = version;
-  if (version && build) props.$release = `${version}+${build}`;
+  if (version && build) props.$release = `${version} (${build})`;
   if (updateId) props.$update_id = updateId;
 
   const id = debugId();

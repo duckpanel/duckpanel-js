@@ -46,6 +46,7 @@ const DEBUG_ID = 'globalThis.__DUCKPANEL_DEBUG_ID__';
 const BUILD_FILE = 'web-build.json';
 
 export interface DuckpanelOptions {
+  release?: string;
   /** Where the maps go. Default: `<outDir>-maps`, a sibling of the output folder. */
   mapsDir?: string;
 }
@@ -114,7 +115,7 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
       debugId = uuidFrom(
         chunks
           .map((chunk) => `${chunk.code}\n${chunk.map ? JSON.stringify(chunk.map) : ''}`)
-          .join('\n'),
+          .join('\n') + (opts.release ? JSON.stringify(opts.release) : ''),
       );
 
       const entry = chunks.find((chunk) => chunk.isEntry);
@@ -122,7 +123,8 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
         this.warn('duckpanel: this build has no entry chunk, so no report can name its maps');
         return;
       }
-      const stamp = `${DEBUG_ID}="${debugId}";`;
+      const stamp = `${DEBUG_ID}="${debugId}";`
+        + (opts.release ? `globalThis.__DUCKPANEL_RELEASE__=${JSON.stringify(opts.release)};` : '');
       // The map was rendered against the code without the stamp, and the stamp moves every column
       // of the line it goes on, so the map's first line moves by as much.
       if (entry.map) entry.map.mappings = shiftFirstLine(entry.map.mappings, stamp.length);

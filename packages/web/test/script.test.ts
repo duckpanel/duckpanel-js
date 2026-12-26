@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 
 it('passes tag settings to analytics and error reports', async () => {
-  const api = f.load({ ...tag, key: 'dp_settings', appVersion: '2', environment: 'production',
+  const api = f.load({ ...tag, key: 'dp_settings', appVersion: '2', environment: 'staging',
     release: '2+3', optOutByDefault: 'true', ttlDays: '7' });
   expect(api.hasOptedOut()).toBe(true);
   api.optIn();
@@ -42,8 +42,8 @@ it('passes tag settings to analytics and error reports', async () => {
   await api.flush();
   expect(f.fetch.mock.calls[0]![0]).toBe('http://localhost/ingest/v1/batch?key=dp_settings');
   expect(f.events()).toMatchObject([
-    { event: 'x', ttl_days: 7, props: { $app_version: '2' } },
-    { event: '$error', props: { $environment: 'production', $release: '2+3' } },
+    { event: 'x', ttl_days: 7, props: { $app_version: '2', $environment: 'staging', $release: '2+3' } },
+    { event: '$error', props: { $environment: 'staging', $release: '2+3' } },
   ]);
 });
 

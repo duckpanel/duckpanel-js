@@ -130,7 +130,7 @@ send({
     version: pkg.version,
     contract: '1.3',
     capabilities: [
-      'session_start', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version',
       'hangs', 'screen_load', 'lifecycle', 'network', 'logs', 'app_start', 'frames',
       'hang_errors', 'previous_run', 'native_frames', 'exit_reasons', 'screenshot', 'masking'

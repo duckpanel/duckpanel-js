@@ -118,6 +118,7 @@ export function init(options: InitOptions): Client {
   const dir = options.storageDir ?? join(app.getPath('userData'), 'duckpanel');
   const instance = new ElectronClient({
     ...options,
+    defaultEnvironment: app.isPackaged === false ? 'development' : 'production',
     storage: fileStorage(dir),
     appVersion: options.appVersion ?? app.getVersion(),
     autoProps: {
@@ -190,12 +191,13 @@ export function init(options: InitOptions): Client {
   });
   client = instance;
 
-  const environment = options.environment ?? (app.isPackaged === false ? 'development' : 'production');
+  const environment = instance.releaseFields.$environment ?? 'production';
   let overrides: Record<string, unknown> | undefined;
   const capture = startCapture({
     ...options,
     client: instance,
     captureErrors: false,
+    release: instance.releaseFields.$release,
     environment,
     beforeSend(report) {
       if (overrides) Object.assign(report, overrides);
@@ -260,7 +262,7 @@ export function init(options: InitOptions): Client {
     // What a report's trail is built from: the client's crumbs and the capture's, oldest first.
     const runContext = (own = instance.trailSnapshot(), caught = capture.trail.snapshot()) => ({
       environment,
-      release: options.release,
+      release: instance.releaseFields.$release,
       app_version: instance['auto'].$app_version,
       session_id: instance['sessionId'],
       screen_name: instance.currentScreen(),
