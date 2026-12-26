@@ -11,7 +11,7 @@ send({
     version: pkg.version,
     contract: '1.3',
     capabilities: [
-      'session_start', 'release_on_events', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'screen_on_events', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
       'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs', 'logs',
     ],
     skips: {

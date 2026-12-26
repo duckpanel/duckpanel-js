@@ -1369,6 +1369,24 @@ test('opt-out clears timers and silently ignores timing calls', async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test('events keep the screen known when queued', async () => {
+  const fetchMock = stubFetch();
+  const app = new Client({ key: KEY, endpoint: ENDPOINT });
+  clients.push(app);
+  app.track('a');
+  app.screen('Shop');
+  app.track('b');
+  app.screen('Cart');
+  app.track('c');
+  app.identify('user');
+  await app.flush();
+
+  const [{ events }] = await bodies(fetchMock);
+  expect(events.map((e: any) => e.event)).toEqual(['a', 'b', 'c', '$identify']);
+  expect(events[0].props).not.toHaveProperty('$screen_name');
+  expect(events.slice(1).map((e: any) => e.props.$screen_name)).toEqual(['Shop', 'Cart', 'Cart']);
+});
+
 test('screen limits count code points and invalid names leave the trail alone', () => {
   const app = new Client({ key: KEY, endpoint: ENDPOINT });
   clients.push(app);

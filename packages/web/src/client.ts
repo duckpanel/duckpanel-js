@@ -295,7 +295,11 @@ export class Client implements DuckpanelClient {
     }
     props = callerProps(props);
     const now = Date.now();
-    const merged = { ...this.superProps, ...this.auto, ...this.releaseFields, ...this.sessionProps(now), ...props };
+    const merged = {
+      ...this.superProps, ...this.auto, ...this.releaseFields, ...this.sessionProps(now),
+      ...(this.screenName && { $screen_name: this.screenName }),
+      ...props,
+    };
     const reason = validateEvent(event, merged);
     if (reason) {
       this.dropped += 1;
