@@ -11,7 +11,7 @@ send({
     version: pkg.version,
     contract: '1.3',
     capabilities: [
-      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'rage_click', 'dead_click', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
       'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs', 'logs',
     ],
     skips: {
@@ -139,13 +139,24 @@ async function execute(command) {
         client.recordRequest(url, method, duration_ms, status);
       }
       return;
+    case 'click':
     case 'endpoint_name':
     case 'route_name':
     case 'ttl_days': {
       // The bundle keeps these helpers private. Expose it only in memory.
       const bundle = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
-      const source = Buffer.from(bundle + '\nexport { ttlDays, routeName, endpointName };').toString('base64');
-      const { ttlDays, routeName, endpointName } = await import('data:text/javascript;base64,' + source);
+      const source = Buffer.from(bundle + '\nexport { ttlDays, routeName, endpointName, frustrationTarget };').toString('base64');
+      const { ttlDays, routeName, endpointName, frustrationTarget } = await import('data:text/javascript;base64,' + source);
+      if (cmd === 'click') {
+        const { kind, id, test_id: testId } = command.target;
+        if (command.no_frustration || kind === 'text_field') return;
+        client.recordClick({
+          x: command.x, y: command.y, width: 2000, height: 1000, dead: kind === 'button',
+          target: frustrationTarget({ tag: kind === 'link' ? 'a' : kind, id, testId }),
+        });
+        if (command.then === 'change') client.recordActivity();
+        return;
+      }
       if (cmd === 'endpoint_name') return endpointName(command.url);
       if (cmd === 'route_name') return routeName(command.route);
       return ttlDays(command.ttl, command.time_ms);

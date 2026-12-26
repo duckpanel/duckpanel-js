@@ -1,3 +1,4 @@
+import { watchClicks } from './clicks';
 export { DEFAULT_ENDPOINT, resolveEndpoint } from '../../internal/endpoint';
 import { pageEnvironment } from './auto';
 import { Client, type DuckpanelClient, type InitOptions, type TrackOptions } from './client';
@@ -44,6 +45,7 @@ export function init(opts: InitOptions): DuckpanelClient {
       stop();
     };
   }
+  client.watchClicks(() => watchClicks(client));
   last = client;
   return last;
 }

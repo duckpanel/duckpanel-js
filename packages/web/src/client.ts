@@ -1,3 +1,4 @@
+import { Frustration, type Click } from '../../internal/frustration';
 import { checkGroups, plainObject, validType } from '../../internal/groups';
 import { AttachmentCapture, type AttachmentOptions, type Attachments, type Held, type LogSource, type ScreenshotSource } from '../../internal/attachments/attachments';
 import { batchAnswer, parseWanted, putAttachment } from '../../internal/attachments/upload';
@@ -26,6 +27,8 @@ export interface InitOptions extends AttachmentOptions {
   requestTimeoutMs?: number;
   /** @internal */
   clock?: () => number;
+  /** Set to false to disable automatic frustration signals. */
+  frustration?: boolean;
   /**
    * How long everything this client sends is kept: any mix of `months`, `weeks` and `days`,
    * adding up to 1 to 3650 days, counted from each event's own time. A `track` call's own `ttl`
@@ -154,6 +157,9 @@ const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 export class Client implements DuckpanelClient {
   private readonly switches: NonNullable<InitOptions['performance']>;
   protected readonly sampled: boolean;
+  private frustration?: Frustration;
+  private startClicks?: () => () => void;
+  private stopClicks?: () => void;
   private summary?: Summary;
   private summaryTimer?: ReturnType<typeof setTimeout>;
   private readonly timers = new Map<string, number>();
@@ -272,6 +278,12 @@ export class Client implements DuckpanelClient {
     if (this.optedOut) this.clearPending();
 
     if (this.destroyed) return;
+    if (opts.frustration !== false) {
+      this.frustration = new Frustration(this.clock, () => this.sessionProps(Date.now()).$session_id,
+        fields => this.queuePerformance('$frustration', {
+          ...fields, ...(this.screenName && { $screen_name: this.screenName }),
+        }));
+    }
     const interval = clamp('flush_interval', opts.flushIntervalMs ?? 10_000, 1_000, 600_000);
     this.flushTimer = setInterval(() => void this.flush(), interval);
     if (typeof document !== 'undefined') {
@@ -523,7 +535,25 @@ export class Client implements DuckpanelClient {
   }
 
   /** @internal */
+  watchClicks(start: () => () => void): void {
+    if (!this.frustration) return;
+    this.startClicks = start;
+    if (!this.optedOut) this.stopClicks = start();
+  }
+
+  /** @internal */
+  recordClick(click: Click): void {
+    if (!this.optedOut && !this.destroyed) this.frustration?.click(click);
+  }
+
+  /** @internal */
+  recordActivity(): void {
+    this.frustration?.activity();
+  }
+
+  /** @internal */
   checkDue(): void {
+    this.frustration?.checkDue();
     if (this.summary && this.clock() >= this.summary.due) this.endSummary();
   }
 
@@ -831,6 +861,7 @@ export class Client implements DuckpanelClient {
     this.write('groups', this.groups);
     this.superProps = {};
     this.clearTrail();
+    this.frustration?.stop();
     this.sessionId = this.newId();
     this.marked = false;
     this.write('distinct_id', this.distinct);
@@ -840,6 +871,9 @@ export class Client implements DuckpanelClient {
 
   optOut(): void {
     this.optedOut = true;
+    this.frustration?.stop();
+    this.stopClicks?.();
+    this.stopClicks = undefined;
     this.clearAttachments();
     this.vitals = undefined;
     this.timers.clear();
@@ -854,6 +888,7 @@ export class Client implements DuckpanelClient {
   optIn(): void {
     if (this.destroyed) return;
     this.optedOut = false;
+    this.stopClicks ??= this.startClicks?.();
     this.write('opt', 'in');
     this.clearTrail();
   }
@@ -896,6 +931,8 @@ export class Client implements DuckpanelClient {
   /** Stops the timers and the page listeners, and the capture's. Nothing is sent after this. */
   destroy(): void {
     this.destroyed = true;
+    this.frustration?.stop();
+    this.stopClicks?.();
     captureFor(this)?.stop();
     this.clearAttachments();
     this.timers.clear();
