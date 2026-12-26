@@ -4,7 +4,7 @@
  * `dist/duckpanel.js` (the `pretest` script builds first) with a clean environment, so what they
  * pin is what `npx duckpanel` runs after `npm pack`, not a source file nobody ships.
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -16,12 +16,13 @@ import { afterEach, expect, test } from 'vitest';
 const built = fileURLToPath(new URL('../dist/duckpanel.js', import.meta.url));
 
 /** The built CLI, run as a child process with only the environment the test sets. */
-function run(args: string[], env: Record<string, string> = {}) {
+function run(args: string[], env: Record<string, string> = {}, cwd?: string) {
   return new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
     execFile(
       process.execPath,
       [built, ...args],
       {
+        cwd,
         encoding: 'utf8',
         // Only what the test sets: an exported DUCKPANEL_* in the shell must not reach the command.
         env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as NodeJS.ProcessEnv,
@@ -176,9 +177,9 @@ test('bare duckpanel prints help on stderr and exits 2', async () => {
 });
 
 test('an unknown command names the valid ones and exits 2', async () => {
-  const r = await run(['releases']);
+  const r = await run(['unknown']);
   expect(r.status).toBe(2);
-  expect(r.stderr).toBe('duckpanel: unknown command "releases". Commands: sourcemaps, symbols. Run duckpanel --help\n');
+  expect(r.stderr).toBe('duckpanel: unknown command "unknown". Commands: sourcemaps, symbols, releases. Run duckpanel --help\n');
 });
 
 test('an unknown subcommand names upload and exits 2', async () => {
@@ -307,4 +308,78 @@ test('IL2CPP help describes the map, skipped files and busy wait', async () => {
   expect(help).toContain('--il2cpp-line-map <file>');
   expect(help).toMatch(/object files.*CMake build folders.*extra copies/i);
   expect(help).toMatch(/503 with Retry-After.*10 minutes/);
+});
+
+test('releases help lists the command, defaults and exit codes', async () => {
+  expect((await run(['--help'])).stdout).toContain('releases new');
+  const invalid = await run(['releases', TOKEN], { DUCKPANEL_UPLOAD_TOKEN: TOKEN });
+  expect(invalid.status).toBe(2);
+  expect(invalid.stderr).not.toContain(TOKEN);
+  const help = await run(['releases', '--help']);
+  expect(help.status).toBe(0);
+  expect(help.stdout).toContain('https://ingest.duckpanel.io');
+  expect(help.stdout).toContain('0 registered or no token, 1 not registered, 2 could not start');
+  expect(await run(['releases', 'new', '--help'])).toEqual(help);
+});
+
+test('releases new uses options before git and git before CI', async () => {
+  const { request } = JSON.parse(readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'));
+  const cwd = scratch();
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-b', 'local');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'initial');
+  git('remote', 'add', 'origin', 'git@github.com:acme/local.git');
+  const server = await stub(() => ({ status: 201, body: {} }));
+  try {
+    const env = { DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_URL: server.url, DUCKPANEL_RELEASE: 'fallback',
+      GITHUB_SHA: 'a'.repeat(40), GITHUB_HEAD_REF: 'ci', CI_PROJECT_URL: 'https://example.com/ci' };
+    const result = await run(['releases', 'new', '1.2.0+9fceb02', '--commit', request.body.commit,
+      '--branch', 'main', '--repository', request.body.repository, '--update-id', 'update-1',
+      '--url', server.url], { ...env, DUCKPANEL_URL: server.url + '/ignored' }, cwd);
+    expect(result).toEqual({ status: 0, stdout: 'duckpanel releases new: registered\n', stderr: '' });
+    expect(server.requests[0]).toMatchObject({ method: request.method, url: request.path,
+      headers: { ...request.headers, authorization: 'Bearer ' + TOKEN } });
+    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual(request.body);
+    expect((await run(['releases', 'new'], env, cwd)).status).toBe(0);
+    expect(server.requests[1]!.url).toBe('/v1/releases/fallback');
+    expect(JSON.parse(server.requests[1]!.body.toString())).toEqual({
+      commit: git('rev-parse', 'HEAD'), branch: 'local', repository: 'https://github.com/acme/local',
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test.each([200, 500])('releases new makes one attempt on HTTP %i', async status => {
+  const server = await stub(() => ({ status, body: TOKEN }));
+  try {
+    const result = await run(['releases', 'new', TOKEN], {
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_URL: server.url, CI_COMMIT_BRANCH: 'ci',
+    }, scratch());
+    expect(result).toEqual(status === 200
+      ? { status: 0, stdout: 'duckpanel releases new: registered\n', stderr: '' }
+      : { status: 1, stdout: '', stderr: 'duckpanel releases new: registration failed: HTTP 500\n' });
+    expect(server.requests).toHaveLength(1);
+    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual({ branch: 'ci' });
+  } finally {
+    await server.close();
+  }
+});
+
+test('releases new sends nothing for missing token or invalid input', async () => {
+  const server = await stub(() => ({ status: 200, body: {} }));
+  try {
+    const invoke = (args: string[], token = TOKEN) => run(['releases', 'new', ...args],
+      { DUCKPANEL_URL: server.url, DUCKPANEL_UPLOAD_TOKEN: token }, scratch());
+    expect(await invoke(['app'], '')).toEqual({ status: 0, stderr: '',
+      stdout: 'duckpanel releases new: DUCKPANEL_UPLOAD_TOKEN is not set, so no release was registered\n' });
+    for (const args of [[], ['a'.repeat(201)], ['app', '--url', server.url + '?' + TOKEN],
+      ['app', '--url', server.url + '#'], ['app', 'other'], ['app', '--unknown'],
+      ['app', '--branch'], ['app', '--commit', '--branch', 'main']]) {
+      expect(await invoke(args)).toEqual({ status: 2, stdout: '', stderr: expect.stringMatching(/^duckpanel releases new: [^\n]+\n$/) });
+    }
+    expect(server.requests).toHaveLength(0);
+  } finally {
+    await server.close();
+  }
 });

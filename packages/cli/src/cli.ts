@@ -1,8 +1,9 @@
 /**
- * A hand-written dispatcher keeps the two commands free of CLI dependencies.
+ * A hand-written dispatcher keeps the commands free of CLI dependencies.
  * The build bundles packages/web/src/upload so the CLI and SDKs share one
  * source-map uploader. The symbol uploader lives in src/symbols.
  */
+import { RELEASES_HELP, runReleasesNew } from './releases';
 import { runSymbolsUpload } from './symbols/upload';
 import { CLI_VERSION } from './version';
 import { runUpload } from '../../web/src/upload/index';
@@ -12,6 +13,7 @@ const HELP = `duckpanel ${CLI_VERSION}, the duckpanel command line
 Usage: duckpanel <command> <subcommand> [options]
 
 Commands:
+  releases new        Register a release
   symbols upload      Upload a build's native symbol files
                       [--dart-obfuscation-map <file>] [--il2cpp-line-map <file>]
   sourcemaps upload   Upload a build's source maps, so errors read as your own files
@@ -66,7 +68,7 @@ Exit codes: 0 uploaded or nothing to do, 1 an upload failed, 2 could not start.
 const isHelp = (args: string[]): boolean => args.includes('--help') || args.includes('-h');
 
 /**
- * Runs one invocation and answers its exit code: 0 done or help/version printed, 1 an upload
+ * Runs one invocation and answers its exit code: 0 done or help/version printed, 1 a command
  * failed, 2 could not start (which includes every usage error). It answers the code rather than
  * exiting, so the bin decides that and a test can call it directly.
  */
@@ -86,12 +88,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
     process.stdout.write(`${CLI_VERSION}\n`);
     return 0;
   }
-  if (command !== 'sourcemaps' && command !== 'symbols') {
-    process.stderr.write(`duckpanel: unknown command "${command}". Commands: sourcemaps, symbols. Run duckpanel --help\n`);
+  if (command !== 'sourcemaps' && command !== 'symbols' && command !== 'releases') {
+    process.stderr.write(`duckpanel: unknown command "${command}". Commands: sourcemaps, symbols, releases. Run duckpanel --help\n`);
     return 2;
   }
 
-  const help = command === 'symbols' ? SYMBOLS_HELP : SOURCEMAPS_HELP;
+  const help = command === 'releases' ? RELEASES_HELP : command === 'symbols' ? SYMBOLS_HELP : SOURCEMAPS_HELP;
   const [subcommand, ...args] = rest;
   if (subcommand === '--help' || subcommand === '-h') {
     process.stdout.write(help);
@@ -101,8 +103,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
     process.stderr.write(help);
     return 2;
   }
-  if (subcommand !== 'upload') {
-    process.stderr.write(`duckpanel ${command}: unknown subcommand "${subcommand}". Subcommands: upload\n`);
+  const verb = command === 'releases' ? 'new' : 'upload';
+  if (subcommand !== verb) {
+    const token = env.DUCKPANEL_UPLOAD_TOKEN;
+    const label = token ? subcommand.replaceAll(token, '[redacted]') : subcommand;
+    process.stderr.write(`duckpanel ${command}: unknown subcommand "${label}". Subcommands: ${verb}\n`);
     return 2;
   }
   // Before the upload parser sees it: `runUpload` would answer "unknown option --help" and exit 2.
@@ -111,6 +116,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
     return 0;
   }
 
+  if (command === 'releases') return runReleasesNew(args, env);
   // `env` is the environment the upload reads its token and address from; passed on, never merged.
   // `args` is everything after the verb: the upload's own flags and its directory.
   if (command === 'symbols') return runSymbolsUpload(args, env);
