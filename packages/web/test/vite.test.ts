@@ -600,6 +600,10 @@ beforeEach(() => {
 afterEach(() => {
   try {
     expect(fetch).not.toHaveBeenCalled();
+    // The token only decides whether a release is worked out: no line the plugin prints carries it.
+    for (const log of [logger.info, logger.warn]) {
+      expect(JSON.stringify(vi.mocked(log).mock.calls)).not.toContain(token);
+    }
   } finally {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
