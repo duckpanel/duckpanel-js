@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Use `duckpanel releases new` with `DUCKPANEL_UPLOAD_TOKEN` to register a release from your deploy script.
+- With `DUCKPANEL_UPLOAD_TOKEN` set at build time, the Vite plugin can work out a release from the commit and package version when you omit the release name.
+- With an upload token, `duckpanel sourcemaps upload` now registers the release from `--release`, `DUCKPANEL_RELEASE` or the Vite build file before uploading maps.
+- **Source map behaviour change** — Without a project address, the upload command now uses `https://ingest.duckpanel.io` instead of stopping with "no project address".
+- **Vite behaviour change** — When the plugin works out the release, each new commit gets a new debug id and the maps upload again.
+
 - **Notable React Native change** — The default release format changed from `1.2.3+45` to `1.2.3 (45)`. Use `release` to override it and `updateId` to specify an over-the-air update.
 - Web, React Native, Electron and server now declare `release_on_events`. Every event includes `$release` and `$update_id` when known. The `environment` option accepts any nonempty string. Events include `$environment` outside production, and error reports also include it in production.
 - The Vite plugin’s `release` option stamps the build with a release identifier. The SDK’s `release` option takes precedence.

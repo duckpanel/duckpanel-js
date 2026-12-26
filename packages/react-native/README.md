@@ -55,7 +55,7 @@ Text inputs are excluded. Wrap a region in `DuckpanelNoFrustration` or set `nati
 
 ## Expo source maps
 
-In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set.
+In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_UPLOAD_TOKEN` set. For self-hosting, set `DUCKPANEL_URL` or configure the address in `app.json`.
 
 ## Crash reports
 

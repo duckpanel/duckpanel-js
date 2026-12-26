@@ -207,7 +207,31 @@ Replace `<version>` with a published version.
 
 ## Vite source maps
 
-Import `{ duckpanel }` from `@duckpanel/web/vite`. Use `duckpanel({ release: "1.2.3" })` to stamp `globalThis.__DUCKPANEL_RELEASE__` into the build before the SDK or snippet initialises. Add it to your Vite configuration’s `plugins` array and set `build.sourcemap` to `'hidden'`. The plugin runs for `vite build` in every mode, `--mode development` and custom modes included. For Vite the debug build is the dev server (`vite` or `vite serve`): there the plugin does not run, so nothing is stamped or recorded. Run `npx duckpanel-upload-sourcemaps --build dist-maps` with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set in your build environment.
+Import `{ duckpanel }` from `@duckpanel/web/vite` and add `duckpanel()` to your Vite
+`plugins` array. The plugin sets `build.sourcemap` to `'hidden'` and stamps a debug id
+into the entry chunk. It runs for every `vite build` mode, including `--mode development`
+and custom modes. It never runs on the dev server (`vite` or `vite serve`).
+
+Use `duckpanel({ release: "1.2.3" })` or set `DUCKPANEL_RELEASE` to stamp
+`globalThis.__DUCKPANEL_RELEASE__` even without an upload token. The option wins.
+Release names must be 1 to 200 characters long.
+
+If you omit both, set `DUCKPANEL_UPLOAD_TOKEN` at build time to let the plugin work out
+the release. It uses the version in `package.json` plus the first seven characters of the
+commit hash, for example `1.2.3+abc1234`. Without a version it uses the first 12 characters
+of the hash. Without a commit it skips the automatic release. With automatic releases,
+each new commit changes the release and debug id, so the maps upload again.
+
+The plugin keeps the maps in `dist-maps` by default. Its `web-build.json` records
+`debugId` and a `files` list pairing each chunk's `file` with its `map`. When it stamps a
+release it adds `release` and any available `commit`, `branch` and `repository`. It checks
+Git only if the project folder is tracked at HEAD, then checks CI for missing values.
+
+After the build, set `DUCKPANEL_UPLOAD_TOKEN` and run
+`npx duckpanel-upload-sourcemaps --build dist-maps`. With the duckpanel CLI installed,
+`npx duckpanel sourcemaps upload --build dist-maps` does the same thing. Before it uploads
+the maps it registers the build's release: the one the plugin stamped, or the one you give
+with `--release` or `DUCKPANEL_RELEASE`. For self-hosting, set `DUCKPANEL_URL`.
 
 ## Self-hosting
 

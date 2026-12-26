@@ -10,6 +10,8 @@ npm i @duckpanel/server
 
 For Bun, use `bun add @duckpanel/server`. With just the project key, the SDK sends events to `https://ingest.duckpanel.io`.
 
+Set `release` when you initialise the client, for example `client.init(projectKey, { release: '1.2.3' })`. In your deploy script, set `DUCKPANEL_UPLOAD_TOKEN` and run `npx duckpanel releases new 1.2.3` to register the same release.
+
 ## Node
 
 ```js

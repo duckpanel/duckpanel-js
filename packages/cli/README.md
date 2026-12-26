@@ -15,6 +15,30 @@ Node 20 or newer. The package has **no runtime dependencies**: the published fil
 that imports nothing but Node's own modules, so `npx duckpanel` works on a machine that installed
 nothing else.
 
+## Register a release
+
+Run `duckpanel releases new [<release>] [options]` in your deploy script. Use the same release
+name as your app. Get an upload token from the project's Settings under "Upload tokens".
+
+```bash
+DUCKPANEL_UPLOAD_TOKEN=dp_up_… npx duckpanel releases new 1.2.3
+```
+
+Omit the name to use `DUCKPANEL_RELEASE`. Names must be 1 to 200 characters long.
+Put `--` before a name that starts with a dash, as in `npx duckpanel releases new -- -preview`.
+
+Use `--commit C`, `--branch B` and `--repository URL` to supply the commit, branch and repository.
+For missing values the command checks Git first, then the CI environment. It uses Git only
+when the current folder is tracked at HEAD. Use `--update-id U` to include an update identifier.
+A value that none of them gives is left out, and the release is still registered without it.
+The server address comes from `--url URL`, then `DUCKPANEL_URL`, then `https://ingest.duckpanel.io`.
+
+| Code | Meaning |
+|---|---|
+| 0 | The command prints `registered <release>` on success. Without `DUCKPANEL_UPLOAD_TOKEN` it explains why it sent nothing and also exits 0. |
+| 1 | Registration failed. The command prints the reason. |
+| 2 | The command could not start because of invalid arguments, a missing or invalid name, or an invalid server address. |
+
 ## Upload a build's maps
 
 Three builds, three commands. In all three the token is an upload token from the project's
@@ -36,8 +60,7 @@ DUCKPANEL_URL=https://app.example.com \
 DUCKPANEL_UPLOAD_TOKEN=dp_up_… npx duckpanel sourcemaps upload --build dist-maps
 ```
 
-It reads `dist-maps/web-build.json` and uploads each chunk under its own file name. A Vite app has
-no `app.json`, so the address has to come from `--url` or `DUCKPANEL_URL`.
+It reads `dist-maps/web-build.json` and uploads each chunk under its own file name.
 
 Inside a build, as the app's `package.json` script:
 
@@ -54,12 +77,28 @@ way, because its bundle has no map worth having.
 
 `npx duckpanel sourcemaps upload --help` lists the options.
 
+### Register a release with the maps
+
+Add `--release 1.2.3` to any of the three commands to register the release before uploading.
+The command uses `--release` first, then `DUCKPANEL_RELEASE`, then the release in
+`web-build.json` for `--build`. Without a name it skips registration. It takes the commit,
+branch and repository from the build file when available, then checks Git and CI for missing values.
+
+On success it prints `registered release <name>`. If the name differs from the build file's
+release or the file supplies none, it reminds you to pass the same release to `init`.
+If registration fails, it prints one warning and continues. Registration never changes the upload exit code.
+
+Registration needs `DUCKPANEL_UPLOAD_TOKEN`, like the upload itself. Run by hand without a token,
+the command stops with exit code 2 before it registers or uploads anything. With `--eas` and no
+token it prints one line, registers nothing, uploads nothing and exits 0. An `--eas` run in a
+development profile sends nothing at all.
+
 ### Source map environment
 
 | Variable | What it is |
 |---|---|
 | `DUCKPANEL_UPLOAD_TOKEN` | The project's upload token (Settings, Upload tokens). Required, except in a `--eas` run, where it may be absent. |
-| `DUCKPANEL_URL` | The project's address. `--url` beats it, and it beats the `@duckpanel/react-native` entry in `app.json`. |
+| `DUCKPANEL_URL` | The command checks `--url`, then `DUCKPANEL_URL`, then `app.json`. It defaults to `https://ingest.duckpanel.io`. |
 | `EAS_BUILD_PROFILE`, `EAS_BUILD_PLATFORM` | Read only by `--eas`: which profile is building, and which platform's map to send. |
 
 ### Source map exit codes
@@ -68,7 +107,7 @@ way, because its bundle has no map worth having.
 |---|---|
 | 0 | Every map uploaded, or nothing to do, or help/version asked for |
 | 1 | A map did not upload (the rest were still tried) |
-| 2 | The command could not start: no token outside a build, no address, no directory, nothing to upload, an unknown option |
+| 2 | The command could not start: no token outside a build, no directory, nothing to upload, an unknown option |
 
 ## The SDKs ship the same command
 
