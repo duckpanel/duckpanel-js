@@ -214,6 +214,7 @@ export class Client implements DuckpanelClient {
   private destroyed = false;
 
   protected sessionId: string;
+  private readonly webSource?: () => Record<string, string>;
   private marked = false;
   private lastTrackAt = Date.now();
   private sending: Promise<void> = Promise.resolve();
@@ -223,7 +224,8 @@ export class Client implements DuckpanelClient {
   /** @internal */
   readonly releaseFields: ReturnType<typeof releaseProps>;
 
-  constructor(opts: InitOptions & { defaultEnvironment?: string; fallbackRelease?: string; updateId?: string }) {
+  constructor(opts: InitOptions & { defaultEnvironment?: string; fallbackRelease?: string; updateId?: string; webSource?: () => Record<string, string> }) {
+    this.webSource = opts.webSource;
     this.releaseFields = releaseProps(opts);
     this.key = opts.key;
     this.networkName = opts.networkName;
@@ -769,7 +771,7 @@ export class Client implements DuckpanelClient {
       this.sessionId = this.newId();
       this.marked = false;
     }
-    return { $session_id: this.sessionId, ...(!this.marked && { $session_start: true }) };
+    return { $session_id: this.sessionId, ...(!this.marked && { $session_start: true, ...this.webSource?.() }) };
   }
 
   private queueSessionEvent(

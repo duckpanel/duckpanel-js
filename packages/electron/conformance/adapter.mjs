@@ -50,6 +50,7 @@ async function execute(command) {
   const { cmd, props, options } = command;
   switch (cmd) {
     case 'endpoint': return sdk.resolveEndpoint(command.endpoint);
+    case 'page': throw new Error('unsupported');
     case 'init':
       client = sdk.init({
         clock: () => now,

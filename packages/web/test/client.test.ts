@@ -1781,3 +1781,31 @@ test('invalid groups and refused updates leave all five accounts unchanged', asy
   await client.flush();
   expect((await bodies(fetchMock))[0].events).toMatchObject([{ props: { $groups: groups } }]);
 });
+
+test('web session starts read only the external host and current campaign tags', async () => {
+  const fetch = stubFetch();
+  const client = makeClient();
+  const referrer = vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://SEARCH.example:443/q?secret');
+  const original = location.href;
+  try {
+    history.replaceState(null, '', '/?utm_source=news&utm_campaign=spring&utm_term=&x=secret');
+    client.track('first');
+    client.track('second');
+    referrer.mockReturnValue(`https://${location.hostname.toUpperCase()}:8080/from`);
+    history.replaceState(null, '', `/?utm_medium=email&utm_content=a+b&utm_term=${'🍐'.repeat(101)}`);
+    vi.setSystemTime(Date.now() + 31 * MINUTE_MS);
+    client.track('later');
+    await client.flush();
+    const events = (await bodies(fetch))[0].events;
+    expect(JSON.stringify(events)).not.toMatch(/secret|landing|\/q\?/);
+    expect(events.map(({ props }: { props: Record<string, unknown> }) => Object.fromEntries(Object.entries(props).filter(
+      ([key]) => /^\$(session_start|referrer_host|utm_)/.test(key),
+    )))).toEqual([
+      { $session_start: true, $referrer_host: 'search.example', $utm_source: 'news', $utm_campaign: 'spring' },
+      {},
+      { $session_start: true, $utm_medium: 'email', $utm_content: 'a b', $utm_term: '🍐'.repeat(100) },
+    ]);
+  } finally {
+    history.replaceState(null, '', original);
+  }
+});

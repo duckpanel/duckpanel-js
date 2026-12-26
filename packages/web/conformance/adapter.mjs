@@ -11,7 +11,7 @@ send({
     version: pkg.version,
     contract: '1.3',
     capabilities: [
-      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'rage_click', 'dead_click', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'web_source', 'rage_click', 'dead_click', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
       'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs', 'logs',
     ],
     skips: {
@@ -75,6 +75,10 @@ async function execute(command) {
   const { cmd, props, options } = command;
   switch (cmd) {
     case 'endpoint': return sdk.resolveEndpoint(command.endpoint);
+    case 'page':
+      globalThis.location = new URL(command.url);
+      document.referrer = command.referrer ?? '';
+      return;
     case 'init':
       client = sdk.init({
         clock: () => now,

@@ -1,6 +1,6 @@
 import { watchClicks } from './clicks';
 export { DEFAULT_ENDPOINT, resolveEndpoint } from '../../internal/endpoint';
-import { pageEnvironment } from './auto';
+import { pageEnvironment, webSource } from './auto';
 import { Client, type DuckpanelClient, type InitOptions, type TrackOptions } from './client';
 import { wrapConsole } from './console-log';
 import { startCapture } from './errors/capture';
@@ -22,7 +22,7 @@ export function init(opts: InitOptions): DuckpanelClient {
     console.warn('duckpanel: init was already called; the first settings stand');
     return last;
   }
-  const client = new Client({ ...opts, defaultEnvironment: pageEnvironment() });
+  const client = new Client({ ...opts, webSource, defaultEnvironment: pageEnvironment() });
   if (client.isDestroyed) return client;
   // The page's own errors go through the same queue, outbox and `$error` report as analytics:
   // one flush sends both, and a report survives the page closing like any other event. The

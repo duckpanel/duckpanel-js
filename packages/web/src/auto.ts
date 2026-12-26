@@ -75,3 +75,23 @@ function screenSize(): string | undefined {
 function localeName(): string | undefined {
   return globalThis.navigator?.language || undefined;
 }
+
+export function webSource(): Record<string, string> {
+  const props: Record<string, string> = {};
+  if (!globalThis.location) return props;
+  const referrer = globalThis.document?.referrer;
+  if (referrer) {
+    try {
+      const host = new URL(referrer).hostname.toLowerCase();
+      if (host && host !== location.hostname.toLowerCase()) props.$referrer_host = host;
+    } catch {
+      // Ignore malformed referrers.
+    }
+  }
+  const query = new URLSearchParams(location.search);
+  for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']) {
+    const value = query.get(key);
+    if (value) props[`$${key}`] = [...value].slice(0, 100).join('');
+  }
+  return props;
+}
