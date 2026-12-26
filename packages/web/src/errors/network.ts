@@ -4,7 +4,7 @@ import type { Trail } from './trail';
 /**
  * One `network` crumb for a failed request (status ≥ 400, or a rejection), shared by both SDKs
  * so the privacy rule has one home: **method, URL without its query string, status**. Never a
- * header and never a body (§7.4).
+ * header and never a body.
  *
  * The SDK's own batches are not the app's traffic, so they are left out: a report's POST that
  * failed is the outbox's business, and counting it would make every offline page log itself.
@@ -34,7 +34,7 @@ export function networkCrumb(
 /**
  * A request's URL without its query string or fragment. A token or a session id in a URL must
  * never reach a report, which is why the query string goes entirely rather than its named
- * parts (§7.4).
+ * parts.
  */
 export function urlWithoutQuery(input: RequestInfo | URL): string {
   const raw =

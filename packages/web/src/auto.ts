@@ -15,7 +15,7 @@ export function autoProps(appVersion?: string): Record<string, unknown> {
 }
 
 /**
- * The environment a report from this page is from (§7.4): a page served from this machine is a
+ * The environment a report from this page is from: a page served from this machine is a
  * development one, whatever the build says. `init({environment})` overrides it.
  */
 export function pageEnvironment(

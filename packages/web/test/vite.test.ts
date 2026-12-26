@@ -1,8 +1,7 @@
 // @vitest-environment node
 /**
  * The Vite plugin: one debug id per build, maps kept out of the folder the browser downloads, and
- * a `throw` in a lazily imported chunk that maps back to the file it was written in (plan 10,
- * review focus 4).
+ * a `throw` in a lazily imported chunk that maps back to the file it was written in.
  *
  * Every test builds `fixture-vite` for real, because the things being pinned are Vite's own: which
  * chunk is the entry, where the maps land, and what a real Vite source map says a generated
@@ -49,7 +48,7 @@ const RECORD = fileURLToPath(
   new URL('./fixture-vite-build', import.meta.url),
 );
 
-/** What the entry chunk's first line starts with, per plan 9's rule. */
+/** What the entry chunk's first line starts with. */
 const STAMP = 'globalThis.__DUCKPANEL_DEBUG_ID__="';
 
 /** The same stamp in a built chunk, to take it off again and compare the code under it. */
@@ -131,7 +130,7 @@ async function buildFixture(
   return { root, outDir, mapsDir };
 }
 
-/** `<mapsDir>/web-build.json` as the upload command reads it (plan 10, task 2). */
+/** `<mapsDir>/web-build.json` as the upload command reads it. */
 interface BuildFile {
   debugId: string;
   files: { file: string; map: string }[];
@@ -499,7 +498,7 @@ test(
 test(
   'lazy_chunk_frame_maps_end_to_end',
   async () => {
-    // Review focus 4, with a real build: a lazily loaded chunk throws, and the frame a browser
+    // With a real build: a lazily loaded chunk throws, and the frame a browser
     // sends must map through **its own** chunk's map to the file the throw was written in.
     const { outDir, mapsDir } = await buildFixture();
     const build = buildFile(mapsDir);

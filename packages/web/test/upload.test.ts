@@ -3,7 +3,7 @@
  * The upload command, against a local HTTP stub that stands in for `/v1/sourcemaps`: what it
  * sends (gzip, bearer, path), what it prints, and what it exits with.
  *
- * These are Plan 9's tests for the React Native SDK's command, moved here with it: there is one
+ * These are the tests for the React Native SDK's command, moved here with it: there is one
  * upload command now, and the React Native package wraps this one. The maps are synthetic and
  * small, so each test says exactly what it uploads. The one shape that matters beyond "a flat
  * map" is Metro's: since Metro 0.87 every bundle's map is an **indexed** map (`sections`), which
@@ -625,7 +625,7 @@ test('upload [dir] counts every map it read, skipped ones included', async () =>
 
 test('upload [dir] with no map carrying a debug id exits 2', async () => {
   // An id is a field of the map itself, so "none of them carry one" is only known after reading
-  // them all — and it is Plan 9's start-up refusal, not a map's failure: no map with an id means
+  // them all — and it is a start-up refusal, not a map's failure: no map with an id means
   // the wrapper that stamps them (Metro's config, the Vite plugin) is not wired in, and a build
   // that uploaded nothing must not look fine. The `skipped` lines were already printed, so the
   // reader still sees why.

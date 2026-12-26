@@ -8,7 +8,7 @@
  * It uploads a build's source maps, one `PUT /v1/sourcemaps/<debug id>` each, so a report from
  * that build can be read back as the app's own `.ts` file and line.
  *
- * Three ways to use it (design §7.7):
+ * Three ways to use it:
  *
  * - after `eas update` (or `npx expo export`), with the directory it wrote: every `*.map` under
  *   it that carries a debug id is uploaded — `npx duckpanel-upload-sourcemaps dist`;
@@ -436,7 +436,7 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, name: string): Promis
   }
 
   // A map's id is a field of the map, so "none of them carry one" is only known once they are all
-  // read. That is Plan 9's start-up refusal, not a map's failure: no id means the wrapper that
+  // read. That is a start-up refusal, not a map's failure: no id means the wrapper that
   // stamps them is not wired in, and an automated build must not look fine while nothing was
   // uploaded. A skipped map beside maps that did upload is not a failure, so only an all-skipped
   // run stops.

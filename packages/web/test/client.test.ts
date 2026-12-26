@@ -801,7 +801,7 @@ test('queued_events_survive_reset', async () => {
 
 test('constructs_without_dom_events', async () => {
   // React Native's `window` is the global object, and it has no `addEventListener`: the
-  // client must not assume the page lifecycle exists (Plan 9 task 9, the RN SDK).
+  // client must not assume the page lifecycle exists (the React Native SDK).
   const add = Object.getOwnPropertyDescriptor(window, 'addEventListener');
   const remove = Object.getOwnPropertyDescriptor(window, 'removeEventListener');
   Object.defineProperty(window, 'addEventListener', { value: undefined, configurable: true });
@@ -1038,7 +1038,7 @@ test('module_helpers_reach_the_client', async () => {
   expect(client.hasOptedOut()).toBe(false);
 });
 
-// ── The lifetime of an event (plan 18 §4.4) ────────────────────────────────────────────────
+// ── The lifetime of an event ────────────────────────────────────────────────
 
 const TTL_WARNING =
   'duckpanel: ttl must be { months, weeks, days } in whole numbers, adding up to 1 to 3650 days; ignored';

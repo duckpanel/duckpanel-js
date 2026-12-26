@@ -65,7 +65,7 @@ export interface InitOptions extends AttachmentOptions {
   storage?: KeyValueStorage;
   /**
    * The SDK's name in the batch (`sdk.name`). `web` unless a wrapper says otherwise: the
-   * React Native SDK, which is this client on a phone (Plan 9), sends `react-native`.
+   * React Native SDK, which is this client on a phone, sends `react-native`.
    */
   sdkName?: string;
   /**
@@ -78,14 +78,14 @@ export interface InitOptions extends AttachmentOptions {
    * How a fresh id is minted: the distinct id, the anonymous id, the session id, `batch_id`.
    * Defaults to the browser's `crypto.randomUUID`, read at each call. The React Native SDK
    * passes its own source, because a phone's runtime may have no `crypto` at all — and its
-   * `crypto` is the app's, not this SDK's to complete (Plan 9, decision 8a).
+   * `crypto` is the app's, not this SDK's to complete.
    */
   newId?: () => string;
-  /** Report the page's uncaught errors and unhandled rejections. On by default (§7.1). */
+  /** Report the page's uncaught errors and unhandled rejections. On by default. */
   captureErrors?: boolean;
   /** `development` when the page is served from this machine, unless this says otherwise. */
   environment?: string;
-  /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
+  /** Log `console.error` / `console.warn` lines into the trail. Off by default. */
   captureConsole?: boolean;
   /** Last look at a report: return it, edit it, or `null` to drop it. */
   beforeSend?: BeforeSend;
@@ -114,8 +114,8 @@ export interface DuckpanelClient {
    */
   sendError(props: Record<string, unknown>, attachments?: Attachments): void;
   /**
-   * Reports an error the app caught itself, as handled. `init` wires it to the page's capture
-   * (Plan 10); reporting is never the app's job to build (§7.1).
+   * Reports an error the app caught itself, as handled. `init` wires it to the page's capture;
+   * reporting is never the app's job to build.
    */
   captureError(err: unknown, context?: Record<string, unknown>): void;
   /** The recent crumbs, oldest first: what a report's `$trail` is built from. */

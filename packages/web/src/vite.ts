@@ -1,6 +1,6 @@
 /**
  * The Vite plugin: one debug id per build, and the build's source maps kept out of the folder the
- * browser downloads (§7.7, plan 10 task 4).
+ * browser downloads.
  *
  * A production bundle's frames name generated chunks (`assets/lazy-b2.js:1:26`), so a report needs
  * the map of the build it came from. The map is matched to a report by id, not by release name,
@@ -41,7 +41,7 @@ import type { Plugin, ResolvedConfig } from 'vite';
 import { TOKEN_ENV } from './upload/index';
 import { gitValues, releaseSources, validRelease, webRelease } from './upload/release';
 
-/** Where a report reads its build's id; plan 10's capture sends it as `$debug_id`. */
+/** Where a report reads its build's id; the SDK's capture sends it as `$debug_id`. */
 const DEBUG_ID = 'globalThis.__DUCKPANEL_DEBUG_ID__';
 
 /** What the upload command reads beside the maps: the build's id and one map per chunk. */
@@ -261,7 +261,7 @@ function encodeVlq(value: number): string {
 }
 
 /**
- * A UUID v4 out of the build's hash, the way plan 9's Metro wrapper makes one from a bundle: the
+ * A UUID v4 out of the build's hash, the way the React Native Metro wrapper makes one from a bundle: the
  * id must be a UUID because the route's path parameter is one, and it must be derived from the
  * content — the code and the maps — so the same build always gets the same id and a different map
  * never shares one.

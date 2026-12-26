@@ -14,10 +14,10 @@ export interface CaptureOptions {
   release?: string;
   /**
    * Install the page's own `error` and `unhandledrejection` listeners. On by default; off means
-   * only `captureError` reports (§7.1). The crumbs below are recorded either way.
+   * only `captureError` reports. The crumbs below are recorded either way.
    */
   captureErrors?: boolean;
-  /** Log `console.error` / `console.warn` lines into the trail. Off by default (§7.4). */
+  /** Log `console.error` / `console.warn` lines into the trail. Off by default. */
   captureConsole?: boolean;
   beforeSend?: BeforeSend;
 }
@@ -46,7 +46,7 @@ export function captureFor(client: DuckpanelClient): Capture | undefined {
 
 /**
  * The debug id a bundler build stamped into the page: `globalThis.__DUCKPANEL_DEBUG_ID__`,
- * written by the Vite plugin into the entry chunk (Plan 10 task 4, §7.7). It is absent in a
+ * written by the Vite plugin into the entry chunk. It is absent in a
  * development server, where no map was uploaded: the report then carries no `$debug_id` and
  * its frames stay as they came.
  */
@@ -60,7 +60,7 @@ function debugId(): string | undefined {
  * events, `captureError`, screen changes from `history`, and failed `fetch` calls as crumbs.
  *
  * Every failure of this SDK's own is swallowed here: it never throws into the app and is never
- * captured again — a report does not become a report (§7.4).
+ * captured again — a report does not become a report.
  */
 export function startCapture(opts: CaptureOptions): Capture {
   const { client } = opts;
@@ -122,7 +122,7 @@ export function startCapture(opts: CaptureOptions): Capture {
     }
   }
 
-  /** The path only: a token or a session id in a query string never reaches a report (§7.4). */
+  /** The path only: a token or a session id in a query string never reaches a report. */
   function screenCrumb(): void {
     if (!globalThis.location) return;
     const name = routeName(locationPath(location));

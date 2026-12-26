@@ -101,7 +101,7 @@ test('window_error_becomes_one_report', async () => {
     $environment: 'development',
     $platform: 'web',
   });
-  // The frames are the page's own stack, which the server maps back to source (Task 1).
+  // The frames are the page's own stack, which the server maps back to source.
   expect((sent[0]!.$frames as unknown[]).length).toBeGreaterThan(0);
 });
 
@@ -173,7 +173,7 @@ test('raf_storm_is_rate_limited', async () => {
 });
 
 test('a_storm_never_grows_the_outbox_past_its_cap', async () => {
-  // Review Focus 5, third clause: a throw on every frame must not turn into unbounded storage.
+  // A throw on every frame must not turn into unbounded storage.
   // The cap counts the queue and the outbox together, and it is persisted, so a page that dies
   // mid-storm does not come back with all of it.
   const storage = memoryStorage();
@@ -227,7 +227,7 @@ test('history_navigation_is_a_screen_crumb_without_query', async () => {
   const screens = trail.filter((crumb) => crumb.kind === 'screen').map((crumb) => crumb.message);
   expect(sent[0]!.$screen_name).toBe('/settings');
   expect(screens).toEqual(['/orders/*', '/settings']);
-  // A token or a session id in a URL never reaches a report (§7.4).
+  // A token or a session id in a URL never reaches a report.
   expect(JSON.stringify(trail)).not.toContain('token=abc');
   expect(JSON.stringify(trail)).not.toContain('secret=1');
 });
@@ -373,7 +373,7 @@ test('cause_is_folded_into_message_one_level', async () => {
 });
 
 test('console_not_captured_by_default', async () => {
-  // Console capture is off unless asked for: that is where secrets get logged (§7.4).
+  // Console capture is off unless asked for: that is where secrets get logged.
   const quiet = installFetch();
   const off = makeClient();
   console.error('a secret the app logged');
@@ -403,7 +403,7 @@ test('console_not_captured_by_default', async () => {
 
 test('debug_id_and_release_reach_the_report', async () => {
   const calls = installFetch();
-  // The bundler stamps the build's debug id into the page (Plan 10 task 4).
+  // The bundler stamps the build's debug id into the page.
   vi.stubGlobal('__DUCKPANEL_DEBUG_ID__', 'dbg-build-1');
   const app = makeClient({ release: '1.4.0+7' });
 
