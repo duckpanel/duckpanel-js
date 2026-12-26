@@ -25,15 +25,17 @@ Options:
 Run duckpanel <command> --help for a command's options.
 `;
 
-const SOURCEMAPS_HELP = `Usage: duckpanel sourcemaps upload [dir] [--eas] [--url U]
-       duckpanel sourcemaps upload --build <mapsDir> [--url U]
+const SOURCEMAPS_HELP = `Usage: duckpanel sourcemaps upload [dir] [--eas] [--url U] [--release R]
+       duckpanel sourcemaps upload --build <mapsDir> [--url U] [--release R]
 
   [dir]              Every *.map with a debug id under this folder (after expo export or eas update)
   --build <mapsDir>  A Vite build's maps, kept by the @duckpanel/web/vite plugin
   --eas              Inside eas-build-on-success: the release build's map
-  --url U            The project's address (else DUCKPANEL_URL, else app.json)
+  --release R        Register this release before uploading maps
+  --url U            The project's address (else DUCKPANEL_URL, app.json or https://ingest.duckpanel.io)
 
 Environment:
+  DUCKPANEL_RELEASE       Release when --release is omitted (else the release in web-build.json)
   DUCKPANEL_UPLOAD_TOKEN  The project's upload token (Settings, Upload tokens)
   DUCKPANEL_URL           The project's address
 

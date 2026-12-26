@@ -200,6 +200,9 @@ test('sourcemaps upload --help prints the help, not an unknown-option stop', asy
     const r = await run(['sourcemaps', 'upload', 'dist', flag]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain('--build <mapsDir>');
+    expect(r.stdout).toContain('--release R');
+    expect(r.stdout).toContain('DUCKPANEL_RELEASE');
+    expect(r.stdout).toContain('https://ingest.duckpanel.io');
     expect(r.stderr).toBe('');
   }
 });

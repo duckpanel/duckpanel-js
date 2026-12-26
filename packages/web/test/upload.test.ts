@@ -13,7 +13,7 @@
  * The last test is the web SDK's own mode: one build, one debug id, and every chunk's map
  * uploaded under that chunk's file name (`PUT /v1/sourcemaps/{id}?file=<name>`).
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test, vi } from 'vitest';
-import { runUpload } from '../src/upload/index';
+import { projectUrl, runUpload } from '../src/upload/index';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -222,16 +222,17 @@ test('upload --eas finds android map and side-file id', async () => {
   writeFileSync(join(generated, 'index.android.bundle.map'), mapText());
   writeFileSync(join(scratch('.duckpanel'), 'debug-id-android.txt'), `${ID_B}\n`);
 
-  const server = await stub();
+  const server = await stub(() => ({ status: 200, body: {} }));
   try {
     // `EAS_BUILD_PLATFORM` is not set here: the one map that exists is the platform.
-    const result = await run(scratch(), ['--eas', '--url', server.url], {
+    const result = await run(scratch(), ['--eas', '--release', 'mobile', '--url', server.url], {
       DUCKPANEL_UPLOAD_TOKEN: TOKEN,
       EAS_BUILD_PROFILE: 'production',
     });
 
-    expect(server.requests).toHaveLength(1);
-    expect(server.requests[0]?.url).toBe(`/v1/sourcemaps/${ID_B}`);
+    expect(result.status).toBe(0);
+    expect(server.requests.map(r => r.url)).toEqual(['/v1/releases/mobile', `/v1/sourcemaps/${ID_B}`]);
+    expect(result.stdout.match(/init/g)).toHaveLength(1);
     expect(result.stdout).toContain(`uploaded ${ID_B}`);
   } finally {
     await server.close();
@@ -245,7 +246,7 @@ test('upload --eas skips a development-client profile', async () => {
 
   const server = await stub();
   try {
-    const result = await run(scratch(), ['--eas', '--url', server.url], {
+    const result = await run(scratch(), ['--eas', '--release', 'mobile', '--url', server.url], {
       DUCKPANEL_UPLOAD_TOKEN: TOKEN,
       EAS_BUILD_PROFILE: 'development-client',
     });
@@ -279,7 +280,7 @@ test('upload --eas without a token exits 0 and sends nothing', async () => {
 
   const server = await stub();
   try {
-    const result = await run(scratch(), ['--eas', '--url', server.url], {
+    const result = await run(scratch(), ['--eas', '--release', 'mobile', '--url', server.url], {
       EAS_BUILD_PROFILE: 'production',
     });
 
@@ -294,45 +295,15 @@ test('upload --eas without a token exits 0 and sends nothing', async () => {
   }
 });
 
-test('upload reads the address the config plugin stores', async () => {
-  const dist = scratch('dist');
-  writeFileSync(join(dist, 'entry-a.js.map'), mapText(ID_A));
-
-  const server = await stub();
-  try {
-    // The app's own `app.json`, whose address is this package's plugin entry. The plugin writes
-    // the url into the **resolved** config only, never back to `app.json`, so the entry is the
-    // only place on disk it can be read from — with no `--url` and no `DUCKPANEL_URL`.
-    writeFileSync(
-      join(scratch(), 'app.json'),
-      JSON.stringify({
-        expo: {
-          name: 'duckpanel upload fixture',
-          slug: 'duckpanel-upload-fixture',
-          plugins: [['@duckpanel/react-native', { url: server.url }]],
-        },
-      }),
-    );
-
-    const result = await run(scratch(), ['dist'], { DUCKPANEL_UPLOAD_TOKEN: TOKEN });
-
-    expect(server.requests).toHaveLength(1);
-    expect(server.requests[0]?.url).toBe(`/v1/sourcemaps/${ID_A}`);
-    expect(result.stdout).toContain(`uploaded ${ID_A}`);
-
-    // `--eas` reads the same address, so a build's `eas-build-on-success` script needs only the
-    // token: the map and its id are where the build and the Metro wrapper left them.
-    const generated = scratch('android', 'app', 'build', 'generated', 'sourcemaps', 'react', 'release');
-    writeFileSync(join(generated, 'index.android.bundle.map'), mapText());
-    writeFileSync(join(scratch('.duckpanel'), 'debug-id-android.txt'), `${ID_B}\n`);
-    const eas = await run(scratch(), ['--eas'], { DUCKPANEL_UPLOAD_TOKEN: TOKEN });
-
-    expect(server.requests).toHaveLength(2);
-    expect(server.requests[1]?.url).toBe(`/v1/sourcemaps/${ID_B}`);
-    expect(eas.stdout).toContain(`uploaded ${ID_B}`);
-  } finally {
-    await server.close();
-  }
+test('upload picks the default address only after app.json', () => {
+  const root = scratch();
+  const url = 'http://127.0.0.1:1';
+  expect(projectUrl({ eas: false }, root, {})).toBe('https://ingest.duckpanel.io');
+  writeFileSync(join(root, 'app.json'), JSON.stringify({
+    expo: { plugins: [['@duckpanel/react-native', { url }]] },
+  }));
+  expect(projectUrl({ eas: false }, root, {})).toBe(url);
+  expect(projectUrl({ eas: true }, root, {})).toBe(url);
 });
 
 test('upload with a missing directory exits 2 with one line', async () => {
@@ -921,4 +892,65 @@ test.each([
   } finally {
     await server.close();
   }
+});
+
+test.each([
+  { args: ['--release', 'option'], env: 'env', expected: 'option', recorded: 'build' },
+  { args: [], env: 'env', expected: 'env', recorded: 'build' },
+  { args: [], env: 'build', expected: 'build', recorded: 'build' },
+  { args: [], env: 'env', expected: 'env', recorded: undefined },
+])('upload selects the build release %j', async ({ args, env, expected, recorded }) => {
+  writeFileSync(join(scratch(), 'web-build.json'), JSON.stringify({
+    debugId: ID_A, release: recorded, files: [{ file: 'a.js', map: 'a.map' }],
+  }));
+  writeFileSync(join(scratch(), 'a.map'), mapText());
+  const server = await stub(() => ({ status: 200, body: {} }));
+  try {
+    const result = await run(scratch(), ['--build', '.', ...args], {
+      DUCKPANEL_URL: server.url, DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_RELEASE: env,
+    });
+    expect(result.status).toBe(0);
+    expect(server.requests.map(r => r.url)).toEqual([
+      '/v1/releases/' + expected, '/v1/sourcemaps/' + ID_A + '?file=a.js',
+    ]);
+    expect(result.stdout.split('init').length - 1).toBe(expected === recorded ? 0 : 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test.each([true, false])('upload registers the directory release with checkout=%s', async checkout => {
+  const cwd = scratch();
+  writeFileSync(join(scratch('dist'), 'a.map'), mapText(ID_A));
+  const sha = 'a'.repeat(40);
+  let commit = sha;
+  if (checkout) {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(cwd, 'index.js'), '');
+    git('add', 'index.js');
+    git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'initial');
+    commit = git('rev-parse', 'HEAD');
+  }
+  const server = await stub(({ url }) => ({
+    status: !checkout && url.startsWith('/v1/releases/') ? 500 : 200, body: {},
+  }));
+  try {
+    const result = await run(cwd, ['dist', '--url', server.url], {
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_RELEASE: 'mobile', GITHUB_SHA: sha,
+    });
+    expect(result.status).toBe(0);
+    expect(server.requests.map(r => r.url)).toEqual(['/v1/releases/mobile', `/v1/sourcemaps/${ID_A}`]);
+    expect(JSON.parse(server.requests[0]!.body.toString()).commit).toBe(commit);
+    expect(result.stdout.match(/pass the same release to init/g)).toHaveLength(1);
+    expect(result.stderr).toBe(checkout ? '' : 'duckpanel-upload-sourcemaps: release mobile not registered: HTTP 500\n');
+  } finally {
+    await server.close();
+  }
+});
+
+test('upload requires a value after --release', async () => {
+  const result = await run(scratch(), ['--url', 'http://127.0.0.1:1', '--release']);
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain('--release needs a value');
 });

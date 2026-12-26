@@ -28,11 +28,12 @@
  * so the token is always sent.
  *
  * Exit codes: 0 everything uploaded or nothing to do, 1 an upload failed (the rest were still
- * tried), 2 the command cannot start (no token in a run without `--eas`, no url, no directory,
+ * tried), 2 the command cannot start (no token in a run without `--eas`, no directory,
  * nothing to upload).
  *
  * Where the address comes from: `--url`, else `DUCKPANEL_URL`, else the app's `app.json` —
- * `plugins: [["@duckpanel/react-native", {"url": "…"}]]`.
+ * `plugins: [["@duckpanel/react-native", {"url": "…"}]]`, else `https://ingest.duckpanel.io`.
+ * Register `--release R`, else `DUCKPANEL_RELEASE`, else the release in `web-build.json`.
  *
  * One shape to know about: since Metro 0.87 a bundle's map is **indexed** (`sections`, one per
  * module), while the route accepts one flat version 3 map. So an indexed map is merged here,
@@ -53,7 +54,8 @@ const EAS_PLATFORM_ENV = 'EAS_BUILD_PLATFORM';
 const PLUGIN_NAME = '@duckpanel/react-native';
 /** What a bundler's plugin leaves beside the maps it kept out of the output folder. */
 const BUILD_FILE = 'web-build.json';
-const USAGE = '[dir] [--eas] [--url U] or --build <mapsDir> [--url U]';
+const USAGE = '[dir] [--eas] [--url U] [--release R] or --build <mapsDir> [--url U] [--release R]' +
+  ' (release defaults to DUCKPANEL_RELEASE, address to DUCKPANEL_URL, app.json or https://ingest.duckpanel.io)';
 
 /** Where a release build leaves its map, per platform (see the React Native `app.plugin.js`). */
 const EAS_MAPS = {
@@ -89,6 +91,7 @@ interface Args {
   eas: boolean;
   url?: string;
   build?: string;
+  release?: string;
 }
 
 const said = (line: string): void => void process.stdout.write(`${line}\n`);
@@ -120,6 +123,11 @@ function parseArgs(argv: string[]): Args {
     const arg = argv[index] ?? '';
     if (arg === '--eas') {
       args.eas = true;
+    } else if (arg === '--release') {
+      args.release = argv[++index];
+      if (args.release === undefined || args.release.startsWith('--')) {
+        throw new Refused('--release needs a value');
+      }
     } else if (arg === '--url') {
       index += 1;
       args.url = argv[index];
@@ -141,9 +149,9 @@ function parseArgs(argv: string[]): Args {
 
 /**
  * The project's address: `--url`, else `DUCKPANEL_URL`, else the app's `app.json`, where the
- * config plugin's entry carries it. Anything else is a one-line stop, not a guess.
+ * config plugin's entry carries it.
  */
-function projectUrl(args: Args, root: string, env: NodeJS.ProcessEnv): string {
+export function projectUrl(args: Args, root: string, env: NodeJS.ProcessEnv): string {
   if (args.url) return args.url;
   if (env[URL_ENV]) return env[URL_ENV];
   // An npm script runs at the app's root; `dir` is where the maps went, which `expo export` makes
@@ -157,9 +165,7 @@ function projectUrl(args: Args, root: string, env: NodeJS.ProcessEnv): string {
       // No app.json there, or not JSON: the next source has to answer.
     }
   }
-  throw new Refused(
-    `no project address. Pass --url, set ${URL_ENV}, or put ["${PLUGIN_NAME}", {"url": "…"}] in app.json's plugins`,
-  );
+  return 'https://ingest.duckpanel.io';
 }
 
 /**
@@ -416,16 +422,19 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, name: string): Promis
   const url = projectUrl(args, root, env);
   const bundle = args.build !== undefined ? buildMaps(args.build) : undefined;
   const maps = bundle?.maps ?? (args.eas ? releaseMaps(root, env) : sources(root));
-  const release = bundle?.build.release;
-  if (bundle && typeof release === 'string' && release) {
-    const { commit, branch, repository } = bundle.build;
+  const release = args.release || env.DUCKPANEL_RELEASE || bundle?.build.release;
+  if (typeof release === 'string' && release) {
+    const { commit, branch, repository } = bundle?.build ?? {};
     const values = releaseSources({
       commit: typeof commit === 'string' ? commit : undefined,
       branch: typeof branch === 'string' ? branch : undefined,
       repository: typeof repository === 'string' ? repository : undefined,
-    }, gitValues(process.cwd()), env);
+    }, gitValues(args.eas ? root : process.cwd()), env);
     const result = await registerRelease({ address: url, token, release, values });
     const label = release.replaceAll(token, '').replace(/[\r\n]+/g, ' ');
+    if (release !== bundle?.build.release) {
+      said(`${name}: the app must pass the same release to init for the registration to match`);
+    }
     if (result.registered) said(`${name}: registered release ${label}`);
     else complained(`${name}: release ${label} not registered: ${result.reason}`);
   }
