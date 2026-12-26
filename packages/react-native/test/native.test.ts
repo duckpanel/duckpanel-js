@@ -33,7 +33,7 @@ it('starts DuckpanelNative once per opted-in period and stops on destroy', () =>
   });
   const payload = {
     captureErrors: true, appStart: true, frames: false, hangs: false,
-    hangThresholdMs: 750, hangErrorMs: 2000, sampled: false, screenshots: false,
+    hangThresholdMs: 750, hangErrorMs: 2000, sampled: false, screenshots: false, frustration: true,
   };
   expect(lookup).toHaveBeenCalledWith('DuckpanelNative');
   expect(native.start.mock.calls).toStrictEqual([[payload]]);
@@ -89,7 +89,7 @@ it('queues one app start per native event and detaches between consent periods',
   const remove = vi.fn();
   const addListener = vi.fn((_name: string, _receive: (event: { ms: number; kind: string }) => void) => ({ remove }));
   install(() => ({ start: vi.fn(), stop: vi.fn(), addListener }));
-  const client = init(options);
+  const client = init({ ...options, frustration: false });
   expect(addListener).toHaveBeenCalledWith('start', expect.any(Function));
   addListener.mock.calls[0]![1]({ ms: 321, kind: 'cold' });
   expect(kvStore.dump().match(/\$app_start/g)).toHaveLength(1);
@@ -108,7 +108,7 @@ it('queues one app start per native event and detaches between consent periods',
 it('disables native start measurement and subscription together', () => {
   const native = { start: vi.fn(), stop: vi.fn(), addListener: vi.fn() };
   install(() => native);
-  init({ ...options, performance: { hangs: false, frames: false, appStart: false } });
+  init({ ...options, frustration: false, performance: { hangs: false, frames: false, appStart: false } });
   expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ appStart: false }));
   expect(native.addListener).not.toHaveBeenCalled();
   expect(kvStore.dump()).not.toContain('$app_start');
@@ -123,7 +123,7 @@ it('sends the cold start native buffered since launch once, when start() deliver
   });
   let receive: ((event: { ms: number; kind: string }) => void) | undefined;
   const native = {
-    addListener: vi.fn((_name: string, listener: typeof receive) => { receive = listener; return { remove: vi.fn() }; }),
+    addListener: vi.fn((_name: string, listener: typeof receive) => { if (_name === 'start') receive = listener; return { remove: vi.fn() }; }),
     // Native measured the cold start at launch and emits it as soon as JS starts measuring.
     start: vi.fn(() => receive?.({ ms: 812, kind: 'cold' })),
     stop: vi.fn(),
@@ -141,7 +141,7 @@ it.each([0, 1])('subscribes to frame batches only when sampled (rate %i)', rate 
   const addListener = vi.fn((_name: string, _receive: (event: unknown) => void) => ({ remove }));
   const native = { start: vi.fn(), stop: vi.fn(), addListener };
   install(() => native);
-  const client = init({ key: 'test_key', performanceSampleRate: rate,
+  const client = init({ key: 'test_key', frustration: false, performanceSampleRate: rate,
     performance: { appStart: false, hangs: false, frames: true } });
   expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ frames: !!rate }));
   if (!rate) {
@@ -181,7 +181,8 @@ function hangNative(saved: string | null = null) {
   const calls: string[] = [];
   const native = {
     addListener: vi.fn((name: string, listener: (event: unknown) => void) => {
-      if (name === 'hang') receive = listener;
+      if (name !== 'hang') return { remove: vi.fn() };
+      receive = listener;
       return { remove };
     }),
     start: vi.fn(() => { calls.push('start'); }),
@@ -494,4 +495,48 @@ it('sets the crash flag for a JS fatal whose report is dropped, without marking 
   vi.unstubAllGlobals();
   expect(markFatal).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('reports native taps as rage only while opted in, even without performance sampling', () => {
+  vi.useFakeTimers();
+  try {
+    const tap = { x: 20, y: 30, width: 100, height: 100, target: 'Button#pay' };
+    let receive: ((event: typeof tap) => void) | undefined;
+    install(() => ({
+      start: vi.fn(), stop: vi.fn(),
+      addListener(name: string, listener: typeof receive) {
+        if (name === 'tap') receive = listener;
+        return { remove() { if (name === 'tap') receive = undefined; } };
+      },
+    }));
+    const client = init({ ...options, performanceSampleRate: 0, optOutByDefault: true });
+    expect(receive).toBeUndefined();
+    client.optIn();
+    expect(receive).toBeTypeOf('function');
+    receive!(tap);
+    vi.advanceTimersByTime(1100);
+    expect(kvStore.dump()).not.toContain('$frustration');
+    for (let i = 0; i < 3; i++) receive!(tap);
+    client.optOut();
+    expect(receive).toBeUndefined();
+    client.optIn();
+    vi.advanceTimersByTime(1100);
+    expect(kvStore.dump()).not.toContain('$frustration');
+    for (let i = 0; i < 5; i++) receive!(tap);
+    vi.advanceTimersByTime(1100);
+    expect(kvStore.dump().match(/\$frustration/g)).toHaveLength(1);
+    expect(kvStore.dump()).toContain('"$kind":"rage_click"');
+    expect(kvStore.dump()).toContain('"$target":"Button#pay"');
+    expect(kvStore.dump()).toContain('"$count":5');
+    client.destroy();
+    expect(receive).toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});
+
+it('disables both native tap observation and the listener', () => {
+  const native = { start: vi.fn(), stop: vi.fn(), addListener: vi.fn() };
+  install(() => native);
+  init({ ...options, frustration: false });
+  expect(native.start).toHaveBeenCalledWith(expect.objectContaining({ frustration: false }));
+  expect(native.addListener).not.toHaveBeenCalledWith('tap', expect.any(Function));
 });

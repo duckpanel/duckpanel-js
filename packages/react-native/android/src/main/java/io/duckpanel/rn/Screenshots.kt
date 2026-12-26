@@ -107,10 +107,10 @@ internal object Screenshots {
    * The resource id React Native keeps a view's `nativeID` under (`setTag(R.id.view_tag_native_id, …)`). Library
    * resources are merged into the app's package.
    */
-  private fun tagId(context: Context): Int {
-    val id = context.resources.getIdentifier("view_tag_native_id", "id", context.packageName)
+  fun tagId(context: Context, name: String = "view_tag_native_id"): Int {
+    val id = context.resources.getIdentifier(name, "id", context.packageName)
     if (id != 0) return id
-    return runCatching { Class.forName("com.facebook.react.R\$id").getField("view_tag_native_id").getInt(null) }.getOrDefault(0)
+    return runCatching { Class.forName("com.facebook.react.R\$id").getField(name).getInt(null) }.getOrDefault(0)
   }
 
   fun resume(activity: Activity) {

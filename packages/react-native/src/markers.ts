@@ -7,5 +7,6 @@ function marker(nativeID: string) {
 }
 
 export const DuckpanelNoCapture = marker('duckpanel-no-capture');
+export const DuckpanelNoFrustration = marker('duckpanel-no-frustration');
 export const DuckpanelMask = marker('duckpanel-mask');
 export const DuckpanelUnmask = marker('duckpanel-unmask');

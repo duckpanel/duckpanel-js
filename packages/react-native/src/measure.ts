@@ -1,3 +1,4 @@
+import { frustrationTarget, type Click } from '../../internal/frustration';
 import { AppState } from 'react-native';
 import { clamp } from '../../internal/wire';
 import { Client } from '../../web/src/client';
@@ -7,11 +8,13 @@ declare const __DEV__: boolean | undefined;
 export class NativeClient extends Client {
   private readonly captureNativeErrors: boolean;
   private readonly hangErrorMs: number;
+  private readonly taps: boolean;
   private readonly screenshots: boolean;
 
   constructor(opts: ConstructorParameters<typeof Client>[0] & { hangErrorMs?: number }) {
     super(opts);
     this.captureNativeErrors = opts.captureErrors !== false;
+    this.taps = opts.frustration !== false;
     this.screenshots = opts.attachScreenshot === true;
     const fallback = Math.max(2000, this.hangThresholdMs);
     const { hangErrorMs = fallback } = opts;
@@ -41,6 +44,10 @@ export class NativeClient extends Client {
     return this.crashed() ? Promise.resolve() : super.flush();
   }
 
+  recordTap(point: Omit<Click, 'target' | 'dead'>, target: Parameters<typeof frustrationTarget>[0]): void {
+    this.recordClick({ ...point, dead: false, target: frustrationTarget(target) });
+  }
+
   nativeOptions() {
     return {
       captureErrors: this.captureNativeErrors,
@@ -50,6 +57,7 @@ export class NativeClient extends Client {
       hangThresholdMs: this.hangThresholdMs,
       hangErrorMs: this.hangErrorMs,
       sampled: this.sampled,
+      frustration: this.taps,
       // Android follows what is drawn from now on, so a screenshot can prove its masking.
       screenshots: this.screenshots,
     };

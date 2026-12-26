@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { View } from 'react-native';
-import { DuckpanelMask, DuckpanelNoCapture, DuckpanelUnmask } from '../src/index';
+import { DuckpanelNoFrustration, DuckpanelMask, DuckpanelNoCapture, DuckpanelUnmask } from '../src/index';
 
 it.each([
+  ['duckpanel-no-frustration', DuckpanelNoFrustration],
   ['duckpanel-no-capture', DuckpanelNoCapture],
   ['duckpanel-mask', DuckpanelMask],
   ['duckpanel-unmask', DuckpanelUnmask],

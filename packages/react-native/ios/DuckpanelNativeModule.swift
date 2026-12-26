@@ -6,7 +6,7 @@ public class DuckpanelNativeModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("DuckpanelNative")
-    Events("start", "frames", "hang")
+    Events("start", "frames", "hang", "tap")
 
     Function("version") { "1" }
     Function("started") { self.isStarted }
@@ -19,11 +19,16 @@ public class DuckpanelNativeModule: Module {
     Function("clearRecords") { Crashes.shared.clearAll() }
     Function("start") { (options: [String: Any]) -> [[String: Any]] in
       self.isStarted = true
+      let taps = options["frustration"] as? Bool == true
       let frames = options["frames"] as? Bool == true
       let enabled = options["appStart"] as? Bool == true
       let hangs = options["hangs"] as? Bool == true
       let errorMs = options["hangErrorMs"] as? Double ?? 2000
       DispatchQueue.main.async {
+        Taps.shared.stop()
+        if taps {
+          Taps.shared.start { [weak self] event in self?.sendEvent("tap", event) }
+        }
         Frames.shared.stop()
         Hangs.shared.stop()
         if hangs {
@@ -61,6 +66,7 @@ public class DuckpanelNativeModule: Module {
     isStarted = false
     Crashes.shared.stop()
     DispatchQueue.main.async {
+      Taps.shared.stop()
       Frames.shared.stop()
       Hangs.shared.stop()
       AppStarts.shared.disable()

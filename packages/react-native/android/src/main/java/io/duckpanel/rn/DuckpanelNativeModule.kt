@@ -20,7 +20,7 @@ class DuckpanelNativeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DuckpanelNative")
-    Events("start", "frames", "hang")
+    Events("start", "frames", "hang", "tap")
 
     Function("version") { -> "1" }
     Function("started") { -> isStarted }
@@ -30,6 +30,7 @@ class DuckpanelNativeModule : Module() {
       isStarted = true
       measure(options["appStart"] == true, options["frames"] == true)
       hangs(options["hangs"] == true, (options["hangErrorMs"] as? Number)?.toLong() ?: 2000L)
+      taps(options["frustration"] == true)
       screenshots(options["screenshots"] == true)
       val context = appContext.reactContext
       if (context == null) emptyList<Map<String, Any?>>() else runCatching { Crashes.start(context, options["captureErrors"] == true) }.getOrElse { emptyList() }
@@ -52,7 +53,16 @@ class DuckpanelNativeModule : Module() {
     runCatching { Crashes.stop() }
     measure(false, false)
     hangs(false, 0)
+    taps(false)
     screenshots(false)
+  }
+
+  private fun taps(enabled: Boolean) {
+    Handler(Looper.getMainLooper()).post {
+      runCatching {
+        if (enabled) Taps.enable { sendEvent("tap", it) } else Taps.enable(null)
+      }
+    }
   }
 
   private fun screenshots(enabled: Boolean) {
@@ -185,6 +195,7 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
   }
 
   override fun onActivityStopped(activity: Activity) {
+    runCatching { Taps.pause(activity) }
     Frames.pause(activity)
     runCatching {
       if (!visible.remove(System.identityHashCode(activity)) || visible.isNotEmpty()) return
@@ -200,16 +211,19 @@ internal object AppStarts : Application.ActivityLifecycleCallbacks {
 
   override fun onActivityCreated(activity: Activity, state: Bundle?) {}
   override fun onActivityResumed(activity: Activity) {
+    runCatching { Taps.resume(activity) }
     Frames.resume(activity)
     runCatching { Screenshots.resume(activity) }
   }
 
   override fun onActivityPaused(activity: Activity) {
+    runCatching { Taps.pause(activity) }
     Frames.pause(activity)
     runCatching { Screenshots.pause(activity) }
   }
 
   override fun onActivityDestroyed(activity: Activity) {
+    runCatching { Taps.pause(activity) }
     Frames.pause(activity)
     runCatching { Screenshots.pause(activity) }
   }

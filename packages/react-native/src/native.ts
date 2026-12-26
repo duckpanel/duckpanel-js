@@ -7,6 +7,7 @@ import type { LogSource, ScreenshotSource } from '../../internal/attachments/att
 type NativeOptions = ReturnType<NativeClient['nativeOptions']>;
 
 interface DuckpanelNative {
+  addListener(name: 'tap', receive: (event: Omit<import('../../internal/frustration').Click, 'dead'>) => void): { remove(): void };
   addListener(name: 'start', receive: (event: { ms: number; kind: 'cold' | 'warm' }) => void): { remove(): void };
   addListener(name: 'frames', receive: (event: { durations: number[] }) => void): { remove(): void };
   addListener(name: 'hang', receive: (event: { ms: number; error?: string }) => void): { remove(): void };
@@ -134,6 +135,7 @@ export function nativeHooks(
   release: unknown, appVersion: unknown, environment: string,
 ) {
   const options = client.nativeOptions();
+  let taps: { remove(): void } | undefined;
   let subscription: { remove(): void } | undefined;
   let frames: { remove(): void } | undefined;
   let hangs: { remove(): void } | undefined;
@@ -226,6 +228,13 @@ export function nativeHooks(
           });
         } catch { /* Other hooks can still start. */ }
       }
+      if (options.frustration) {
+        try {
+          taps = native?.addListener('tap', event => {
+            if (active) client.recordClick({ ...event, dead: false });
+          });
+        } catch { /* Older modules have no tap observer. */ }
+      }
       let hasRecord = false;
       try {
         for (const { id, fields, time } of native?.start(options) ?? []) {
@@ -256,6 +265,8 @@ export function nativeHooks(
       active = pending = false;
       clearTimeout(timer);
       timer = undefined;
+      try { taps?.remove(); } catch { /* Continue cleanup. */ }
+      taps = undefined;
       try { subscription?.remove(); } catch { /* Continue cleanup. */ }
       subscription = undefined;
       try { frames?.remove(); } catch { /* Continue cleanup. */ }

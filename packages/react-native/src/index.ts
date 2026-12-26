@@ -1,4 +1,5 @@
-export { DuckpanelNoCapture, DuckpanelMask, DuckpanelUnmask } from './markers';
+import type { frustrationTarget, Click } from '../../internal/frustration';
+export { DuckpanelNoFrustration, DuckpanelNoCapture, DuckpanelMask, DuckpanelUnmask } from './markers';
 export { routeName } from '../../internal/route';
 export { DEFAULT_ENDPOINT } from '../../internal/endpoint';
 import { wrapConsole } from '../../web/src/console-log';
@@ -29,6 +30,10 @@ export interface InitOptions extends Omit<WebInitOptions, 'captureErrors'> {
 
 /** The web SDK's client, plus what only a phone can do. */
 export interface DuckpanelReactNativeClient extends DuckpanelClient {
+  /** @internal */
+  recordTap(point: Omit<Click, 'target' | 'dead'>, target: Parameters<typeof frustrationTarget>[0]): void;
+  /** @internal */
+  checkDue(): void;
   /** @internal */
   recordAppStart(ms: number, kind: 'cold' | 'warm'): void;
   /** @internal */
@@ -123,6 +128,8 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
   void client.flush();
 
   const active: DuckpanelReactNativeClient = {
+    recordTap: (point, target) => client.recordTap(point, target),
+    checkDue: () => client.checkDue(),
     recordAppStart: (ms, kind) => client.recordAppStart(ms, kind),
     recordLog: (line) => client.recordLog(line),
     time: (name) => client.time(name),

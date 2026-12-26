@@ -10,16 +10,20 @@ extension UIView {
    React Native keeps a component's `nativeID` on its native view: `nativeId` on the new architecture's
    component views, `nativeID` on the old one's. Read through the getter only where the view has one.
    */
-  @MainActor var duckpanelCapture: CaptureMarker? {
+  @MainActor var duckpanelNativeID: String? {
     for key in ["nativeId", "nativeID"] where responds(to: NSSelectorFromString(key)) {
-      switch value(forKey: key) as? String {
+      return value(forKey: key) as? String
+    }
+    return nil
+  }
+
+  @MainActor var duckpanelCapture: CaptureMarker? {
+    switch duckpanelNativeID {
       case "duckpanel-no-capture": return .noCapture
       case "duckpanel-mask": return .masked
       case "duckpanel-unmask": return .unmasked
       default: return nil
-      }
     }
-    return nil
   }
 }
 

@@ -205,8 +205,14 @@ async function execute(command) {
     case 'mark_no_capture':
       marker = command.on ? sdk.DuckpanelNoCapture({}) : undefined;
       return;
+    case 'click': {
+      const { kind, id, test_id: testId } = command.target;
+      if (command.no_frustration || kind === 'text_field') return;
+      return client.recordTap({ x: command.x, y: command.y, width: 2000, height: 1000 }, { tag: kind, id, testId });
+    }
     case 'clock':
       now += command.advance_ms;
+      client?.checkDue();
       if (summary && now >= summary.due) summary.callback();
       return;
     case 'perf_calls':
