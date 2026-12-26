@@ -60,7 +60,12 @@ function hash(value?: string) {
   return value && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value) ? value.toLowerCase() : undefined;
 }
 
-export function releaseSources(options: Sources, git: Sources, env: NodeJS.ProcessEnv): Sources {
+/**
+ * `git` is used only when the project folder is tracked by its repository: `tracked: false` means
+ * the answers are a parent folder's, and the environment is read as if git had said nothing.
+ */
+export function releaseSources(options: Sources, git: Sources & { tracked?: boolean }, env: NodeJS.ProcessEnv): Sources {
+  if (git.tracked === false) git = {};
   const first = (keys: string[]) => keys.map(key => env[key]).find(Boolean);
   const commit = options.commit || hash(git.commit) || hash(first(commitVariables));
   const branch = options.branch || git.branch || first(branchVariables);
