@@ -2,8 +2,8 @@
 // the runner's capture server, and plays the scenario named in the launch argument.
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Stack } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { AppState, Dimensions, Image, Linking, Platform, Settings, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Dimensions, Image, Linking, PixelRatio, Platform, Pressable, Settings, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as duckpanel from '@duckpanel/react-native';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -31,6 +31,11 @@ async function reportLogs(early: boolean) {
 
 /** What each scenario does once the SDK is started. Each one ends with a `track` the runner waits for. */
 const scenarios: Record<string, () => void> = {
+  // A button with testID `pay` and a text field, for the runner's real taps (Android: `input tap`).
+  rageclick: async () => {
+    showTaps(true);
+    await sleep(1500);
+  },
   frames: async () => {
     const native = requireOptionalNativeModule<{ blockFrameForTest(): void }>('DuckpanelTestHooks');
     await new Promise(resolve => setTimeout(resolve, 2500));
@@ -241,6 +246,8 @@ const crashes = new Set(['sigsegv', 'abort', 'systemcrash', 'jvmcrash', 'exitcra
 async function crash(name: string): Promise<never> {
   const native = requireOptionalNativeModule<{ crashForTest(kind: string): void; exitForTest(): void; throwForTest(): void }>('DuckpanelTestHooks');
   duckpanel.screen('Crash test');
+  // The crashed run's account: the next launch's report must carry it from the saved context.
+  duckpanel.group('company', 'acme');
   duckpanel.track('device scenario', { scenario: name, known: true });
   await duckpanel.flush();
   // The context push is throttled to 250 ms.
@@ -289,8 +296,37 @@ void scenarioName().then(async (name) => {
   return duckpanel.flush();
 });
 
+let pendingTaps = false;
+let showTaps: (on: boolean) => void = on => { pendingTaps = on; };
+
+/** Reports each control's rect in device pixels, for `input tap`. */
+function TapScreen() {
+  const pay = useRef<View>(null);
+  const field = useRef<TextInput>(null);
+  function report() {
+    const scale = PixelRatio.get();
+    pay.current?.measureInWindow((x, y, width, height) => field.current?.measureInWindow((fx, fy, fw, fh) => {
+      duckpanel.track('tap layout', {
+        pay: [x, y, width, height].map(v => Math.round(v * scale)),
+        field: [fx, fy, fw, fh].map(v => Math.round(v * scale)),
+      });
+    }));
+  }
+  return (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'white', paddingTop: 200, paddingHorizontal: 40 }]} onLayout={() => setTimeout(report, 300)}>
+      <Pressable ref={pay} testID="pay" onPress={() => {}} style={{ height: 80, backgroundColor: '#ccc' }}><Text>Pay</Text></Pressable>
+      <TextInput ref={field} style={{ marginTop: 200, height: 80, borderWidth: 1 }} />
+    </View>
+  );
+}
+
 export default function Layout() {
   const [state, setState] = useState(pendingShow);
+  const [taps, setTaps] = useState(pendingTaps);
+  useEffect(() => {
+    showTaps = setTaps;
+    setTaps(pendingTaps);
+  }, []);
   useEffect(() => {
     show = next => setState(next);
     return () => { show = next => { pendingShow = next; }; };
@@ -299,6 +335,7 @@ export default function Layout() {
     <>
       <Stack />
       {state && <PictureScreen noCapture={state.noCapture} />}
+      {taps && <TapScreen />}
     </>
   );
 }

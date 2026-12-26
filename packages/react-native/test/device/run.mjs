@@ -26,6 +26,10 @@
  * `shotrect` is iOS only (Android's rects are whole pixels, clipped to the window); `shotsecure` and `shotanim`
  * are Android only.
  *
+ * `rageclick` (Android only: `adb shell input tap`; the iOS simulator has no tap tool without extra software) taps a
+ * button with testID `pay` five times 150 ms apart, then a text field five times: exactly one rage click, on `#pay`.
+ * Every crash scenario groups the crashed run under `company: acme`; its report must carry that account.
+ *
  * The `logs` and `logsearly` scenarios write one line to the OS log from the fixture's native code and one JS `console.log` line,
  * then raise an unhandled error with `attachLogs`: the uploaded log must carry both, the JS line once (React
  * Native's own copy of it in the OS log left out). The log is kept as `<platform>-<scenario>.txt` in `DUCKPANEL_PROOF_DIR`.
@@ -97,6 +101,7 @@ function crashChecks(events, name) {
   const context = [
     ['exactly one report of the crash', errors.length === 1],
     ...crashTime(errors[0]),
+    ["the crashed run's account", JSON.stringify(p.$groups) === '{"company":"acme"}'],
     ["the crashed run's release, app version, environment and session", p.$release === 'crash-run' &&
       p.$app_version === '9.9.9-crash' && p.$environment === 'development' && !!sid && p.$session_id === sid],
     crash.system
@@ -490,6 +495,18 @@ const SCENARIOS = {
   exitcrash: crashChecks,
   nsexception: crashChecks,
   jsfatal: crashChecks,
+  // Android: five real taps on the `pay` button, then five on a text field: one rage click, on `pay` only.
+  rageclick: events => {
+    const sent = events.filter(e => e.event === '$frustration');
+    const p = sent[0]?.props ?? {};
+    return [
+      ['exactly one $frustration', sent.length === 1],
+      ['rage click on #pay', p.$kind === 'rage_click' && typeof p.$target === 'string' && p.$target.endsWith('#pay')],
+      ['count 3 to 5, position in thousandths', p.$count >= 3 && p.$count <= 5 &&
+        [p.$x, p.$y].every(v => Number.isInteger(v) && v >= 0 && v <= 1000)],
+      ['session, no super properties or accounts', typeof p.$session_id === 'string' && !('$groups' in p) && !('$locale' in p)],
+    ];
+  },
   // The same, with the SDK started 3 s after launch: the cold start is measured from launch anyway.
   latestart: appStarts,
   native: (events) => [
@@ -674,6 +691,24 @@ async function backgroundWhenReady(udid) {
     await sleep(4000);
     adb('shell', 'am', 'start', '-W', '-n', `${BUNDLE_ID}/.MainActivity`);
   }
+}
+
+/** Android: five taps 150 ms apart on `pay`, then five on the text field, each burst in one shell. */
+async function tapWhenReady() {
+  const deadline = Date.now() + WAIT_MS;
+  let layout;
+  while (!(layout = events.slice(launchedAt).find(e => e.event === 'tap layout')?.props)) {
+    if (Date.now() >= deadline) throw new Error('rageclick: no layout');
+    await sleep(250);
+  }
+  console.log(`  tap layout ${JSON.stringify(layout)}`);
+  for (const [x, y, w, h] of [layout.pay, layout.field]) {
+    const cx = Math.round(x + w / 2);
+    const cy = Math.round(y + h / 2);
+    adb('shell', `for i in 1 2 3 4 5; do input tap ${cx} ${cy} & sleep 0.15; done; wait`);
+    await sleep(300);
+  }
+  await sleep(3000);
 }
 
 /** Waits for the crashed process to be gone, keeps Android's crash log, then launches `report`. */
@@ -883,6 +918,7 @@ try {
         console.log(`ios ${name}`);
         if (CRASHES[name] && !CRASHES[name].platforms.includes('ios')) { console.log('  skipped: Android only'); continue; }
         if (SHOT_PLATFORMS[name] && !SHOT_PLATFORMS[name].includes('ios')) { console.log('  skipped: Android only'); continue; }
+        if (name === 'rageclick') { console.log('  skipped: Android only (the simulator has no tap tool here)'); continue; }
         launchedAt = events.length;
         target.launchTime = Date.now();
         if (name === 'logtiming') console.log('  uptime at start:', out('uptime', []));
@@ -948,6 +984,7 @@ try {
         if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name);
         if (CRASHES[name]) await relaunchAfterCrash(name);
         if (name === 'shotwindow') await backgroundWhenReady();
+        if (name === 'rageclick') await tapWhenReady();
         if (!(await waitFor(name))) failed++;
         if (CRASHES[name] && !(await relaunchAgain(name, () => run(adbPath, [...adbPort, '-s', SERIAL, 'shell', 'am', 'start',
           '-W', '-S', '-a', 'android.intent.action.VIEW', '-d', `'duckpanel-fixture://?scenario=report'`, '-n', `${BUNDLE_ID}/.MainActivity`])))) failed++;
