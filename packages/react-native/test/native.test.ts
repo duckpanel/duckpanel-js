@@ -309,7 +309,7 @@ it.each([
 });
 
 it('queues launch records with only saved context before acknowledging them', () => {
-  const previous = { $environment: 'production', $release: 'old', $app_version: '1', $session_id: 'old-session', $screen_name: 'Cart',
+  const previous = { $groups: { company: 'a' }, $environment: 'production', $release: 'old', $app_version: '1', $session_id: 'old-session', $screen_name: 'Cart',
     $trail: [{ kind: 'event', t: 1, message: 'checkout' }] };
   const fields = { $error_type: 'ANR', $mechanism: 'anr', $frames: [] };
   const clearRecord = vi.fn();
@@ -337,6 +337,7 @@ it('retains rejected records and bounds throttled context to the newest crumbs',
     const clearRecord = vi.fn();
     install(() => ({ start: () => [{ id: 'a', fields: { $error_type: 'ANR' } }], setContext, clearRecord }));
     const client = init({ environment: 'development', ...options, beforeSend: () => null, release: 'old', appVersion: '1' });
+    client.group('company', '猫'.repeat(255));
     client.screen('Cart');
     for (let i = 0; i < 25; i++) client.track('step' + i, { text: '猫'.repeat(500) });
     vi.advanceTimersByTime(1000);
@@ -345,6 +346,7 @@ it('retains rejected records and bounds throttled context to the newest crumbs',
     expect(Buffer.byteLength(json)).toBeLessThanOrEqual(12288);
     const context = JSON.parse(json);
     expect(context).toMatchObject({ $environment: 'development', $release: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Cart' });
+    expect(context.$groups).toEqual({ company: '猫'.repeat(255) });
     expect(context.$trail.at(-1).message).toBe('step24');
     expect(clearRecord).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
@@ -365,6 +367,7 @@ it('recovers a killed watchdog with the prior session, version, screen and trail
   hangNative();
   const first = init({ environment: 'production', ...hangOptions, release: 'previous', updateId: 'old', appVersion: '1' });
   first.screen('Account');
+  first.group('company', 'a');
   first.destroy();
   const { native } = hangNative(savedHang);
   native.savedHang.mockImplementation(() => {
@@ -376,7 +379,7 @@ it('recovers a killed watchdog with the prior session, version, screen and trail
   const [old, currentError] = errors();
   expect(old!.time).toBe(123456789);
   expect(old!.props).toMatchObject({
-    $environment: 'production', $release: 'previous', $update_id: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
+    $groups: { company: 'a' }, $environment: 'production', $release: 'previous', $update_id: 'old', $app_version: '1', $session_id: expect.any(String), $screen_name: 'Account',
     $trail: [expect.objectContaining({ message: 'Account' })],
   });
   expect(currentError!.props.$environment).toBe('development');

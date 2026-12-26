@@ -357,6 +357,11 @@ export class Client implements DuckpanelClient {
     return this.queueSessionEvent(event, merged, now, this.ttlFor(event, now, options));
   }
 
+  /** @internal */
+  currentGroups() {
+    return Object.keys(this.groups).length ? this.groups : undefined;
+  }
+
   currentScreen(): string | undefined {
     return this.screenName;
   }
@@ -618,7 +623,7 @@ export class Client implements DuckpanelClient {
     if (previousRun) {
       // Only saved values may supply the previous run's context.
       delete eventProps.$session_start;
-      for (const key of ['$release', '$environment', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) {
+      for (const key of ['$groups', '$release', '$environment', '$app_version', '$session_id', '$screen_name', '$trail', '$update_id', '$debug_id']) {
         if (!(key in report)) delete eventProps[key];
       }
       const time = at !== undefined && Number.isFinite(at) && at <= now ? at : now;

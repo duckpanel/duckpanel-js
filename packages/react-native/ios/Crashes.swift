@@ -12,7 +12,7 @@ import UIKit
 final class Crashes: @unchecked Sendable {
   static let shared = Crashes()
   private static let region = CrashRun.region
-  private static let contextKeys = ["$environment", "$release", "$app_version", "$session_id", "$screen_name", "$trail"]
+  private static let contextKeys = ["$environment", "$release", "$app_version", "$session_id", "$groups", "$screen_name", "$trail"]
 
   private let lock = NSLock()
   private var run: CrashRun?

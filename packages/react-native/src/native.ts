@@ -150,7 +150,7 @@ export function nativeHooks(
     try {
       const context = {
         $environment: environment, $update_id: client.releaseFields.$update_id, $release: release, $app_version: appVersion, $session_id: client.currentSession(),
-        $screen_name: client.currentScreen(), $trail: capture.snapshot(),
+        $screen_name: client.currentScreen(), $groups: client.currentGroups(), $trail: capture.snapshot(),
       };
       // Count each crumb once, including the separator between entries.
       const trail = context.$trail;
@@ -163,6 +163,8 @@ export function nativeHooks(
         else context.$app_version = undefined;
         if (budget() < 0) context.$release = context.$app_version = undefined;
       }
+      if (budget() < 0) context.$update_id = undefined;
+      if (budget() < 0) context.$groups = undefined;
       let remaining = budget();
       for (let i = trail.length - 1; i >= 0; i--) {
         remaining -= byteLength(JSON.stringify(trail[i])) + (context.$trail.length ? 1 : 0);

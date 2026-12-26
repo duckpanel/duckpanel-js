@@ -1,5 +1,6 @@
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
+import { checkGroups } from '../../internal/groups';
 import { MAX_REPORT_FIELD_BYTES } from '../../internal/errors/report';
 import type { Frame } from '../../internal/errors/stack';
 import { type Crumb, fit, MAX_CRUMBS, truncateBytes, wellFormed } from '../../internal/errors/trail';
@@ -91,6 +92,7 @@ function previousRun(run: Record<string, unknown>) {
   const text = (value: unknown) =>
     typeof value === 'string' && value ? truncateBytes(wellFormed(value), MAX_REPORT_FIELD_BYTES) : undefined;
   return {
+    ...(checkGroups(run.groups) && Object.keys(run.groups).length && { $groups: run.groups }),
     $environment: text(run.environment),
     $release: text(run.release),
     $app_version: text(run.app_version),
@@ -266,6 +268,7 @@ export function init(options: InitOptions): Client {
       app_version: instance['auto'].$app_version,
       session_id: instance['sessionId'],
       screen_name: instance.currentScreen(),
+      groups: instance.currentGroups(),
       trail: [...own, ...caught].sort((a, b) => a.t - b.t).slice(-MAX_CRUMBS),
     });
     instance.saveHang = frames => {
@@ -279,7 +282,7 @@ export function init(options: InitOptions): Client {
       if (!worker) return;
       const own = instance.trailSnapshot();
       const caught = capture.trail.snapshot();
-      const key = [instance['sessionId'], instance.currentScreen(), own.length, own.at(-1), caught.length, caught.at(-1)];
+      const key = [instance['sessionId'], instance.currentScreen(), instance.currentGroups(), own.length, own.at(-1), caught.length, caught.at(-1)];
       if (key.every((value, index) => value === sentKey[index])) return;
       sentKey = key;
       worker.postMessage(runContext(own, caught));

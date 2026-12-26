@@ -597,6 +597,7 @@ it('reports a saved hang as fatal only on the next launch', async () => {
 
 it('sends a saved hang with the previous run identity and trail', async () => {
   client = init({ ...options, environment: 'development', release: 'r1', appVersion: '1.0.0' });
+  client.group('company', 'a');
   client.screen('Settings');
   client.track('before');
   await client.flush();
@@ -605,6 +606,7 @@ it('sends a saved hang with the previous run identity and trail', async () => {
   vi.spyOn(Date, 'now').mockReturnValueOnce(at);
   hangs().saveHang(frames);
   expect(JSON.parse(readFileSync(dir + '/duckpanel/hang.json', 'utf8')).at).toBe(at);
+  client.group('company', 'b');
   client.destroy();
   client = init({ ...options, environment: 'production', release: 'r2', appVersion: '2.0.0' });
   client.track('after');
@@ -613,14 +615,16 @@ it('sends a saved hang with the previous run identity and trail', async () => {
   expect(hang.time).toBe(at);
   expect(hang.props).toMatchObject({
     $environment: 'development',
-    $fatal: true, $frames: frames, $release: 'r1', $app_version: '1.0.0', $session_id: session, $screen_name: 'Settings',
+    $fatal: true, $frames: frames, $groups: { company: 'a' }, $release: 'r1', $app_version: '1.0.0', $session_id: session, $screen_name: 'Settings',
   });
   expect(hang.props.$trail.map((crumb: { message: string }) => crumb.message).sort()).toEqual(['Settings', 'before']);
   expect(events().find(e => e.event === 'after')!.props.$session_id).not.toBe(session);
 });
 
 it('leaves out what an older saved hang did not keep', async () => {
-  mkdirSync(dir + '/duckpanel');
+  client = init(options);
+  client.group('company', 'b');
+  client.destroy();
   writeFileSync(dir + '/duckpanel/hang.json', JSON.stringify(frames));
   client = init({ ...options, release: 'r2' });
   client.screen('Home');
@@ -628,7 +632,7 @@ it('leaves out what an older saved hang did not keep', async () => {
   await client.flush();
   const hang = events().find(e => e.props.$error_type === 'Hang')!;
   expect(hang.props).toMatchObject({ $fatal: true, $frames: frames, $trail: [] });
-  for (const key of ['$environment', '$release', '$app_version', '$session_id', '$screen_name']) expect(hang.props).not.toHaveProperty(key);
+  for (const key of ['$groups', '$environment', '$release', '$app_version', '$session_id', '$screen_name']) expect(hang.props).not.toHaveProperty(key);
 });
 
 it('keeps the current values for a hang that ends in the same run', async () => {

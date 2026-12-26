@@ -132,7 +132,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     sendError: (props, attachments) => client.sendError(props, attachments),
     captureError: (err, context) => capture.captureError(err, context),
     trailSnapshot: () => client.trailSnapshot(),
-    group: (type, id, props) => client.group(type, id, props),
+    group: (type, id, props) => { client.group(type, id, props); native.refresh(); },
     register: (props) => client.register(props),
     identify: (userId) => client.identify(userId),
     setUserProperties: (props) => client.setUserProperties(props),

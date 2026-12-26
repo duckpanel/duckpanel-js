@@ -24,7 +24,7 @@ import java.io.File
  * none of its records (ours, Android's crash record or its exit record) is sent.
  */
 internal object Crashes {
-  private val runKeys = listOf("\$environment", "\$release", "\$app_version", "\$session_id")
+  private val runKeys = listOf("\$environment", "\$release", "\$app_version", "\$session_id", "\$groups")
   private val contextKeys = runKeys + listOf("\$screen_name", "\$trail")
   private val recordKinds = setOf("crash", "jvm", "js")
   private var dir: File? = null
@@ -78,8 +78,7 @@ internal object Crashes {
     val dir = dir ?: return
     runCatching {
       val context = JSONObject(json)
-      val fields = JSONObject()
-      for (key in runKeys) (context.opt(key) as? String)?.let { fields.put(key, it) }
+      val fields = runFields(context)
       if (fields.toString() != written) write(dir, fields)
     }
   }
@@ -131,9 +130,14 @@ internal object Crashes {
     val pid = run.getInt("pid")
     val start = run.getLong("start")
     if (pid <= 0 || start <= 0) return null
-    val fields = JSONObject()
-    for (key in runKeys) (run.opt(key) as? String)?.let { fields.put(key, it) }
-    return Run(pid, start, run.optBoolean("debugger"), fields)
+    return Run(pid, start, run.optBoolean("debugger"), runFields(run))
+  }
+
+  private fun runFields(source: JSONObject) = JSONObject().apply {
+    for (key in runKeys) {
+      val value = if (key == "\$groups") source.optJSONObject(key) else source.opt(key) as? String
+      if (value != null) put(key, value)
+    }
   }
 
   private fun nativeCrash(context: Context, file: File, previousPid: Int): NativeCrash? {
