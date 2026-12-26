@@ -88,10 +88,10 @@ On success it prints `registered release <name>`. If the name differs from the b
 release or the file supplies none, it reminds you to pass the same release to `init`.
 If registration fails, it prints one warning and continues. Registration never changes the upload exit code.
 
-Registration needs `DUCKPANEL_UPLOAD_TOKEN`, like the upload itself. Run by hand without a token,
-the command stops with exit code 2 before it registers or uploads anything. With `--eas` and no
-token it prints one line, registers nothing, uploads nothing and exits 0. An `--eas` run in a
-development profile sends nothing at all.
+Registration needs `DUCKPANEL_UPLOAD_TOKEN`, like the upload itself. Without a token
+`sourcemaps upload` fails with exit code 2 and sends nothing, in `--build` mode too, so a CI job
+that lacks the token fails at that line; only an `--eas` run treats a missing token as nothing to
+do and exits 0. An `--eas` run in a development profile sends nothing at all.
 
 ### Source map environment
 
@@ -107,7 +107,7 @@ development profile sends nothing at all.
 |---|---|
 | 0 | Every map uploaded, or nothing to do, or help/version asked for |
 | 1 | A map did not upload (the rest were still tried) |
-| 2 | The command could not start: no token outside a build, no directory, nothing to upload, an unknown option |
+| 2 | The command could not start: no token outside an `--eas` run, no directory, nothing to upload, an unknown option |
 
 ## The SDKs ship the same command
 
