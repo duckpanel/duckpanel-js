@@ -248,8 +248,12 @@ test('a network error names the reason without printing the token', async () => 
   fake.close();
   const result = await upload(dir);
   expect(result.code).toBe(1);
-  if (standalone) expect(result.stderr).toMatch(/^duckpanel symbols upload: .+/);
-  else expect(result.stderr).toContain('ECONNREFUSED');
+  if (standalone) {
+    expect(result.stderr.startsWith(`failed ${app}: `)).toBe(true);
+    expect(result.stderr.slice(`failed ${app}: `.length)).toMatch(
+      /^.+\nduckpanel symbols upload: 1 of 1 files failed\n$/,
+    );
+  } else expect(result.stderr).toContain('ECONNREFUSED');
 });
 
 function sparseElf(size: number) {
