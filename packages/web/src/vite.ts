@@ -35,9 +35,11 @@
  *   folder above it is refused: a folder the project lives in is never a folder of the build's own.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import type { Plugin } from 'vite';
+import type { Plugin, ResolvedConfig } from 'vite';
+import { TOKEN_ENV } from './upload/index';
+import { gitValues, releaseSources, validRelease, webRelease } from './upload/release';
 
 /** Where a report reads its build's id; plan 10's capture sends it as `$debug_id`. */
 const DEBUG_ID = 'globalThis.__DUCKPANEL_DEBUG_ID__';
@@ -51,6 +53,33 @@ export interface DuckpanelOptions {
   mapsDir?: string;
 }
 
+function packageVersion(root: string): unknown {
+  try {
+    return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildRelease(config: ResolvedConfig, option?: string) {
+  if (config.mode === 'debug' || config.mode === 'development') return;
+  const env = process.env;
+  const given = option || env.DUCKPANEL_RELEASE;
+  if (!given && !env[TOKEN_ENV]) return;
+
+  const sources = releaseSources({}, gitValues(config.root), env);
+  const release = given || webRelease(packageVersion(config.root), sources.commit);
+  if (!release) {
+    config.logger.info('duckpanel: upload token present but no commit found, so no release stamped');
+    return;
+  }
+  if (!validRelease(release)) {
+    config.logger.warn('duckpanel: release exceeds 200 characters, so no release stamped');
+    return;
+  }
+  return { release, ...sources };
+}
+
 /**
  * The plugin. Active for `vite build` only (`apply: 'build'`): a dev server has no bundle to stamp
  * and no map to keep out of one.
@@ -60,6 +89,8 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
   let outDir = '';
   let mapsDir = '';
   let debugId = '';
+  let stamped = false;
+  let metadata: ReturnType<typeof buildRelease>;
 
   return {
     name: 'duckpanel',
@@ -81,6 +112,7 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
 
     configResolved(config) {
       root = config.root;
+      metadata = buildRelease(config, opts.release);
       // `build.outDir` is left as written (`dist`), so it means nothing until it is resolved
       // against the project root: read as it is, it is relative to whatever the cwd happens to be.
       outDir = resolve(root, config.build.outDir);
@@ -103,6 +135,7 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
     },
 
     generateBundle(_options, bundle) {
+      const release = metadata?.release;
       const chunks = Object.values(bundle)
         .filter((output) => output.type === 'chunk')
         .sort((a, b) => (a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0));
@@ -115,16 +148,17 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
       debugId = uuidFrom(
         chunks
           .map((chunk) => `${chunk.code}\n${chunk.map ? JSON.stringify(chunk.map) : ''}`)
-          .join('\n') + (opts.release ? JSON.stringify(opts.release) : ''),
+          .join('\n') + (release ? JSON.stringify(release) : ''),
       );
 
       const entry = chunks.find((chunk) => chunk.isEntry);
+      stamped = !!entry && !!release;
       if (!entry) {
         this.warn('duckpanel: this build has no entry chunk, so no report can name its maps');
         return;
       }
       const stamp = `${DEBUG_ID}="${debugId}";`
-        + (opts.release ? `globalThis.__DUCKPANEL_RELEASE__=${JSON.stringify(opts.release)};` : '');
+        + (release ? `globalThis.__DUCKPANEL_RELEASE__=${JSON.stringify(release)};` : '');
       // The map was rendered against the code without the stamp, and the stamp moves every column
       // of the line it goes on, so the map's first line moves by as much.
       if (entry.map) entry.map.mappings = shiftFirstLine(entry.map.mappings, stamp.length);
@@ -161,7 +195,7 @@ export function duckpanel(opts: DuckpanelOptions = {}): Plugin {
       }
       writeFileSync(
         join(mapsDir, BUILD_FILE),
-        `${JSON.stringify({ debugId, files }, null, 2)}\n`,
+        `${JSON.stringify({ debugId, files, ...(stamped && metadata) }, null, 2)}\n`,
       );
     },
   };

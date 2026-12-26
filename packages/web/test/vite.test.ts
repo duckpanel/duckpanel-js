@@ -27,11 +27,14 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { SourceMap } from 'node:module';
+import * as releases from '../src/upload/release';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build as viteBuild, createServer } from 'vite';
-import { afterAll, expect, test } from 'vitest';
+import { build as viteBuild, createLogger, createServer } from 'vite';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { duckpanel } from '../src/vite';
 import { LAZY_MESSAGE } from './fixture-vite/src/lazy';
 
@@ -76,6 +79,7 @@ function files(dir: string, base = ''): string[] {
 }
 
 interface BuildOptions {
+  mode?: string;
   /** `build.outDir` as the app writes it. Default: the absolute `<root>/dist`. */
   release?: string;
   outDir?: string;
@@ -99,6 +103,8 @@ async function buildAt(root: string, options: BuildOptions = {}): Promise<void> 
       configFile: false,
       root,
       logLevel: 'silent',
+      mode: options.mode ?? 'production',
+      customLogger: logger,
       plugins: [duckpanel({ mapsDir: options.mapsDir, release: options.release })],
       build: {
         outDir: options.outDir ?? outDir,
@@ -473,7 +479,7 @@ test(
       configFile: false,
       root,
       logLevel: 'silent',
-      plugins: [duckpanel()],
+      plugins: [duckpanel({ release: 'preview' })],
       server: { middlewareMode: true },
     });
     try {
@@ -573,4 +579,133 @@ test('stamps a quoted release alongside the debug id', async () => {
   const code = readFileSync(join(outDir, entryChunk(outDir)), 'utf8');
   expect(code.replace(STAMPED, '')).toMatch(/^globalThis\.__DUCKPANEL_RELEASE__=/);
   expect(code).toContain(JSON.stringify(release));
+}, TIMEOUT);
+
+const cases = JSON.parse(
+  readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'),
+);
+const logger = createLogger('silent');
+const token = 'fake-upload-secret';
+
+beforeEach(() => {
+  for (const key of [
+    ...cases.commit_variables, ...cases.branch_variables, 'GITHUB_SERVER_URL', 'GITHUB_REPOSITORY',
+    'CI_PROJECT_URL', 'DUCKPANEL_RELEASE', 'DUCKPANEL_UPLOAD_TOKEN',
+  ]) vi.stubEnv(key, undefined);
+  vi.spyOn(logger, 'info');
+  vi.spyOn(logger, 'warn');
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected network request'));
+});
+
+afterEach(() => {
+  try {
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  }
+});
+
+function checkStamp(outDir: string, release: string | null) {
+  const code = readFileSync(join(outDir, entryChunk(outDir)), 'utf8');
+  if (release) expect(code.replace(STAMPED, '').startsWith(
+    `globalThis.__DUCKPANEL_RELEASE__=${JSON.stringify(release)};`,
+  )).toBe(true);
+  else expect(code).not.toContain('__DUCKPANEL_RELEASE__');
+}
+
+test('stamps the checkout release and keeps frames mapped', async () => {
+  vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+  vi.stubEnv('GITHUB_SHA', 'a'.repeat(40));
+  let commit = '';
+  const { outDir, mapsDir } = await buildFixture({
+    prepare(root) {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+      writeFileSync(join(root, 'package.json'), '{"version":"1.2.0"}');
+      git('init', '-q', '-b', 'preview');
+      git('add', '.');
+      git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'fixture');
+      git('remote', 'add', 'origin', 'https://user:password@github.com/acme/app.git');
+      commit = git('rev-parse', 'HEAD');
+    },
+  });
+  const release = '1.2.0+' + commit.slice(0, 7);
+  checkStamp(outDir, release);
+  const build = buildFile(mapsDir);
+  expect(Object.keys(build)).toEqual(['debugId', 'files', 'release', 'commit', 'branch', 'repository']);
+  expect(build).toMatchObject({ release, commit, branch: 'preview', repository: 'https://github.com/acme/app' });
+  for (const dir of [outDir, mapsDir]) {
+    for (const file of files(dir)) expect(readFileSync(join(dir, file), 'utf8')).not.toContain(token);
+  }
+  for (const [needle, source] of [['#go', 'src/main.ts'], [LAZY_MESSAGE, 'src/lazy.ts']] as const) {
+    const chunk = files(outDir).find(file => readFileSync(join(outDir, file), 'utf8').includes(needle))!;
+    const { line, column } = positionOf(readFileSync(join(outDir, chunk), 'utf8'), needle);
+    const map = new SourceMap(JSON.parse(mapOf(outDir, mapsDir, needle)));
+    expect(map.findEntry(line - 1, column - 1)).toMatchObject({
+      originalSource: source, originalLine: lineIn(join(FIXTURE, source), needle === '#go' ? needle : 'throw new Error') - 1,
+    });
+  }
+}, TIMEOUT);
+
+for (const { version, commit, release } of cases.web_names) {
+  test(`build from environment with version ${version} and commit ${commit}`, async () => {
+    vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+    vi.stubEnv('GITHUB_SHA', commit ?? undefined);
+    const { outDir, mapsDir } = await buildFixture({
+      prepare(root) {
+        if (version !== null) writeFileSync(join(root, 'package.json'), JSON.stringify({ version }));
+      },
+    });
+    checkStamp(outDir, release);
+    if (release) expect(buildFile(mapsDir)).toMatchObject({ release, commit: commit.toLowerCase() });
+    else {
+      expect(buildFile(mapsDir)).not.toHaveProperty('release');
+      expect(vi.mocked(logger.info).mock.calls.filter(([msg]) => msg.startsWith('duckpanel:'))).toEqual([
+        ['duckpanel: upload token present but no commit found, so no release stamped'],
+      ]);
+    }
+  }, TIMEOUT);
+}
+
+test('explicit releases take precedence with and without a token', async () => {
+  vi.stubEnv('GITHUB_SHA', 'b'.repeat(40));
+  vi.stubEnv('DUCKPANEL_RELEASE', 'environment');
+  for (const upload of [undefined, token]) {
+    vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', upload);
+    for (const release of ['', 'option']) {
+      const { outDir, mapsDir } = await buildFixture({ release });
+      checkStamp(outDir, release || 'environment');
+      expect(buildFile(mapsDir)).toMatchObject({ release: release || 'environment' });
+    }
+  }
+}, TIMEOUT);
+
+test('without a token the recorded build is unchanged and skips git', async () => {
+  const git = vi.spyOn(releases, 'gitValues');
+  vi.stubEnv('GITHUB_SHA', 'b'.repeat(40));
+  const { outDir, mapsDir } = await buildFixture();
+  expect(git).not.toHaveBeenCalled();
+  checkStamp(outDir, null);
+  expect(readFileSync(join(mapsDir, 'web-build.json'), 'utf8')).toBe(
+    readFileSync(join(RECORD, 'web-build.json'), 'utf8'),
+  );
+  for (const log of [logger.info, logger.warn]) {
+    expect(vi.mocked(log).mock.calls.some(([msg]) => msg.startsWith('duckpanel:'))).toBe(false);
+  }
+}, TIMEOUT);
+
+test('an oversized release warns once and leaves no metadata', async () => {
+  vi.stubEnv('DUCKPANEL_RELEASE', 'x'.repeat(201));
+  vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+  vi.stubEnv('GITHUB_SHA', 'b'.repeat(40));
+  const { outDir, mapsDir } = await buildFixture();
+  checkStamp(outDir, null);
+  expect(Object.keys(buildFile(mapsDir))).toEqual(['debugId', 'files']);
+  expect(logger.warn).toHaveBeenCalledExactlyOnceWith('duckpanel: release exceeds 200 characters, so no release stamped');
+}, TIMEOUT);
+
+test.each(['debug', 'development'])('%s builds skip explicit releases', async mode => {
+  const { outDir, mapsDir } = await buildFixture({ mode, release: 'preview' });
+  checkStamp(outDir, null);
+  expect(buildFile(mapsDir)).not.toHaveProperty('release');
 }, TIMEOUT);
