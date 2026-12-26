@@ -42,3 +42,18 @@ export async function registerRelease(
     console.warn('duckpanel: unexpected error registering release');
   }
 }
+
+/** electron-builder calls this once per packaged platform and architecture. */
+export async function afterPack(context: unknown): Promise<void> {
+  try {
+    const packager = (context as { packager?: { projectDir?: unknown; appInfo?: { version?: unknown } } })?.packager;
+    const projectDir = packager?.projectDir;
+    const version = packager?.appInfo?.version;
+    await registerRelease({
+      projectDir: typeof projectDir === 'string' ? projectDir : process.cwd(),
+      version: typeof version === 'string' && version ? version : undefined,
+    });
+  } catch {
+    // Unreadable packager properties must never interrupt packaging.
+  }
+}

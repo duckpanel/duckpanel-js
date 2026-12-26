@@ -1,0 +1,8 @@
+{
+  "appId": "com.example.packagingfixture",
+  "electronDist": "node_modules/electron/dist",
+  "mac": { "identity": null },
+  "directories": { "output": "out/builder" },
+  "files": ["main.cjs", "package.json", "sdk/**"],
+  "afterPack": "@duckpanel/electron/build"
+}

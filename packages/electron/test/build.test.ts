@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { registerRelease } from '../src/build';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterPack, registerRelease } from '../src/build';
 
 const { request } = JSON.parse(readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'));
 const token = 'example-upload-secret';
@@ -148,6 +148,45 @@ it('contains unexpected errors', async () => {
   await registerRelease({ projectDir, get release(): string { throw new Error(token); } }, env);
   expect(warnings).toHaveLength(1);
   expect([requests, logs]).toEqual([[], []]);
+});
+
+describe('afterPack', () => {
+  beforeEach(() => {
+    vi.stubEnv('DUCKPANEL_URL', env.DUCKPANEL_URL);
+    vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+    vi.stubEnv('DUCKPANEL_RELEASE', undefined);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('registers the packaged version once across architectures with the project git values', async () => {
+    const commit = repository();
+    writeFileSync(join(projectDir, 'package.json'), '{"version":"1.4.0"}');
+    const context = {
+      appOutDir: 'out/mac', outDir: 'out', targets: [], electronPlatformName: 'darwin',
+      packager: { projectDir, appInfo: { version: '9.9.9', buildVersion: '42' } },
+    };
+    for (const arch of [1, 3]) {
+      await expect(afterPack({ ...context, arch })).resolves.toBeUndefined();
+    }
+    expect(requests.map(r => [r.path, r.body])).toEqual([
+      ['/v1/releases/9.9.9', { commit, branch: 'main', repository: 'https://github.com/acme/app' }],
+    ]);
+  });
+
+  it('resolves without a value after a server error', async () => {
+    status = 500;
+    writeFileSync(join(projectDir, 'package.json'), '{"version":"hook-error"}');
+    await expect(afterPack({ packager: { projectDir, appInfo: { version: '' } } })).resolves.toBeUndefined();
+    expect(requests.map(r => r.path)).toEqual(['/v1/releases/hook-error']);
+    expect(warnings).toEqual([expect.stringContaining('HTTP 500')]);
+  });
+
+  it('tolerates missing and unreadable context', async () => {
+    const unreadable = { get packager() { throw new Error(token); } };
+    for (const context of [undefined, {}, unreadable, { packager: { get appInfo() { throw new Error(token); } } }]) {
+      await expect(afterPack(context)).resolves.toBeUndefined();
+    }
+  });
 });
 
 it('keeps registration out of runtime bundles and their chunks', () => {
