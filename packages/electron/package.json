@@ -4,6 +4,10 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    "./build": {
+      "import": "./dist/build.js",
+      "require": "./dist/build.cjs"
+    },
     "./main": {
       "import": "./dist/main.js",
       "require": "./dist/main.cjs"
