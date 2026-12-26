@@ -43,6 +43,7 @@ import { readFileSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { flatten, Refused, type SourceMapShape } from './flatten';
+import { gitValues, registerRelease, releaseSources } from './release';
 
 export { Refused };
 export const TOKEN_ENV = 'DUCKPANEL_UPLOAD_TOKEN';
@@ -75,6 +76,10 @@ interface UploadTarget {
 
 /** `<mapsDir>/web-build.json`, written by the bundler's plugin: one debug id, one map per file. */
 interface BuildFile {
+  release?: string;
+  commit?: string;
+  branch?: string;
+  repository?: string;
   debugId?: string;
   files?: { file?: string; map?: string }[];
 }
@@ -239,7 +244,7 @@ function releaseMaps(root: string, env: NodeJS.ProcessEnv): UploadTarget[] {
  * every chunk's map, so each is sent under its own file name. A missing or unreadable build file
  * is one line, not a guess: with no ids there is nothing this command could upload.
  */
-function buildMaps(dir: string): UploadTarget[] {
+function buildMaps(dir: string) {
   const from = join(dir, BUILD_FILE);
   let build: BuildFile;
   try {
@@ -255,12 +260,13 @@ function buildMaps(dir: string): UploadTarget[] {
   if (!Array.isArray(files) || files.length === 0) {
     throw new Refused(`${from}: no files, so there is no map to upload`);
   }
-  return files.map((entry) => {
+  const maps = files.map((entry) => {
     if (typeof entry?.file !== 'string' || typeof entry?.map !== 'string') {
       throw new Refused(`${from}: every file needs a "file" and a "map"`);
     }
     return { path: join(dir, entry.map), debugId, name: entry.file };
   });
+  return { build, maps };
 }
 
 /**
@@ -408,8 +414,21 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, name: string): Promis
   }
 
   const url = projectUrl(args, root, env);
-  const maps =
-    args.build !== undefined ? buildMaps(args.build) : args.eas ? releaseMaps(root, env) : sources(root);
+  const bundle = args.build !== undefined ? buildMaps(args.build) : undefined;
+  const maps = bundle?.maps ?? (args.eas ? releaseMaps(root, env) : sources(root));
+  const release = bundle?.build.release;
+  if (bundle && typeof release === 'string' && release) {
+    const { commit, branch, repository } = bundle.build;
+    const values = releaseSources({
+      commit: typeof commit === 'string' ? commit : undefined,
+      branch: typeof branch === 'string' ? branch : undefined,
+      repository: typeof repository === 'string' ? repository : undefined,
+    }, gitValues(process.cwd()), env);
+    const result = await registerRelease({ address: url, token, release, values });
+    const label = release.replaceAll(token, '').replace(/[\r\n]+/g, ' ');
+    if (result.registered) said(`${name}: registered release ${label}`);
+    else complained(`${name}: release ${label} not registered: ${result.reason}`);
+  }
   if (maps.length === 0) {
     throw new Refused(args.eas ? 'nothing to upload' : `no *.map under ${root}`);
   }

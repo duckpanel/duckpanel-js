@@ -871,3 +871,54 @@ function decode(
   });
   return found;
 }
+
+const { request } = JSON.parse(
+  readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'),
+);
+const release = decodeURIComponent(request.path.split('/').pop());
+
+test.each([
+  { status: 201 }, { status: 200 }, { status: 500 }, { status: 500, mapFails: true },
+  { status: 0, reason: 'invalid server address', query: '?test' },
+  { status: 0, reason: 'release must be 1 to 200 characters', long: true },
+])('upload --build registers before uploading maps %j', async ({ status, mapFails, reason, query, long }) => {
+  const { commit, branch, repository } = request.body;
+  const files = ['a.js', 'b.js'].map(file => ({ file, map: file + '.map' }));
+  const name = long ? TOKEN + 'x'.repeat(201) : release;
+  writeFileSync(join(scratch(), 'web-build.json'), JSON.stringify({
+    debugId: ID_A, files, release: name, commit, branch, repository,
+  }));
+  for (const file of files) writeFileSync(join(scratch(), file.map), mapText());
+  const server = await stub(({ url }) => ({
+    status: url.startsWith('/v1/releases/') ? status || 500 : mapFails && url.endsWith('a.js') ? 400 : 200,
+    body: {},
+  }));
+  try {
+    const result = await run(scratch(), ['--build', '.', '--url', server.url + (query ?? '')], {
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+    });
+    expect(result.status).toBe(mapFails ? 1 : 0);
+    expect(result.stdout + result.stderr).not.toContain(TOKEN);
+    expect(server.requests.map(r => r.url)).toEqual([
+      ...(status ? [request.path] : []),
+      ...files.map(({ file }) => (query ? '/' + query : '') + '/v1/sourcemaps/' + ID_A + '?file=' + file),
+    ]);
+    if (status) {
+      const put = server.requests[0]!;
+      expect(put.method).toBe(request.method);
+      expect(put.headers).toMatchObject({ ...request.headers, authorization: 'Bearer ' + TOKEN });
+      expect(JSON.parse(put.body.toString())).toEqual({ commit, branch, repository });
+    }
+    if (status === 200 || status === 201) {
+      expect(result.stdout.split('\n')[0]).toBe('duckpanel-upload-sourcemaps: registered release ' + release);
+      expect(result.stderr).toBe('');
+    } else {
+      const warning = 'duckpanel-upload-sourcemaps: release ' + name.replaceAll(TOKEN, '') +
+        ' not registered: ' + (reason ?? 'HTTP 500') + '\n';
+      expect(result.stderr).toContain(warning);
+      if (!mapFails) expect(result.stderr).toBe(warning);
+    }
+  } finally {
+    await server.close();
+  }
+});
