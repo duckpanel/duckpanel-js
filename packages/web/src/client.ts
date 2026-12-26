@@ -1,3 +1,4 @@
+import { checkGroups, plainObject, validType } from '../../internal/groups';
 import { AttachmentCapture, type AttachmentOptions, type Attachments, type Held, type LogSource, type ScreenshotSource } from '../../internal/attachments/attachments';
 import { batchAnswer, parseWanted, putAttachment } from '../../internal/attachments/upload';
 import { LogRing } from '../../internal/attachments/log';
@@ -116,6 +117,7 @@ export interface DuckpanelClient {
   captureError(err: unknown, context?: Record<string, unknown>): void;
   /** The recent crumbs, oldest first: what a report's `$trail` is built from. */
   trailSnapshot(): Crumb[];
+  group(type: string, id?: string | null, props?: Record<string, unknown>): void;
   register(props: Record<string, unknown>): void;
   identify(userId: string): void;
   setUserProperties(props: Record<string, unknown>): void;
@@ -174,6 +176,7 @@ export class Client implements DuckpanelClient {
   /** The install's anonymous id: the same as `distinct` until `identify` separates them. */
   private anon: string;
 
+  private groups: Record<string, string>;
   private superProps: Record<string, unknown>;
   /** What the app did recently, for the next report's `$trail`. */
   private trail = new Trail();
@@ -258,6 +261,8 @@ export class Client implements DuckpanelClient {
     this.sessionId = this.newId();
 
     [this.distinct, this.anon] = this.loadIds();
+    const groups = this.read('groups', {});
+    this.groups = checkGroups(groups) ? groups : {};
     this.superProps = callerProps(this.read('super', {}));
     this.queue = this.read('queue', []);
     this.outbox = this.read<OutboxEntry[]>('outbox', []).map((entry) => ({ ...entry, next_at: 0 }));
@@ -293,11 +298,40 @@ export class Client implements DuckpanelClient {
       console.warn(`duckpanel: ${event} is the SDK's own report name, ignored`);
       return;
     }
-    props = callerProps(props);
+    this.queueOrdinary(event, callerProps(props), this.groups, options);
+  }
+
+  group(type: string, id?: string | null, props?: Record<string, unknown>): void {
+    if (this.optedOut) return;
+    if (!validType(type)) {
+      console.warn('duckpanel: invalid group type');
+      return;
+    }
+    const groups = { ...this.groups, [type]: id ?? '' };
+    if (id == null) {
+      delete groups[type];
+    } else {
+      if (!checkGroups(groups) || (props !== undefined && !plainObject(props))) {
+        console.warn('duckpanel: invalid group id, properties or more than five groups');
+        return;
+      }
+      if (props && Object.keys(props).length) {
+        const update = { $group_type: type, $group_id: id, $set: props };
+        if (!this.queueOrdinary('$group_set', update, groups)) return;
+      }
+    }
+    this.groups = groups;
+    this.write('groups', groups);
+  }
+
+  private queueOrdinary(
+    event: string, props: Record<string, unknown>, groups: Record<string, string>, options?: TrackOptions,
+  ): boolean {
     const now = Date.now();
     const merged = {
       ...this.superProps, ...this.auto, ...this.releaseFields, ...this.sessionProps(now),
       ...(this.screenName && { $screen_name: this.screenName }),
+      ...(Object.keys(groups).length && { $groups: groups }),
       ...props,
     };
     const reason = validateEvent(event, merged);
@@ -305,10 +339,10 @@ export class Client implements DuckpanelClient {
       this.dropped += 1;
       this.write('dropped', this.dropped);
       console.warn(`duckpanel: ${reason}; event dropped`);
-      return;
+      return false;
     }
     this.trail.add({ t: now, kind: 'event', message: event, data: props });
-    this.queueSessionEvent(event, merged, now, this.ttlFor(event, now, options));
+    return this.queueSessionEvent(event, merged, now, this.ttlFor(event, now, options));
   }
 
   currentScreen(): string | undefined {
@@ -540,7 +574,10 @@ export class Client implements DuckpanelClient {
     if (this.optedOut || this.destroyed) return false;
     const report = { ...props };
     const now = Date.now();
-    const defaults = previousRun ? { ...this.auto } : { ...this.auto, ...this.releaseFields, ...this.sessionProps(now) };
+    const defaults = previousRun ? { ...this.auto } : {
+      ...this.auto, ...this.releaseFields, ...this.sessionProps(now),
+      ...(Object.keys(this.groups).length && { $groups: this.groups }),
+    };
     const around = { ...this.superProps, ...defaults };
     // Reserve the listing before trimming the trail, frames and context. If the
     // merged props still exceed the budget, omit super properties for this event.
@@ -790,6 +827,8 @@ export class Client implements DuckpanelClient {
     this.anon = this.newId();
     this.clearAttachments();
     this.distinct = this.anon;
+    this.groups = {};
+    this.write('groups', this.groups);
     this.superProps = {};
     this.clearTrail();
     this.sessionId = this.newId();

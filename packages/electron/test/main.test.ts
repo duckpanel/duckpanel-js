@@ -151,7 +151,7 @@ it('forwards the public methods and returns main process answers', async () => {
   const calls = {
     recordRequest: [options.endpoint, 'GET', 10, 200],
     screen: ['Cart'], time: ['load'], timeEnd: ['load'],
-    track: ['open', props], identify: ['42'], register: [props], setUserProperties: [props],
+    track: ['open', props], identify: ['42'], group: ['team', '42', props], register: [props], setUserProperties: [props],
     setUserPropertiesOnce: [props], incrementUserProperty: ['opens', 2], reset: [],
     optIn: [], optOut: [], captureError: [new TypeError('oops'), props],
   };

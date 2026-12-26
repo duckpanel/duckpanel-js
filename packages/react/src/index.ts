@@ -35,6 +35,7 @@ const fallbackClient: DuckpanelClient = {
   screen: web.screen,
   timeEnd: web.timeEnd,
   captureError: web.captureError,
+  group: web.group,
   register: web.register,
   identify: web.identify,
   setUserProperties: web.setUserProperties,

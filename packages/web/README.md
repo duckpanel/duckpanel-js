@@ -147,7 +147,7 @@ into `<head>`. Call `init` before tracking. The [readable loader](snippet/snippe
 shows how the snippet loads the same file asynchronously.
 
 ```html
-<script>(function(n){const e=window.duckpanel=window.duckpanel||[];if(!Array.isArray(e))return;const s=["init","track","time","timeEnd","screen","identify","register","setUserProperties","setUserPropertiesOnce","incrementUserProperty","captureError","reset","flush","optIn","optOut"];for(const r of s)e[r]=function(...c){e.push([r,...c])};const t=document.createElement("script");t.async=!0,t.src=n,document.head.appendChild(t)})("/duckpanel.min.js");</script>
+<script>(function(n){const e=window.duckpanel=window.duckpanel||[];if(!Array.isArray(e))return;const s=["init","track","time","timeEnd","screen","identify","group","register","setUserProperties","setUserPropertiesOnce","incrementUserProperty","captureError","reset","flush","optIn","optOut"];for(const t of s)e[t]=function(...c){e.push([t,...c])};const r=document.createElement("script");r.async=!0,r.src=n,document.head.appendChild(r)})("/duckpanel.min.js");</script>
 <script>
   duckpanel.init({ key: 'PROJECT_KEY' });
   duckpanel.track('signup', { plan: 'pro' });

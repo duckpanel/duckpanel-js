@@ -132,6 +132,7 @@ export function init(opts: InitOptions): DuckpanelReactNativeClient {
     sendError: (props, attachments) => client.sendError(props, attachments),
     captureError: (err, context) => capture.captureError(err, context),
     trailSnapshot: () => client.trailSnapshot(),
+    group: (type, id, props) => client.group(type, id, props),
     register: (props) => client.register(props),
     identify: (userId) => client.identify(userId),
     setUserProperties: (props) => client.setUserProperties(props),
@@ -221,6 +222,10 @@ export function track(
 /** Reports an error the app caught itself, as handled. */
 export function captureError(err: unknown, context?: Record<string, unknown>): void {
   active('captureError')?.captureError(err, context);
+}
+
+export function group(type: string, id?: string | null, props?: Record<string, unknown>): void {
+  active('group')?.group(type, id, props);
 }
 
 export function register(props: Record<string, unknown>): void {

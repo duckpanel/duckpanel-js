@@ -12,7 +12,7 @@ send({
     version: app.getVersion(),
     contract: '1.3',
     capabilities: [
-      'session_start', 'release_on_events', 'screen_on_events', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'previous_run', 'network', 'logs', 'screenshot', 'masking',
     ],
     skips: {
@@ -123,6 +123,7 @@ async function execute(command) {
       if (entries.length !== 1) throw new Error('Electron increments one property per call');
       return client.incrementUserProperty(...entries[0]);
     }
+    case 'group': return client.group(command.type, command.group_id, props);
     case 'register': return client.register(props);
     case 'reset': return client.reset();
     case 'opt_out': return client.optOut();

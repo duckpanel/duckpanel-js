@@ -11,7 +11,7 @@ send({
     version: pkg.version,
     contract: '1.3',
     capabilities: [
-      'session_start', 'release_on_events', 'screen_on_events', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'device_info', 'await_flush', 'instances', 'exceptions', 'storage', 'sync_storage',
       'lifecycle', 'beacon', 'gzip', 'auto_errors', 'console', 'dev_environment', 'network', 'screen_load', 'web_vitals', 'hangs', 'logs',
     ],
     skips: {
@@ -107,6 +107,7 @@ async function execute(command) {
       if (entries.length !== 1) throw new Error('Web increments one property per call');
       return sdk.incrementUserProperty(...entries[0]);
     }
+    case 'group': return sdk.group(command.type, command.group_id, props);
     case 'register': return sdk.register(props);
     case 'reset': return sdk.reset();
     case 'opt_out': return sdk.optOut();

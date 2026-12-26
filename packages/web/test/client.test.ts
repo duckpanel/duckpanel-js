@@ -1731,3 +1731,53 @@ test('opting out discards the marked event without rearming the mark', async () 
   expect(events).toMatchObject([{ event: 'kept' }]);
   expect(events[0].props).not.toHaveProperty('$session_start');
 });
+
+test('groups follow ordinary events and current errors across restarts until reset', async () => {
+  const fetchMock = stubFetch();
+  const storage = memoryStorage();
+  const client = makeClient({ storage });
+  client.track('before');
+  client.group('company', 'one', { plan: 'pro' });
+  client.group('team', 'two', {});
+  client.track('both');
+  client.group('team', null, { ignored: true });
+  await client.flush();
+  const company = { company: 'one' };
+  const [before, set, both] = (await bodies(fetchMock))[0].events;
+  expect(before.props).not.toHaveProperty('$groups');
+  expect(set).toMatchObject({ event: '$group_set', props: {
+    $group_type: 'company', $group_id: 'one', $set: { plan: 'pro' }, $groups: company,
+  } });
+  expect(both.props.$groups).toEqual({ ...company, team: 'two' });
+  const next = makeClient({ storage });
+  next.optOut();
+  next.group('company', 'ignored');
+  next.optIn();
+  next.track('after');
+  next.sendError({});
+  next.sendError({}, undefined, true);
+  next.reset();
+  next.track('reset');
+  await next.flush();
+  expect((await bodies(fetchMock))[1].events.map((e: any) => e.props.$groups))
+    .toEqual([company, company, undefined, undefined]);
+});
+
+test('invalid groups and refused updates leave all five accounts unchanged', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const fetchMock = stubFetch();
+  const client = makeClient();
+  const groups = { a: '😀'.repeat(255), b: '2', c: '3', d: '4', e: '5' };
+  for (const [type, id] of Object.entries(groups)) client.group(type, id);
+  warn.mockClear();
+  client.group('A', 'id');
+  client.group('sixth', 'id');
+  client.group('a', '');
+  client.group('a', '😀'.repeat(256));
+  client.group('a', 'bad', [] as any);
+  client.group('a', 'bad', { text: 'x'.repeat(8192) });
+  expect(warn).toHaveBeenCalledTimes(6);
+  client.track('unchanged');
+  await client.flush();
+  expect((await bodies(fetchMock))[0].events).toMatchObject([{ props: { $groups: groups } }]);
+});

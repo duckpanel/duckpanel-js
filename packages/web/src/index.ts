@@ -83,6 +83,10 @@ export function captureError(err: unknown, context?: Record<string, unknown>): v
   active('captureError')?.captureError(err, context);
 }
 
+export function group(type: string, id?: string | null, props?: Record<string, unknown>): void {
+  active('group')?.group(type, id, props);
+}
+
 export function register(props: Record<string, unknown>): void {
   active('register')?.register(props);
 }
