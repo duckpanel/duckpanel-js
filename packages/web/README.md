@@ -207,7 +207,7 @@ Replace `<version>` with a published version.
 
 ## Vite source maps
 
-Import `{ duckpanel }` from `@duckpanel/web/vite`. Use `duckpanel({ release: "1.2.3" })` to stamp `globalThis.__DUCKPANEL_RELEASE__` into the build before the SDK or snippet initialises. Add it to your Vite configuration’s `plugins` array and set `build.sourcemap` to `'hidden'`. Run `npx duckpanel-upload-sourcemaps --build dist-maps` with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set in your build environment.
+Import `{ duckpanel }` from `@duckpanel/web/vite`. Use `duckpanel({ release: "1.2.3" })` to stamp `globalThis.__DUCKPANEL_RELEASE__` into the build before the SDK or snippet initialises. Add it to your Vite configuration’s `plugins` array and set `build.sourcemap` to `'hidden'`. The plugin runs for `vite build` in every mode, `--mode development` and custom modes included. For Vite the debug build is the dev server (`vite` or `vite serve`): there the plugin does not run, so nothing is stamped or recorded. Run `npx duckpanel-upload-sourcemaps --build dist-maps` with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set in your build environment.
 
 ## Self-hosting
 

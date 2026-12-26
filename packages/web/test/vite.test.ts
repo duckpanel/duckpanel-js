@@ -708,8 +708,37 @@ test('an oversized release warns once and leaves no metadata', async () => {
   expect(logger.warn).toHaveBeenCalledExactlyOnceWith('duckpanel: release exceeds 200 characters, so no release stamped');
 }, TIMEOUT);
 
-test.each(['debug', 'development'])('%s builds skip explicit releases', async mode => {
-  const { outDir, mapsDir } = await buildFixture({ mode, release: 'preview' });
-  checkStamp(outDir, null);
-  expect(buildFile(mapsDir)).not.toHaveProperty('release');
+test.each(['development', 'staging'])('a build in %s mode is stamped like any other', async mode => {
+  vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+  vi.stubEnv('GITHUB_SHA', 'c'.repeat(40));
+  const worked = await buildFixture({ mode });
+  checkStamp(worked.outDir, 'c'.repeat(12));
+  expect(buildFile(worked.mapsDir)).toMatchObject({ release: 'c'.repeat(12), commit: 'c'.repeat(40) });
+  const given = await buildFixture({ mode, release: 'preview' });
+  checkStamp(given.outDir, 'preview');
+  expect(buildFile(given.mapsDir)).toMatchObject({ release: 'preview' });
+}, TIMEOUT);
+
+test.each([undefined, 'preview'])('the dev server stamps nothing (release option %s)', async release => {
+  vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+  vi.stubEnv('GITHUB_SHA', 'c'.repeat(40));
+  const git = vi.spyOn(releases, 'gitValues');
+  const root = mkdtempSync(join(tmpdir(), 'duckpanel-vite-serve-'));
+  roots.push(root);
+  cpSync(FIXTURE, root, { recursive: true });
+  const server = await createServer({
+    root, configFile: false, customLogger: logger, plugins: [duckpanel({ release })],
+    server: { middlewareMode: true },
+  });
+  try {
+    // The plugin is a build plugin: the dev server does not load it, so it works nothing out,
+    // changes no module and writes no build file, with or without a release given.
+    expect(server.config.plugins.some(plugin => plugin.name === 'duckpanel')).toBe(false);
+    const entry = await server.transformRequest('/src/main.ts');
+    expect(entry?.code).not.toContain('__DUCKPANEL_');
+    expect(git).not.toHaveBeenCalled();
+    expect(existsSync(join(root, 'dist-maps'))).toBe(false);
+  } finally {
+    await server.close();
+  }
 }, TIMEOUT);

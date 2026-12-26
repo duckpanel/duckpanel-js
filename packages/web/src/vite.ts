@@ -62,7 +62,6 @@ function packageVersion(root: string): unknown {
 }
 
 function buildRelease(config: ResolvedConfig, option?: string) {
-  if (config.mode === 'debug' || config.mode === 'development') return;
   const env = process.env;
   const given = option || env.DUCKPANEL_RELEASE;
   if (!given && !env[TOKEN_ENV]) return;
