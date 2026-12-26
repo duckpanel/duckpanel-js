@@ -1,10 +1,11 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { clock, runSymbolsUpload } from '../src/symbols/upload';
+import { command, standalone } from './binary';
 import { elf, fakeSymbols, fatMach } from './fake-symbols';
 
 const token = 'dp_up_private_test';
@@ -29,15 +30,24 @@ afterEach(() => {
 });
 
 async function run(args: string[], secret = token, rss = false) {
-  const preload = rss ? ['--require', './test/max-rss.cjs'] : [];
+  const [file, argv] = command(args);
+  if (rss && !standalone) argv.unshift('--require', './test/max-rss.cjs');
+  let peak = 0;
   const result = await new Promise<{ code: unknown; stdout: string; stderr: string }>(resolve => {
-    execFile(process.execPath, [...preload, 'dist/duckpanel.js', ...args], {
+    const child = execFile(file, argv, {
       env: { DUCKPANEL_URL: fake.url, DUCKPANEL_UPLOAD_TOKEN: secret },
       encoding: 'utf8', timeout: 175000,
     }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+    if (rss && standalone && child.pid) {
+      const timer = setInterval(() => {
+        const sample = spawnSync('ps', ['-o', 'rss=', '-p', String(child.pid)], { encoding: 'utf8' });
+        if (sample.status === 0) peak = Math.max(peak, Number(sample.stdout));
+      }, 200);
+      child.once('close', () => clearInterval(timer));
+    }
   });
   expect(result.stdout + result.stderr).not.toContain(token);
-  return result;
+  return { ...result, ...(rss && { peak }) };
 }
 const upload = (...args: string[]) => run(['symbols', 'upload', ...args]);
 const second = () => writeFileSync(join(dir, 'Other'), 'BSJB2');
@@ -236,7 +246,10 @@ test('429 stops after five repeats', async () => {
 
 test('a network error names the reason without printing the token', async () => {
   fake.close();
-  expect(await upload(dir)).toMatchObject({ code: 1, stderr: expect.stringContaining('ECONNREFUSED') });
+  const result = await upload(dir);
+  expect(result.code).toBe(1);
+  if (standalone) expect(result.stderr).toMatch(/^duckpanel symbols upload: .+/);
+  else expect(result.stderr).toContain('ECONNREFUSED');
 });
 
 function sparseElf(size: number) {
@@ -273,7 +286,8 @@ test('a 1.1 GB file streams', async ctx => {
     const result = await run(['symbols', 'upload', app], token, true);
     expect(result.code).toBe(0);
     expect(fake.requests[1]?.bytes).toBe(size);
-    const rss = Number(/maxRSS (\d+)/.exec(result.stderr)?.[1]);
+    const rss = standalone ? result.peak! : Number(/maxRSS (\d+)/.exec(result.stderr)?.[1]);
+    expect(rss).toBeGreaterThan(0);
     console.log('maxRSS', rss, 'KiB');
     // Keep RSS far below the file size while allowing for lazy GC (190 MB measured, too close to 200 MB on busy machines).
     expect(rss * 1024).toBeLessThan(400_000_000);

@@ -2,26 +2,25 @@
  * The CLI is one small dispatcher, so these tests are the only place its contract is written down:
  * which stream each answer goes to, and which exit code it carries. They spawn the *built*
  * `dist/duckpanel.js` (the `pretest` script builds first) with a clean environment, so what they
- * pin is what `npx duckpanel` runs after `npm pack`, not a source file nobody ships.
+ * pin is what `npx duckpanel` runs after `npm pack`, not a source file nobody ships. With
+ * `DUCKPANEL_BIN` set they spawn that file instead: the same contract for a self-contained build.
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createServer as createSecureServer } from 'node:https';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test } from 'vitest';
 import { releaseAddress } from '../../web/src/upload/release';
-
-const built = fileURLToPath(new URL('../dist/duckpanel.js', import.meta.url));
+import { command, standalone } from './binary';
 
 /** The built CLI, run as a child process with only the environment the test sets. */
 function run(args: string[], env: Record<string, string> = {}, cwd?: string) {
   return new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
     execFile(
-      process.execPath,
-      [built, ...args],
+      ...command(args),
       {
         cwd,
         encoding: 'utf8',
@@ -56,7 +55,7 @@ interface Stub {
  * talks to it over a real socket on an ephemeral port, so what it sends is what the server sees.
  */
 async function stub(
-  answer: (request: Captured) => { status: number; body: unknown } = (request) => ({
+  answer: (request: Captured) => { status: number; body: unknown; headers?: Record<string, string> } | null = (request) => ({
     status: 200,
     body: {
       debug_id: request.url.split('?')[0]?.split('/').pop(),
@@ -64,9 +63,11 @@ async function stub(
       bytes: gunzipSync(request.body).length,
     },
   }),
+  tls?: { key: Buffer; cert: Buffer },
 ): Promise<Stub> {
   const requests: Captured[] = [];
-  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+  const server = tls ? createSecureServer(tls) : createServer();
+  server.on('request', (request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
@@ -77,8 +78,10 @@ async function stub(
         body: Buffer.concat(chunks),
       };
       requests.push(captured);
-      const { status, body } = answer(captured);
-      response.writeHead(status, { 'content-type': 'application/json' });
+      const reply = answer(captured);
+      if (!reply) return;
+      const { status, body, headers } = reply;
+      response.writeHead(status, { 'content-type': 'application/json', ...headers });
       response.end(JSON.stringify(body));
     });
   });
@@ -86,12 +89,13 @@ async function stub(
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('the stub has no port');
   return {
-    url: `http://127.0.0.1:${address.port}`,
+    url: `${tls ? 'https' : 'http'}://127.0.0.1:${address.port}`,
     requests,
     close: () =>
-      new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      ),
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      }),
   };
 }
 
@@ -143,16 +147,18 @@ function buildMaps(): string {
   return maps;
 }
 
+const version = standalone ? '0.1.0 (standalone)\n' : '0.1.0\n';
+
 test('--version prints the package version', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const r = await run(['--version']);
-  expect(r.stdout).toBe('0.1.0\n');
+  expect(r.stdout).toBe(version);
   expect(pkg.version).toBe('0.1.0');
   expect(r.status).toBe(0);
 });
 
 test('-v is --version', async () => {
-  expect((await run(['-v'])).stdout).toBe('0.1.0\n');
+  expect((await run(['-v'])).stdout).toBe(version);
 });
 
 test('--help lists sourcemaps upload and exits 0', async () => {
@@ -327,13 +333,18 @@ test('releases help lists the command, defaults and exit codes', async () => {
   expect(await run(['releases', 'new', '--help'])).toEqual(help);
 }, 60_000); // several child processes, slow on a busy machine
 
-test('releases new uses options before git and git before CI', async () => {
-  const { request } = JSON.parse(readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'));
-  const cwd = scratch();
+function checkout(cwd: string) {
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
   git('init', '-b', 'local');
   git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'initial');
   git('remote', 'add', 'origin', 'git@github.com:acme/local.git');
+  return git;
+}
+
+test('releases new uses options before git and git before CI', async () => {
+  const { request } = JSON.parse(readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'));
+  const cwd = scratch();
+  const git = checkout(cwd);
   const server = await stub(() => ({ status: 201, body: {} }));
   try {
     const env = { DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_URL: server.url, DUCKPANEL_RELEASE: 'fallback',
@@ -406,3 +417,93 @@ test('releases new checks the token before validating DUCKPANEL_URL', async () =
     await server.close();
   }
 }, 60_000); // several child processes, slow on a busy machine
+
+const registered = () => ({ status: 201, body: {} });
+
+function register(server: Stub, env: Record<string, string> = {}, cwd = scratch()) {
+  return run(['releases', 'new', 'app'], {
+    DUCKPANEL_URL: server.url, DUCKPANEL_UPLOAD_TOKEN: TOKEN, ...env,
+  }, cwd);
+}
+
+test('releases new does not follow a redirect', async ctx => {
+  const target = await stub(registered);
+  ctx.onTestFinished(target.close);
+  const server = await stub(() => ({ status: 302, headers: { location: target.url }, body: {} }));
+  ctx.onTestFinished(server.close);
+  const result = await register(server);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toMatch(/^duckpanel releases new: registration failed: /);
+  expect(server.requests).toHaveLength(1);
+  expect(target.requests).toHaveLength(0);
+}, 60_000);
+
+test('releases new gives up after ten seconds without a response', async ctx => {
+  const server = await stub(() => null);
+  ctx.onTestFinished(server.close);
+  const start = performance.now();
+  const result = await register(server);
+  const elapsed = performance.now() - start;
+  expect(server.requests).toHaveLength(1);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('registration failed');
+  expect(elapsed).toBeGreaterThanOrEqual(9_000);
+  expect(elapsed).toBeLessThan(25_000);
+}, 60_000);
+
+test('releases new omits git metadata when git is missing from PATH', async ctx => {
+  const server = await stub(registered);
+  ctx.onTestFinished(server.close);
+  const cwd = scratch('checkout');
+  checkout(cwd);
+  expect((await register(server, { PATH: scratch('empty') }, cwd)).status).toBe(0);
+  const body = JSON.parse(server.requests[0]!.body.toString());
+  for (const key of ['commit', 'branch', 'repository']) expect(body).not.toHaveProperty(key);
+}, 60_000);
+
+test('releases new uses proxy variables only when standalone', async ctx => {
+  const server = await stub(registered);
+  ctx.onTestFinished(server.close);
+  const proxy = await stub(registered);
+  ctx.onTestFinished(proxy.close);
+  const env = { HTTP_PROXY: proxy.url, http_proxy: proxy.url, HTTPS_PROXY: proxy.url, https_proxy: proxy.url };
+  expect((await register(server, env)).status).toBe(0);
+  if (standalone) {
+    expect(server.requests).toHaveLength(0);
+    expect(proxy.requests.map(r => r.url)).toEqual([server.url + '/v1/releases/app']);
+    expect((await register(server, { ...env, NO_PROXY: '127.0.0.1' })).status).toBe(0);
+  }
+  expect(proxy.requests).toHaveLength(standalone ? 1 : 0);
+  expect(server.requests.map(r => r.url)).toEqual(['/v1/releases/app']);
+}, 60_000);
+
+test('releases new trusts a private certificate only with NODE_EXTRA_CA_CERTS', async ctx => {
+  const key = join(scratch(), 'key.pem');
+  const cert = join(scratch(), 'cert.pem');
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+      '-keyout', key, '-out', cert], { stdio: 'pipe' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ctx.skip();
+    throw error;
+  }
+  const server = await stub(registered, { key: readFileSync(key), cert: readFileSync(cert) });
+  ctx.onTestFinished(server.close);
+  expect((await register(server, { NODE_EXTRA_CA_CERTS: cert })).status).toBe(0);
+  expect(server.requests).toHaveLength(1);
+  const result = await register(server);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('registration failed');
+  expect(server.requests).toHaveLength(1);
+}, 60_000);
+
+test('releases new ignores a project .env', async ctx => {
+  const server = await stub(registered);
+  ctx.onTestFinished(server.close);
+  writeFileSync(join(scratch(), '.env'), 'DUCKPANEL_UPLOAD_TOKEN=' + TOKEN);
+  const result = await run(['releases', 'new', 'app'], { DUCKPANEL_URL: server.url }, scratch());
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('duckpanel releases new: DUCKPANEL_UPLOAD_TOKEN is not set, so no release was registered\n');
+  expect(server.requests).toHaveLength(0);
+}, 60_000);
