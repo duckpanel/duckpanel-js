@@ -145,6 +145,23 @@ function bridge() {
   return target;
 }
 
+it.each([undefined, false])('handles renderer clicks and activity with frustration=%s', async frustration => {
+  vi.useFakeTimers();
+  client = init({ ...options, frustration });
+  const invoke = handlers.get('duckpanel:call')!;
+  const click = { x: 20, y: 10, width: 200, height: 100, target: 'button#pay', dead: true };
+  invoke({}, { method: 'click', args: [{ ...click, target: 'button#cancel' }] });
+  invoke({}, { method: 'activity', args: [] });
+  await vi.advanceTimersByTimeAsync(1100);
+  invoke({}, { method: 'click', args: [click] });
+  await vi.advanceTimersByTimeAsync(1100);
+  await client.flush();
+  const events = batches().flatMap(batch => batch.events).filter(e => e.event === '$frustration');
+  expect(events).toMatchObject(frustration === false ? [] : [
+    { props: { $kind: 'dead_click', $target: 'button#pay' } },
+  ]);
+});
+
 it('forwards the public methods and returns main process answers', async () => {
   bridge();
   const props = { color: 'blue' };
@@ -349,7 +366,7 @@ async function renderer(enabled = true, measuring?: Promise<object>) {
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
   vi.stubGlobal('location', { pathname: '/item/42' });
-  client = init({ ...options, performance: {
+  client = init({ ...options, frustration: enabled, performance: {
     appStart: false, hangs: enabled, webVitals: enabled, screenLoad: enabled,
   } });
   vi.stubGlobal('requestAnimationFrame', frame);

@@ -146,6 +146,7 @@ export function init(options: InitOptions): Client {
   ipcMain.handle(channel, (event, payload) => {
     if (payload?.method === 'measuring') {
       return {
+        frustration: options.frustration !== false,
         appStart: instance.measures('appStart'),
         screenLoad: instance.measures('screenLoad'),
         webVitals: instance.measures('webVitals'),
@@ -153,6 +154,8 @@ export function init(options: InitOptions): Client {
         network: instance.measures('network'),
       };
     }
+    if (payload?.method === 'click') return instance.recordClick(payload.args[0]);
+    if (payload?.method === 'activity') return instance.recordActivity();
     if (payload?.method === 'recordRequest') {
       const [url, method, ms, status] = payload.args;
       return instance.recordRequest(url, method, ms, status);

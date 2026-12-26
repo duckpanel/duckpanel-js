@@ -12,7 +12,7 @@ send({
     version: app.getVersion(),
     contract: '1.3',
     capabilities: [
-      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
+      'session_start', 'release_on_events', 'screen_on_events', 'groups', 'rage_click', 'dead_click', 'device_info', 'await_flush', 'exceptions', 'storage', 'sync_storage',
       'gzip', 'auto_errors', 'console', 'dev_environment', 'app_version', 'app_start', 'screen_load', 'web_vitals', 'hangs', 'hang_errors', 'previous_run', 'network', 'logs', 'screenshot', 'masking',
     ],
     skips: {
@@ -42,7 +42,7 @@ let page = '/';
 let now = 0;
 let noCapture = false;
 let masking = 'ok';
-const { exposeDuckpanel } = await import('../dist/preload.js');
+const { exposeDuckpanel, frustrationTarget } = await import('../dist/preload.js');
 exposeDuckpanel();
 let client = contextBridge.duckpanel;
 
@@ -87,6 +87,17 @@ async function execute(command) {
       now += command.advance_ms;
       client.checkDue();
       return;
+    case 'click': {
+      const { kind, id, test_id: testId } = command.target;
+      if (command.no_frustration || kind === 'text_field') return;
+      const click = {
+        x: command.x, y: command.y, width: 2000, height: 1000, dead: kind === 'button',
+        target: frustrationTarget({ tag: kind === 'link' ? 'a' : kind, id, testId }),
+      };
+      ipcMain.handler({}, { method: 'click', args: [click] });
+      if (command.then === 'change') ipcMain.handler({}, { method: 'activity', args: [] });
+      return;
+    }
     case 'perf_calls':
       for (const call of command.calls) client.recordRequest(call.url, call.method, call.duration_ms, call.status);
       return;

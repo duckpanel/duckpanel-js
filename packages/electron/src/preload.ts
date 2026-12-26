@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { locationPath, routeName } from '../../internal/route';
+import { watchClicks } from '../../web/src/clicks';
 import { startMeasuring } from '../../web/src/perf';
 import type { Client } from '../../web/src/client';
 import { captureUnhandled, channel, methods, vitalsChannel } from './bridge';
@@ -28,6 +29,15 @@ export function exposeDuckpanel() {
     try {
       const kinds = await ipcRenderer.invoke(channel, { method: 'measuring', args: [] });
       if (!kinds) return;
+      if (kinds.frustration) {
+        const stop = watchClicks({
+          recordClick: click => void invoke('click', click),
+          recordActivity: () => void invoke('activity'),
+        });
+        window.addEventListener('pagehide', event => {
+          if (!event.persisted) stop();
+        });
+      }
       if (kinds.webVitals || kinds.hangs || kinds.screenLoad) {
         let page: string | undefined;
         const values = {};
