@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import { checkGroups } from '../../internal/groups';
 import { MAX_REPORT_FIELD_BYTES } from '../../internal/errors/report';
 import type { Frame } from '../../internal/errors/stack';
+import type { Click } from '../../internal/frustration';
 import { type Crumb, fit, MAX_CRUMBS, truncateBytes, wellFormed } from '../../internal/errors/trail';
 import { release } from 'node:os';
 import { join } from 'node:path';
@@ -108,6 +109,14 @@ function isCrumb(value: unknown): value is Crumb {
     && ['event', 'screen', 'log', 'network', 'custom'].includes(crumb.kind as string);
 }
 
+function validClick(click: unknown): click is Click {
+  const c = click as Partial<Click> | null;
+  return typeof c === 'object' && c !== null
+    && [c.x, c.y, c.width, c.height].every(Number.isFinite)
+    && typeof c.target === 'string' && c.target.length > 0 && [...c.target].length <= 120
+    && typeof c.dead === 'boolean';
+}
+
 let started = false;
 let client: Client | undefined;
 
@@ -154,7 +163,12 @@ export function init(options: InitOptions): Client {
         network: instance.measures('network'),
       };
     }
-    if (payload?.method === 'click') return instance.recordClick(payload.args[0]);
+    if (payload?.method === 'click') {
+      const click = payload.args?.[0];
+      // The renderer is not trusted: only a well-formed click reaches the detector.
+      if (validClick(click)) instance.recordClick(click);
+      return;
+    }
     if (payload?.method === 'activity') return instance.recordActivity();
     if (payload?.method === 'recordRequest') {
       const [url, method, ms, status] = payload.args;

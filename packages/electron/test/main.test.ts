@@ -162,6 +162,22 @@ it.each([undefined, false])('handles renderer clicks and activity with frustrati
   ]);
 });
 
+it('ignores malformed renderer clicks', async () => {
+  vi.useFakeTimers();
+  client = init(options);
+  const invoke = handlers.get('duckpanel:call')!;
+  const click = { x: 20, y: 10, width: 200, height: 100, target: 'button#pay', dead: true };
+  for (const bad of [
+    null, 'click', { ...click, x: NaN }, { ...click, width: Infinity }, { ...click, target: '' },
+    { ...click, target: 7 }, { ...click, target: 'x'.repeat(121) }, { ...click, dead: 'yes' },
+  ]) {
+    invoke({}, { method: 'click', args: [bad] });
+    await vi.advanceTimersByTimeAsync(6000);
+  }
+  await client.flush();
+  expect(batches().flatMap(batch => batch.events).filter(e => e.event === '$frustration')).toEqual([]);
+});
+
 it('forwards the public methods and returns main process answers', async () => {
   bridge();
   const props = { color: 'blue' };
