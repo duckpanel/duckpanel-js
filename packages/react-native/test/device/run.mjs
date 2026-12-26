@@ -26,8 +26,8 @@
  * `shotrect` is iOS only (Android's rects are whole pixels, clipped to the window); `shotsecure` and `shotanim`
  * are Android only.
  *
- * `rageclick` (Android only: `adb shell input tap`; the iOS simulator has no tap tool without extra software) taps a
- * button with testID `pay` five times 150 ms apart, then a text field five times: exactly one rage click, on `#pay`.
+ * `rageclick` taps the `pay` button five times, then a text field five times, expecting one rage click on
+ * `#pay`. Android uses `adb shell input tap` 150 ms apart. iOS uses a UI test with Xcode's XCUITest.
  * Every crash scenario groups the crashed run under `company: acme`; its report must carry that account.
  *
  * The `logs` and `logsearly` scenarios write one line to the OS log from the fixture's native code and one JS `console.log` line,
@@ -47,7 +47,7 @@
  * it started is killed at the end).
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { symlinkSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, symlinkSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -874,6 +874,11 @@ try {
   for (const platform of platforms) {
     run('npx', ['expo', 'prebuild', '--no-install', '--platform', platform], app);
     if (platform === 'ios') {
+      if (!symbols && names.includes('rageclick')) {
+        const ui = join(pkg, 'test/device/ios-ui');
+        cpSync(join(ui, 'TapTests.swift'), join(app, 'ios/TapTests.swift'));
+        appendFileSync(join(app, 'ios/Podfile'), '\n' + readFileSync(join(ui, 'TapTests.rb'), 'utf8'));
+      }
       run('pod', ['install'], join(app, 'ios'));
       const workspace = readdirSync(join(app, 'ios')).find(f => f.endsWith('.xcworkspace'));
       const scheme = workspace.replace('.xcworkspace', '');
@@ -918,21 +923,29 @@ try {
         console.log(`ios ${name}`);
         if (CRASHES[name] && !CRASHES[name].platforms.includes('ios')) { console.log('  skipped: Android only'); continue; }
         if (SHOT_PLATFORMS[name] && !SHOT_PLATFORMS[name].includes('ios')) { console.log('  skipped: Android only'); continue; }
-        if (name === 'rageclick') { console.log('  skipped: Android only (the simulator has no tap tool here)'); continue; }
         launchedAt = events.length;
         target.launchTime = Date.now();
         if (name === 'logtiming') console.log('  uptime at start:', out('uptime', []));
-        const launch = out('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
-        console.log(`  ${launch}`);
-        if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
-        if (CRASHES[name]) await relaunchAfterIosCrash(name, udid, Number(/:\s*(\d+)/.exec(launch)?.[1]));
-        if (name === 'shotwindow') await backgroundWhenReady(udid);
+        if (name === 'rageclick') {
+          await build('xcodebuild', ['-workspace', workspace, '-scheme', 'TapTests', '-configuration', 'Release',
+            '-destination', `id=${udid}`, '-parallel-testing-enabled', 'NO',
+            '-derivedDataPath', join(work, 'DerivedData'), '-quiet', 'test'], join(app, 'ios'));
+          for (const event of launched(name)) {
+            if (event.event === '$frustration') console.log('  $frustration', event.props);
+          }
+        } else {
+          const launch = out('xcrun', ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', name]);
+          console.log(`  ${launch}`);
+          if (SCENARIOS[name] === appStarts || name === 'frames') await returnToApp(name, udid);
+          if (CRASHES[name]) await relaunchAfterIosCrash(name, udid, Number(/:\s*(\d+)/.exec(launch)?.[1]));
+          if (name === 'shotwindow') await backgroundWhenReady(udid);
+        }
         if (!(await waitFor(name))) failed++;
         if (CRASHES[name] && !(await relaunchAgain(name, () => run('xcrun',
           ['simctl', 'launch', '--terminate-running-process', udid, BUNDLE_ID, '-scenario', 'report'])))) failed++;
       }
       // A running app would keep retrying into the next platform's scenarios.
-      run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID]);
+      if (names.at(-1) !== 'rageclick') run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID]);
     } else {
       target.platform = 'android';
       // A release build refuses cleartext HTTP; the capture server is plain HTTP on localhost.
