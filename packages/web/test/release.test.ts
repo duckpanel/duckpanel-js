@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,14 +52,28 @@ test('git values outside and inside a checkout', () => {
   try {
     expect(gitValues(cwd)).toEqual({});
     git('init', '-b', 'main');
-    git('-c', 'user.name=test', '-c', 'user.email=', 'commit', '--allow-empty', '-m', 'init');
+    expect.soft(gitValues(cwd)).toEqual({});
+    const app = join(cwd, 'packages', 'app');
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, 'index.js'), '');
+    git('add', 'packages/app/index.js');
+    git('-c', 'user.name=test', '-c', 'user.email=', 'commit', '-m', 'init');
     const repository = 'git@github.com:acme/app.git';
     git('remote', 'add', 'origin', repository);
-    expect(gitValues(cwd)).toEqual({ commit: git('rev-parse', 'HEAD'), branch: 'main', repository });
+    const values = { commit: git('rev-parse', 'HEAD'), branch: 'main', repository };
+    expect(gitValues(cwd)).toEqual(values);
+    expect(gitValues(app)).toEqual(values);
+
+    const untracked = join(cwd, 'other');
+    mkdirSync(untracked);
+    const sources = gitValues(untracked);
+    expect.soft(sources).toEqual({});
+    const commit = 'a'.repeat(40);
+    expect(releaseSources({}, sources, { GITHUB_SHA: commit })).toEqual({ commit });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
-});
+}, 30_000); // a dozen git processes, slow on a busy machine
 
 const token = 'dp_up_test_token';
 const request = cases.request;

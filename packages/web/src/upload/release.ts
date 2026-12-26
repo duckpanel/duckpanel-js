@@ -48,6 +48,7 @@ export function gitValues(cwd: string): Sources {
       return undefined;
     }
   }
+  if (!git('rev-parse', 'HEAD:./')) return {};
   return {
     commit: git('rev-parse', 'HEAD'),
     branch: git('branch', '--show-current'),
