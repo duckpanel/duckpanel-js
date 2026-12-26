@@ -37,6 +37,9 @@ export function execute(command) {
       handles.set(key, client.context(id, props));
       return key;
     }
+    case 'group': return handle
+      ? handle.group(command.type, command.group_id, props, id)
+      : client.group(id, command.type, command.group_id, props);
     case 'track': return handle
       ? handle.track(event, props, id === undefined ? options : { ...options, distinctId: id })
       : client.track(id, event, props, options);

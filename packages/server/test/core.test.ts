@@ -45,13 +45,13 @@ test('track refuses reserved event names', async () => {
   const client = new ServerClient('k', options);
   client.track('a', '$error');
   expect(console.warn).toHaveBeenCalledWith('duckpanel: use captureError for $error');
-  for (const name of ['$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats']) {
+  for (const name of ['$timing', '$app_start', '$screen_load', '$web_vitals', '$hang', '$frame_stats', '$network_stats', '$group_set']) {
     client.track('a', name);
     expect(console.warn).toHaveBeenLastCalledWith(expect.stringContaining(name));
   }
   client.track('a', 'valid');
   await client.flush();
-  expect(console.warn).toHaveBeenCalledTimes(8);
+  expect(console.warn).toHaveBeenCalledTimes(9);
   expect(batch().events).toMatchObject([{ event: 'valid' }]);
 });
 
@@ -280,4 +280,63 @@ test('keeps full paths in server frames', async () => {
   client.captureError(error);
   await client.flush();
   expect(batch().events[0].props.$frames[0].file).toBe('/app/dist/main.js');
+});
+
+test('release fields reach events, timers and account updates', async () => {
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', 'stamp');
+  const c = new ServerClient('k', { ...options, release: 'explicit', environment: 'stage', updateId: 'u' });
+  c.track('a', 'open');
+  c.time('job', 'a').end();
+  c.group('a', 'company', 'one', { paid: true });
+  await c.flush();
+  expect(batch().events.map((e: any) => e.event)).toEqual(['open', '$timing', '$group_set']);
+  for (const e of batch().events) {
+    expect(e.props).toMatchObject({ $release: 'explicit', $environment: 'stage', $update_id: 'u' });
+  }
+  const stamped = new ServerClient('k', options);
+  stamped.track('a', 'open');
+  stamped.captureError('oops');
+  await stamped.flush();
+  const [event, error] = batch(1).events;
+  expect(event.props.$release).toBe('stamp');
+  expect(event.props).not.toHaveProperty('$environment');
+  expect(error.props).toMatchObject({ $release: 'stamp', $environment: 'production' });
+});
+
+test('reserved properties are stripped at each layer and groups apply to one call', async () => {
+  const c = new ServerClient('k', { ...options, defaultProps: { $groups: { fake: 'id' } } });
+  const h = c.context('a', { $session_start: true });
+  h.track('open', { $utm_source: 'fake' }, { groups: { company: 'one' } });
+  expect(console.warn).toHaveBeenCalledTimes(3);
+  h.track('next');
+  c.track('b', 'invalid', {}, { groups: { Bad: 'id' } });
+  expect(console.warn).toHaveBeenCalledTimes(4);
+  await c.flush();
+  const auto = { $platform: 'server', $runtime: 'unknown' };
+  expect(batch().events.map((e: any) => e.props)).toEqual([{ ...auto, $groups: { company: 'one' } }, auto, auto]);
+});
+
+test('account updates require valid ids and nonempty properties and inherit scope', async () => {
+  const c = new ServerClient('k', { ...options, defaultProps: { base: true }, release: 'v' });
+  const h = c.context('a', { scoped: true, $groups: { fake: 'x' } });
+  c.group('a', 'team', 'one');
+  h.group('team', 'one', {});
+  c.group('a', 'team', '', { x: 1 });
+  h.group('Team', 'one', { x: 1 });
+  h.group('team', 'one', { x: 1 });
+  await c.flush();
+  expect(console.warn).toHaveBeenCalledTimes(3);
+  expect(batch().events).toMatchObject([{ event: '$group_set', distinct_id: 'a', props: {
+    base: true, scoped: true, $release: 'v', $group_type: 'team', $group_id: 'one', $set: { x: 1 },
+  } }]);
+  expect(batch().events[0].props).not.toHaveProperty('$groups');
+});
+
+test('release and groups count toward the property limit', async () => {
+  const c = new ServerClient('k', { ...options, release: 'v' });
+  const props = Object.fromEntries(Array.from({ length: 252 }, (_, i) => [i, i]));
+  c.track('a', 'too wide', props, { groups: { team: 'one' } });
+  c.track('a', 'fits', props);
+  await c.flush();
+  expect(batch().events).toMatchObject([{ event: 'fits' }]);
 });

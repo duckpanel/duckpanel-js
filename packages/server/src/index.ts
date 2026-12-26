@@ -2,7 +2,9 @@ export { DEFAULT_ENDPOINT, resolveEndpoint } from '../../internal/endpoint';
 import { resolveEndpoint } from '../../internal/endpoint';
 import { Delivery, type DeliveryOptions } from './delivery';
 import { eventTtlDays, validTtl, type Ttl } from '../../internal/ttl';
-import { RESERVED_EVENTS, validateEvent } from '../../internal/validate';
+import { releaseProps } from '../../internal/release';
+import { checkGroups, plainObject, validId, validType } from '../../internal/groups';
+import { dropReserved, RESERVED_EVENTS, validateEvent } from '../../internal/validate';
 import { Limiter, limitKey } from '../../internal/errors/limiter';
 import { buildReport, holdToBudget, MAX_REPORT_BYTES, MAX_MESSAGE_BYTES, type BeforeSend } from '../../internal/errors/report';
 import { byteLength, truncateBytes } from '../../internal/errors/trail';
@@ -15,7 +17,7 @@ export interface ServerOptions extends Omit<DeliveryOptions, 'endpoint'> {
   defaultProps?: Props;
   ttl?: Ttl;
   captureErrors?: boolean;
-  environment?: 'production' | 'development';
+  environment?: string;
   release?: string;
   debugId?: string;
   updateId?: string;
@@ -25,12 +27,18 @@ export interface ServerOptions extends Omit<DeliveryOptions, 'endpoint'> {
 }
 export interface Timer { end(props?: Props): void }
 const inertTimer: Timer = { end() {} };
-export interface TrackOptions { time?: number; ttl?: Ttl }
+export interface TrackOptions { groups?: Record<string, string>; time?: number; ttl?: Ttl }
 export interface ErrorOptions { distinctId?: string; context?: Props }
 type Runtime = { name: 'unknown' | 'node' | 'bun' | 'deno' | 'workerd'; version?: string };
 
 function warn(reason: string) {
   console.warn('duckpanel: ' + reason);
+}
+
+function clean(props: Props) {
+  const result = dropReserved(props);
+  if (result.dropped) warn('reserved properties ignored');
+  return result.props;
 }
 
 function additions(name: string | Record<string, number>, by = 1) {
@@ -64,10 +72,14 @@ export class ServerClient {
     if (this.delivery) return warn('client already initialized');
     const endpoint = resolveEndpoint(options.endpoint);
     if (!endpoint) return;
-    this.options = { ...options };
+    const fields = releaseProps(options);
+    this.options = {
+      ...options, defaultProps: clean(options.defaultProps ?? {}),
+      release: fields.$release, environment: fields.$environment, updateId: fields.$update_id,
+    };
     const { name, version } = this.runtime;
     this.delivery = new Delivery(projectKey, { ...options, endpoint });
-    this.auto = { $platform: 'server', $runtime: name };
+    this.auto = { $platform: 'server', $runtime: name, ...fields };
     if (version) this.auto.$runtime_version = version;
     const ttl = validTtl(options.ttl, Date.now());
     if (ttl) this.ttl = { ...ttl };
@@ -76,6 +88,19 @@ export class ServerClient {
 
   track(distinctId: string, event: string, props: Props = {}, options: TrackOptions = {}) {
     this.record(distinctId, event, props, options);
+  }
+
+  group(distinctId: string, type: string, id: string, props?: Props) {
+    this.setGroup(distinctId, type, id, props, {});
+  }
+
+  private setGroup(distinctId: string, type: string, id: string, props: Props | undefined, scope: Props) {
+    if (!this.valid(distinctId)) return;
+    if (!validType(type) || !validId(id) || (props !== undefined && !plainObject(props))) {
+      return warn('invalid group type, id or properties');
+    }
+    if (!props || !Object.keys(props).length) return;
+    this.queue(distinctId, '$group_set', { $group_type: type, $group_id: id, $set: props }, {}, scope);
   }
 
   time(name: string, distinctId: string): Timer {
@@ -133,11 +158,13 @@ export class ServerClient {
   }
 
   context(distinctId: string, props: Props = {}) {
-    const scope = { ...props };
+    const scope = clean(props);
     const track = (event: string, values: Props = {}, opts: TrackOptions & { distinctId?: string } = {}) =>
       this.record('distinctId' in opts ? opts.distinctId : distinctId, event, values, opts, scope);
     return {
       track,
+      group: (type: string, account: string, values?: Props, id = distinctId) =>
+        this.setGroup(id, type, account, values, scope),
       time: (name: string, id = distinctId) => this.time(name, id),
       setUserProperties: (values: Props, id = distinctId) => track('$set', { $set: values }, { distinctId: id }),
       setOnce: (values: Props, id = distinctId) => track('$set_once', { $set_once: values }, { distinctId: id }),
@@ -158,7 +185,7 @@ export class ServerClient {
 
   private merge(scope: Props, values: Props) {
     const props: Props = { ...this.options.defaultProps, ...this.auto, ...scope, ...values };
-    for (const key of ['$session_id', '$os', '$os_version', '$locale', '$screen', '$device_model', '$browser']) {
+    for (const key of ['$screen_name', '$session_id', '$os', '$os_version', '$locale', '$screen', '$device_model', '$browser']) {
       delete props[key];
     }
     return props;
@@ -169,8 +196,17 @@ export class ServerClient {
     if (RESERVED_EVENTS.includes(event)) {
       return warn(event === '$error' ? 'use captureError for $error' : `${event} is reserved, ignored`);
     }
+    this.queue(id, event, values, opts, scope);
+  }
+
+  private queue(id: string, event: string, values: Props, opts: TrackOptions, scope: Props) {
     try {
-      const props = JSON.parse(JSON.stringify(this.merge(scope, values)));
+      const merged = this.merge(scope, clean(values));
+      if (opts.groups !== undefined) {
+        if (checkGroups(opts.groups)) merged.$groups = opts.groups;
+        else warn('invalid groups ignored');
+      }
+      const props = JSON.parse(JSON.stringify(merged));
       if (!props || typeof props !== 'object' || Array.isArray(props)) return warn('invalid event properties');
       const reason = validateEvent(event, props);
       if (reason) return warn(reason);
