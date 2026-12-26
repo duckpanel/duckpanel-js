@@ -38,7 +38,7 @@ function install() {
   if (key) {
     init({
       key, endpoint, appVersion, release,
-      environment,
+      environment: environment || undefined,
       optOutByDefault: optOutByDefault === 'true',
       ttl: ttlDays === undefined ? undefined : { days: Number(ttlDays) },
     });

@@ -505,3 +505,19 @@ it('module calls warn once per method without a client and forward while active'
     warn.mockRestore();
   }
 });
+
+it.each([
+  ['chosen', 'built', 'chosen'],
+  [undefined, 'built', 'built'],
+  [undefined, undefined, '1.4.2 (42)'],
+] as const)('resolves release %s with stamp %s in production', async (release, stamp, expected) => {
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', stamp);
+  const calls = installFetch(() => ({ ok: true, status: 200 }));
+  const client = init({ key: KEY, endpoint: ENDPOINT, release, environment: 'production' });
+  client.track('open');
+  await client.flush();
+  client.destroy();
+  const props = sentEvents(calls).find(event => event.event === 'open')!.props;
+  expect(props).toMatchObject({ $release: expected });
+  expect(props).not.toHaveProperty('$environment');
+});

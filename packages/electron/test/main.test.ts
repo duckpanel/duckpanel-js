@@ -938,3 +938,17 @@ it('forwards a log to the queued error', async () => {
   client.destroy();
   expect(batches()[0].events[0].props).toMatchObject({ $attachments: [{ id: 'log', kind: 'log', bytes: 12 }] });
 });
+
+it.each([
+  ['chosen', 'built', 'chosen'],
+  [undefined, 'built', 'built'],
+  [undefined, undefined, undefined],
+] as const)('resolves release %s with stamp %s in production', async (release, stamp, expected) => {
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', stamp);
+  client = init({ ...options, release, environment: 'production' });
+  client.track('open');
+  await client.flush();
+  const props = events()[0]!.props;
+  expect(props.$release).toBe(expected);
+  expect(props).not.toHaveProperty('$environment');
+});

@@ -162,3 +162,8 @@ it('keeps the gzipped script below 20 KB', () => {
   writeSync(1, `duckpanel.min.js gzip: ${bytes} bytes\n`);
   expect(bytes).toBeLessThan(20_000);
 });
+
+it('treats an empty data-environment as absent', () => {
+  f.load({ ...tag, environment: '' });
+  expect(f.warn).not.toHaveBeenCalled();
+});

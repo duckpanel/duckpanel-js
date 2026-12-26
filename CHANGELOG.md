@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Notable React Native change** — The default release format changed from `1.2.3+45` to `1.2.3 (45)`. Use `release` to override it and `updateId` to specify an over-the-air update.
+- Web, React Native and Electron now declare `release_on_events`. Every event includes `$release` and `$update_id` when known. The `environment` option accepts any nonempty string. Events include `$environment` outside production, and error reports also include it in production.
+- The Vite plugin’s `release` option stamps the build with a release identifier. The SDK’s `release` option takes precedence.
+
 - React Native can now attach screenshots with `attachScreenshot: true`. Masking is on by default. Use `DuckpanelMask`, `DuckpanelUnmask` and `DuckpanelNoCapture` to control what appears. The new conformance capabilities are `screenshot` and `masking`.
 - React Native now merges the app’s native logs with JavaScript console lines when `attachLogs: true`. If the native read fails or times out, the report still includes available console lines.
 - React Native on iOS now reuses recent system logs in memory so early reports are more likely to include native lines.

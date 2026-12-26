@@ -180,10 +180,11 @@ test('super props bigger than the wire leave the report without them', async () 
 });
 
 test.each([
-  ['chosen', 'staging', 'chosen'],
-  [undefined, 'production', 'built'],
-] as const)('resolves release %s once across events and reports', async (release, environment, expected) => {
-  vi.stubGlobal('__DUCKPANEL_RELEASE__', 'built');
+  ['chosen', 'built', 'staging', 'chosen'],
+  [undefined, 'built', 'production', 'built'],
+  [undefined, undefined, 'production', undefined],
+] as const)('resolves release %s once across events and reports', async (release, stamp, environment, expected) => {
+  vi.stubGlobal('__DUCKPANEL_RELEASE__', stamp);
   const fetchMock = vi.fn().mockResolvedValue({ status: 200 });
   vi.stubGlobal('fetch', fetchMock);
   const storage = memoryStorage();
