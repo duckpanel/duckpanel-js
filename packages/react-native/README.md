@@ -23,6 +23,36 @@ duckpanel.track('App opened')
 
 With just the project key, the SDK sends events to `https://ingest.duckpanel.io`.
 
+## Accounts
+
+Call `duckpanel.group('company', 'acme', { tier: 'pro' })` to remember an account and update its properties. With `group(type, id, properties?)`, omitting properties or passing `{}` only remembers the ID. Nonempty properties queue a `$group_set` with the updated `$groups` map. A refused update leaves saved accounts unchanged.
+
+Use up to five account types matching `^[a-z0-9_]{1,40}$`. Each ID must be a nonempty string of at most 255 Unicode characters. Invalid `group` calls warn and send nothing. Pass `null` or `undefined` as the ID to forget a type silently. Accounts persist across sessions until replaced, removed or cleared by `reset()`. Opt-out keeps saved accounts and ignores new `group` calls.
+
+## Event context
+
+Tracked events, identity and profile updates, account updates and errors carry `$groups` and the current `$screen_name` when available. Use `screen(name)` to set the screen. Performance and frustration events omit `$groups`. Error capture has no separate groups option.
+
+The first event queued in a session gets `$session_start: true`. Summary events are exempt. SDK fields count toward the size and 255-property limits. A rejected event leaves the marker for the next eligible event.
+
+Recovered reports use the previous run’s saved accounts and release. They never mark the new session.
+
+The SDK warns and drops app-supplied event properties named `$session_start`, `$groups`, `$referrer_host`, `$utm_source`, `$utm_medium`, `$utm_campaign`, `$utm_term` or `$utm_content`. It refuses `track("$group_set")` and `track("$frustration")`.
+
+## Releases and environments
+
+The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation. Without either, the default changed from `1.2.3+45` to `1.2.3 (45)` (`<version> (<build>)`). Set `updateId` to override the Expo update ID. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
+
+Set `environment` to any nonempty string, such as `staging`. The default is `development` when `__DEV__` is true and `production` otherwise. Production events omit `$environment`, though error reports retain the environment. The SDK warns and shortens release and environment values over 1 KiB of UTF-8.
+
+## Frustration events
+
+Automatic detection is on by default. Set `frustration: false` at initialisation to disable it. Opt-out stops detection and clears pending clicks. Performance sampling has no effect. The SDK limits `$frustration` to 10 events per session and one per `$target` every five seconds.
+
+Native iOS and Android builds report `rage_click` for three or more nearby taps at most one second apart. Expo Go has no native tap observer. There is no dead-click detection.
+
+Text inputs are excluded. Wrap a region in `DuckpanelNoFrustration` or set `nativeID="duckpanel-no-frustration"` on its enclosing view to skip it. The `$target` contains the native view class and optionally `#testID` from the nearest view with a `testID` matching `^[A-Za-z][A-Za-z_-]{0,39}$`. It never includes displayed text or input values.
+
 ## Expo source maps
 
 In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_URL` and `DUCKPANEL_UPLOAD_TOKEN` set.
@@ -99,7 +129,7 @@ Masking is on by default. The SDK covers text, text fields, images and web views
 
 Masking errs on the side of covering unknown leaves. Even small invisible views can appear as extra black blocks.
 
-The package exports three components that simply set a reserved `nativeID` on a React Native `View`. You can also set these IDs directly.
+For screenshots, the package exports three components that simply set a reserved `nativeID` on a React Native `View`. You can also set these IDs directly.
 
 | Component | Reserved `nativeID` | Effect |
 | --- | --- | --- |

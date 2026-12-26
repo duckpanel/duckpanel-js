@@ -64,7 +64,7 @@ import type { init } from '@duckpanel/electron/main'
 
 type RendererClient = Pick<ReturnType<typeof init>,
   | 'screen' | 'time' | 'timeEnd'
-  | 'track' | 'identify' | 'register' | 'setUserProperties'
+  | 'track' | 'identify' | 'group' | 'register' | 'setUserProperties'
   | 'setUserPropertiesOnce' | 'incrementUserProperty' | 'reset'
   | 'optIn' | 'optOut' | 'flush' | 'captureError'
 > & {
@@ -78,6 +78,38 @@ declare global {
   }
 }
 ```
+
+## Accounts
+
+Call `window.duckpanel.group('company', 'acme', { tier: 'pro' })` to remember an account and update its properties. With `group(type, id, properties?)`, omitting properties or passing `{}` only remembers the ID. Nonempty properties queue a `$group_set` with the updated `$groups` map. A refused update leaves saved accounts unchanged.
+
+Use up to five account types matching `^[a-z0-9_]{1,40}$`. Each ID must be a nonempty string of at most 255 Unicode characters. Invalid `group` calls warn and send nothing. Pass `null` or `undefined` as the ID to forget a type silently. Accounts persist across sessions until replaced, removed or cleared by `reset()`. Opt-out keeps saved accounts and ignores new `group` calls.
+
+## Event context
+
+Tracked events, identity and profile updates, account updates and errors carry `$groups` and the current `$screen_name` when available. Use `screen(name)` to set the screen. Performance and frustration events omit `$groups`. Error capture has no separate groups option.
+
+The first event queued in a session gets `$session_start: true`. Summary events are exempt. SDK fields count toward the size and 255-property limits. A rejected event leaves the marker for the next eligible event.
+
+Recovered reports use the previous run’s saved accounts and release. They never mark the new session.
+
+The SDK warns and drops app-supplied event properties named `$session_start`, `$groups`, `$referrer_host`, `$utm_source`, `$utm_medium`, `$utm_campaign`, `$utm_term` or `$utm_content`. It refuses `track("$group_set")` and `track("$frustration")`.
+
+## Releases and environments
+
+The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation in the main process. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
+
+Set `environment` to any nonempty string, such as `staging`. The default is `development` in unpackaged apps and `production` otherwise. Production events omit `$environment`, though error reports retain the environment. The SDK warns and shortens release and environment values over 1 KiB of UTF-8.
+
+## Frustration events
+
+Automatic detection is on by default. Set `frustration: false` at initialisation to disable it. Opt-out stops detection and clears pending clicks. Performance sampling has no effect. The SDK limits `$frustration` to 10 events per session and one per `$target` every five seconds.
+
+Three or more clicks within 30 pixels of the first and at most one second apart produce one `rage_click`. An eligible control that shows no response (such as a DOM change, navigation, request, focus change, scroll or selection change) can produce a `dead_click` instead. Links with an href, form inputs, labels, canvases and iframes are exempt from dead clicks.
+
+Add `data-dp-no-frustration` to exclude an element and its descendants. The SDK skips text fields, editable content, modified clicks, multi-touch and clicks inside a selection.
+
+The structural `$target` can look like `button[role=button]#pay[data-dp-name=checkout]`. The role must contain only lowercase letters. The optional `id`, `data-dp-name` and fallback `data-testid` must each match `^[A-Za-z][A-Za-z_-]{0,39}$`. Targets are limited to 120 characters and never include text, CSS classes, hrefs or input values.
 
 ## Screens
 

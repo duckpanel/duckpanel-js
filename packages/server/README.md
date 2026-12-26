@@ -87,6 +87,31 @@ request.increment('checkouts')
 
 For `captureError(error, { distinctId, context })`, the report's `distinct_id` comes from an explicit valid `distinctId` on the call, then the context handle's ID, then the fixed literal `$server`. For example, `request.captureError(error)` uses `userId` and `client.captureError(error)` uses `$server`. An explicitly empty or non-string ID warns and drops the report, even on a handle. The optional `context` object adds details to the report.
 
+## Accounts
+
+The server remembers no accounts. Pass `{ groups }` to each `track` call that needs `$groups`. Use `client.group(distinctId, type, id, properties)` to update an account. A context handle supplies the distinct ID for both methods.
+
+```js
+client.group(userId, 'company', 'acme', { tier: 'pro' })
+client.track(userId, 'Order placed', {}, { groups: { company: 'acme' } })
+
+// Alternatively, use the request handle above.
+request.group('company', 'acme', { tier: 'pro' })
+request.track('Order placed', {}, { groups: { company: 'acme' } })
+```
+
+Use up to five account types matching `^[a-z0-9_]{1,40}$`. Each ID must be a nonempty string of at most 255 Unicode characters. Invalid `group` calls warn and send nothing. Invalid `groups` options warn and the event goes through without the map. Error capture has no `groups` option.
+
+Without properties or with `{}`, `group` sends nothing. Otherwise it queues `$group_set` with default, context and release properties, without `$groups`.
+
+The SDK warns and drops app-supplied event properties named `$session_start`, `$groups`, `$referrer_host`, `$utm_source`, `$utm_medium`, `$utm_campaign`, `$utm_term` or `$utm_content`. The SDK refuses `$group_set` as a custom event.
+
+## Releases and environments
+
+The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation. Set `updateId` to identify an update. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
+
+Set `environment` to any nonempty string, such as `staging`. The default is `production`. Production events omit `$environment`, though error reports retain the environment. The SDK warns and shortens release and environment values over 1 KiB of UTF-8.
+
 ## Timings
 
 Start a timer with `client.time(name, distinctId)`. On a request handle, `request.time(name)` uses the bound ID.

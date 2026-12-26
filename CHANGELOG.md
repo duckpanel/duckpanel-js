@@ -3,8 +3,13 @@
 ## Unreleased
 
 - **Notable React Native change** — The default release format changed from `1.2.3+45` to `1.2.3 (45)`. Use `release` to override it and `updateId` to specify an over-the-air update.
-- Web, React Native and Electron now declare `release_on_events`. Every event includes `$release` and `$update_id` when known. The `environment` option accepts any nonempty string. Events include `$environment` outside production, and error reports also include it in production.
+- Web, React Native, Electron and server now declare `release_on_events`. Every event includes `$release` and `$update_id` when known. The `environment` option accepts any nonempty string. Events include `$environment` outside production, and error reports also include it in production.
 - The Vite plugin’s `release` option stamps the build with a release identifier. The SDK’s `release` option takes precedence.
+- Localhost pages and unpackaged Electron apps now send `$environment: development` on every event by default.
+- Device SDKs mark the first queued event of each session with `$session_start: true` and include the current `$screen_name` on tracked events. Web adds the external `$referrer_host` and campaign tags on that first event only.
+- Use `group(type, id, properties?)` to remember accounts in `$groups` on devices. The server SDK adds the `groups` capability with `group(distinctId, type, id, properties)` and per-event `track(..., { groups })`.
+- The SDKs now warn and drop app-supplied `$session_start`, `$groups`, `$referrer_host` and the five standard `$utm_*` campaign properties. Rename custom properties such as `$utm_source` to keep your own values. All SDKs refuse `track("$group_set")`. Device SDKs also refuse `track("$frustration")`.
+- Automatic `$frustration` events report rage clicks on web, Electron and native React Native builds, plus dead clicks on web and Electron. Targets describe structure only. Set `frustration: false` to disable collection or exclude regions with `data-dp-no-frustration` or `DuckpanelNoFrustration`.
 
 - React Native can now attach screenshots with `attachScreenshot: true`. Masking is on by default. Use `DuckpanelMask`, `DuckpanelUnmask` and `DuckpanelNoCapture` to control what appears. The new conformance capabilities are `screenshot` and `masking`.
 - React Native now merges the app’s native logs with JavaScript console lines when `attachLogs: true`. If the native read fails or times out, the report still includes available console lines.
