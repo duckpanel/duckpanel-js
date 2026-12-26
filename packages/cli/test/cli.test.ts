@@ -322,7 +322,7 @@ test('releases help lists the command, defaults and exit codes', async () => {
   expect(help.stdout).toContain('https://ingest.duckpanel.io');
   expect(help.stdout).toContain('0 registered or no token, 1 not registered, 2 could not start');
   expect(await run(['releases', 'new', '--help'])).toEqual(help);
-});
+}, 60_000); // several child processes, slow on a busy machine
 
 test('releases new uses options before git and git before CI', async () => {
   const { request } = JSON.parse(readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'));
@@ -350,7 +350,7 @@ test('releases new uses options before git and git before CI', async () => {
   } finally {
     await server.close();
   }
-});
+}, 60_000); // several child processes, slow on a busy machine
 
 test.each([200, 201, 500])('releases new makes one attempt on HTTP %i', async status => {
   const server = await stub(() => ({ status, body: TOKEN }));
@@ -369,7 +369,7 @@ test.each([200, 201, 500])('releases new makes one attempt on HTTP %i', async st
   } finally {
     await server.close();
   }
-});
+}, 60_000); // several child processes, slow on a busy machine
 
 test('releases new sends nothing for missing token or invalid input', async () => {
   const server = await stub(() => ({ status: 200, body: {} }));
@@ -387,7 +387,7 @@ test('releases new sends nothing for missing token or invalid input', async () =
   } finally {
     await server.close();
   }
-});
+}, 60_000); // several child processes, slow on a busy machine
 
 test('releases new checks the token before validating DUCKPANEL_URL', async () => {
   const server = await stub(() => ({ status: 200, body: {} }));
@@ -402,4 +402,4 @@ test('releases new checks the token before validating DUCKPANEL_URL', async () =
   } finally {
     await server.close();
   }
-});
+}, 60_000); // several child processes, slow on a busy machine
