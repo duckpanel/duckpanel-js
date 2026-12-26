@@ -117,3 +117,23 @@ test('iOS skips disabled/debug builds and tolerates missing credentials, CLI and
   expect(upload({})).toMatch(/^duckpanel: .*CLI unavailable\n$/);
   expect(upload({}, 'npx() { echo "$@"; return 1; }')).toContain('--no-install duckpanel symbols upload .');
 });
+
+test('prebuild registers each Android release independently of symbol uploads', () => {
+  const modResults = { language: 'groovy', contents: 'android { }\n' };
+  withDuckpanel(withDuckpanel({ modResults }));
+  const { contents } = modResults;
+  expect(contents.match(/registerDuckpanelRelease/g)).toHaveLength(1);
+  expect(contents.match(/duckpanel: skipping release and symbols \(no upload token\)/g)).toHaveLength(1);
+  expect(contents).not.toMatch(/debug|--update-id|update_id/i);
+  const [registration, symbols] = contents.split('def uploadDuckpanelSymbols');
+  expect(symbols).toContain('DUCKPANEL_UPLOAD_SYMBOLS');
+  expect(symbols).not.toContain('no upload token');
+  expect(registration).not.toContain('DUCKPANEL_UPLOAD_SYMBOLS');
+  for (const text of ['androidComponents.onVariants(androidComponents.selector().withBuildType("release"))',
+    'assemble${suffix}', 'bundle${suffix}', 'finalizedBy(registerRelease)', 'rootDir.parentFile',
+    "'npx', '--no-install', 'duckpanel', 'releases', 'new'", "['--', name]",
+    '${versionName} (${versionCode})', 'redirectErrorStream(true)', 'duckpanel releases new:',
+    'duckpanel: no app version, so no release was registered', 'duckpanel: release not registered (CLI unavailable)'])
+    expect(registration).toContain(text);
+  expect(registration).toMatch(/if \(System.getenv\("DUCKPANEL_RELEASE"\)\) \{\s*register\(\[\]\)/);
+});
