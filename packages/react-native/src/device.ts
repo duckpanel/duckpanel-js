@@ -29,7 +29,8 @@ export function deviceProps(): DeviceProps {
   // client, where the native version is not set.
   const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? undefined;
   const build = Application.nativeBuildVersion ?? undefined;
-  const updateId = updatesModule<{ updateId?: string }>()?.updateId;
+  const updates = updatesModule<{ updateId?: string; isEmbeddedLaunch?: boolean }>();
+  const updateId = updates?.isEmbeddedLaunch === true ? undefined : updates?.updateId;
 
   const props: DeviceProps = {
     $platform: Platform.OS,
