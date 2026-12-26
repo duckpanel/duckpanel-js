@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test, vi } from 'vitest';
+import { DEFAULT_URL } from '../src/upload/release';
 import { projectUrl, runUpload } from '../src/upload/index';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -180,6 +181,7 @@ test('upload sends gzip PUT with bearer', async () => {
   try {
     const result = await run(scratch(), ['dist', '--url', server.url + '/prefix///'], { DUCKPANEL_UPLOAD_TOKEN: TOKEN });
 
+    expect(result.stdout).not.toMatch(/registered|init/);
     expect(server.requests).toHaveLength(1);
     const [request] = server.requests;
     expect(request?.method).toBe('PUT');
@@ -298,7 +300,7 @@ test('upload --eas without a token exits 0 and sends nothing', async () => {
 test('upload picks the default address only after app.json', () => {
   const root = scratch();
   const url = 'http://127.0.0.1:1';
-  expect(projectUrl({ eas: false }, root, {})).toBe('https://ingest.duckpanel.io');
+  expect(projectUrl({ eas: false }, root, {})).toBe(DEFAULT_URL);
   writeFileSync(join(root, 'app.json'), JSON.stringify({
     expo: { plugins: [['@duckpanel/react-native', { url }]] },
   }));
@@ -671,7 +673,7 @@ test('upload [dir] with an unreadable folder exits 2 with one line', async () =>
   }
 });
 
-test('upload --build uploads each chunk with its file name', async () => {
+test.each([undefined, 5, ''])('upload --build uploads each chunk without a usable release (%j)', async release => {
   // What a Vite build leaves behind (the plugin's own task writes this file): one debug id for
   // the build, and one map per chunk, each named after the chunk a browser frame will name.
   const maps = scratch('dist-maps');
@@ -681,6 +683,7 @@ test('upload --build uploads each chunk with its file name', async () => {
     join(maps, 'web-build.json'),
     JSON.stringify({
       debugId: ID_A,
+      release,
       files: [
         { file: 'index-a1.js', map: 'index-a1.js.map' },
         { file: 'lazy-b2.js', map: 'lazy-b2.js.map' },
@@ -694,6 +697,7 @@ test('upload --build uploads each chunk with its file name', async () => {
       DUCKPANEL_UPLOAD_TOKEN: TOKEN,
     });
 
+    expect(result.stdout).not.toMatch(/registered|init/);
     // Both maps carry the build's one debug id, and each names its own chunk.
     expect(server.requests.map((request) => request.url).sort()).toEqual([
       `/v1/sourcemaps/${ID_A}?file=index-a1.js`,
@@ -857,7 +861,7 @@ test.each([
   const files = ['a.js', 'b.js'].map(file => ({ file, map: file + '.map' }));
   const name = long ? TOKEN + 'x'.repeat(201) : release;
   writeFileSync(join(scratch(), 'web-build.json'), JSON.stringify({
-    debugId: ID_A, files, release: name, commit, branch, repository,
+    debugId: ID_A, files, release: query ? undefined : name, commit, branch, repository,
   }));
   for (const file of files) writeFileSync(join(scratch(), file.map), mapText());
   const server = await stub(({ url }) => ({
@@ -866,8 +870,9 @@ test.each([
   }));
   try {
     const result = await run(scratch(), ['--build', '.', '--url', server.url + (query ?? '')], {
-      DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN, ...(query && { DUCKPANEL_RELEASE: name }),
     });
+    expect(result.stdout).not.toContain('init');
     expect(result.status).toBe(mapFails ? 1 : 0);
     expect(result.stdout + result.stderr).not.toContain(TOKEN);
     expect(server.requests.map(r => r.url)).toEqual([
@@ -895,6 +900,8 @@ test.each([
 });
 
 test.each([
+  { args: ['--release', ''], env: '', expected: 'build', recorded: 'build' },
+  { args: [], env: '', expected: 'build', recorded: 'build' },
   { args: ['--release', 'option'], env: 'env', expected: 'option', recorded: 'build' },
   { args: [], env: 'env', expected: 'env', recorded: 'build' },
   { args: [], env: 'build', expected: 'build', recorded: 'build' },
@@ -942,7 +949,10 @@ test.each([true, false])('upload registers the directory release with checkout=%
     expect(result.status).toBe(0);
     expect(server.requests.map(r => r.url)).toEqual(['/v1/releases/mobile', `/v1/sourcemaps/${ID_A}`]);
     expect(JSON.parse(server.requests[0]!.body.toString()).commit).toBe(commit);
-    expect(result.stdout.match(/pass the same release to init/g)).toHaveLength(1);
+    const hint = 'duckpanel-upload-sourcemaps: the app must pass the same release to init for the registration to match';
+    const lines = result.stdout.split('\n');
+    expect(lines.filter(line => line.includes('init'))).toEqual(checkout ? [hint] : []);
+    if (checkout) expect(lines.slice(0, 2)).toEqual(['duckpanel-upload-sourcemaps: registered release mobile', hint]);
     expect(result.stderr).toBe(checkout ? '' : 'duckpanel-upload-sourcemaps: release mobile not registered: HTTP 500\n');
   } finally {
     await server.close();
@@ -953,4 +963,42 @@ test('upload requires a value after --release', async () => {
   const result = await run(scratch(), ['--url', 'http://127.0.0.1:1', '--release']);
   expect(result.status).toBe(2);
   expect(result.stderr).toContain('--release needs a value');
+});
+
+test('upload refuses --url as a release value', async () => {
+  const server = await stub();
+  try {
+    const result = await run(scratch(), ['--release', '--url', server.url], {
+      DUCKPANEL_URL: server.url, DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+    });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--release needs a value');
+    expect(server.requests).toEqual([]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('upload registers before reporting an empty directory', async () => {
+  const events: string[] = [];
+  const server = await stub(({ url }) => {
+    events.push(url);
+    return { status: 201, body: {} };
+  });
+  const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+    events.push(String(chunk));
+    return true;
+  });
+  const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  try {
+    const status = await runUpload([scratch('dist'), '--release', 'mobile', '--url', server.url], {
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+    });
+    expect(status).toBe(2);
+    expect(events).toEqual(['/v1/releases/mobile', expect.stringContaining('no *.map')]);
+  } finally {
+    stdout.mockRestore();
+    stderr.mockRestore();
+    await server.close();
+  }
 });

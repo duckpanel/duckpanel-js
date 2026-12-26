@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { networkReason, URL_ENV } from './index';
 
+export const DEFAULT_URL = 'https://ingest.duckpanel.io';
+
 export function releasePath(name: string): string {
   return '/v1/releases/' + encodeURIComponent(name).replace(/[!'()*]/g,
     c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -92,7 +94,7 @@ export function releaseBase(address: string): string | null {
 }
 
 export function releaseAddress(option: string | undefined, env: NodeJS.ProcessEnv) {
-  return releaseBase(option || env[URL_ENV] || 'https://ingest.duckpanel.io');
+  return releaseBase(option || env[URL_ENV] || DEFAULT_URL);
 }
 
 export async function registerRelease({ address, token, release, values, timeoutMs = 10_000 }: {

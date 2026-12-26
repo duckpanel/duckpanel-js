@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import {
-  branchVariables, commitVariables, gitValues, registerRelease, releaseAddress, releaseBase,
+  DEFAULT_URL, branchVariables, commitVariables, gitValues, registerRelease, releaseAddress, releaseBase,
   releaseBody, releasePath, releaseSources, repositoryUrl, validRelease, webRelease,
 } from '../src/upload/release';
 
@@ -43,7 +43,7 @@ test('address validation and selection', () => {
   const env = { DUCKPANEL_URL: 'https://example.com/env/' };
   expect(releaseAddress('https://example.com/app/', env)).toBe('https://example.com/app');
   expect(releaseAddress('', env)).toBe('https://example.com/env');
-  expect(releaseAddress('', {})).toBe('https://ingest.duckpanel.io');
+  expect(releaseAddress('', {})).toBe(DEFAULT_URL);
 });
 
 test('git values outside and inside a checkout', () => {

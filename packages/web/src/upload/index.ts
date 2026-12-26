@@ -44,7 +44,7 @@ import { readFileSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { flatten, Refused, type SourceMapShape } from './flatten';
-import { gitValues, registerRelease, releaseSources } from './release';
+import { DEFAULT_URL, gitValues, registerRelease, releaseSources } from './release';
 
 export { Refused };
 export const TOKEN_ENV = 'DUCKPANEL_UPLOAD_TOKEN';
@@ -54,8 +54,7 @@ const EAS_PLATFORM_ENV = 'EAS_BUILD_PLATFORM';
 const PLUGIN_NAME = '@duckpanel/react-native';
 /** What a bundler's plugin leaves beside the maps it kept out of the output folder. */
 const BUILD_FILE = 'web-build.json';
-const USAGE = '[dir] [--eas] [--url U] [--release R] or --build <mapsDir> [--url U] [--release R]' +
-  ' (release defaults to DUCKPANEL_RELEASE, address to DUCKPANEL_URL, app.json or https://ingest.duckpanel.io)';
+const USAGE = '[dir] [--eas] [--url U] [--release R] or --build <mapsDir> [--url U] [--release R]';
 
 /** Where a release build leaves its map, per platform (see the React Native `app.plugin.js`). */
 const EAS_MAPS = {
@@ -165,7 +164,7 @@ export function projectUrl(args: Args, root: string, env: NodeJS.ProcessEnv): st
       // No app.json there, or not JSON: the next source has to answer.
     }
   }
-  return 'https://ingest.duckpanel.io';
+  return DEFAULT_URL;
 }
 
 /**
@@ -432,11 +431,14 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, name: string): Promis
     }, gitValues(args.eas ? root : process.cwd()), env);
     const result = await registerRelease({ address: url, token, release, values });
     const label = release.replaceAll(token, '').replace(/[\r\n]+/g, ' ');
-    if (release !== bundle?.build.release) {
-      said(`${name}: the app must pass the same release to init for the registration to match`);
+    if (result.registered) {
+      said(`${name}: registered release ${label}`);
+      if (release !== bundle?.build.release) {
+        said(`${name}: the app must pass the same release to init for the registration to match`);
+      }
+    } else {
+      complained(`${name}: release ${label} not registered: ${result.reason}`);
     }
-    if (result.registered) said(`${name}: registered release ${label}`);
-    else complained(`${name}: release ${label} not registered: ${result.reason}`);
   }
   if (maps.length === 0) {
     throw new Refused(args.eas ? 'nothing to upload' : `no *.map under ${root}`);
