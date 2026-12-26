@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test } from 'vitest';
+import { releaseAddress } from '../../web/src/upload/release';
 
 const built = fileURLToPath(new URL('../dist/duckpanel.js', import.meta.url));
 
@@ -311,6 +312,7 @@ test('IL2CPP help describes the map, skipped files and busy wait', async () => {
 });
 
 test('releases help lists the command, defaults and exit codes', async () => {
+  expect(releaseAddress(undefined, {})).toBe('https://ingest.duckpanel.io');
   expect((await run(['--help'])).stdout).toContain('releases new');
   const invalid = await run(['releases', TOKEN], { DUCKPANEL_UPLOAD_TOKEN: TOKEN });
   expect(invalid.status).toBe(2);
@@ -336,7 +338,7 @@ test('releases new uses options before git and git before CI', async () => {
     const result = await run(['releases', 'new', '1.2.0+9fceb02', '--commit', request.body.commit,
       '--branch', 'main', '--repository', request.body.repository, '--update-id', 'update-1',
       '--url', server.url], { ...env, DUCKPANEL_URL: server.url + '/ignored' }, cwd);
-    expect(result).toEqual({ status: 0, stdout: 'duckpanel releases new: registered\n', stderr: '' });
+    expect(result).toEqual({ status: 0, stdout: 'duckpanel releases new: registered 1.2.0+9fceb02\n', stderr: '' });
     expect(server.requests[0]).toMatchObject({ method: request.method, url: request.path,
       headers: { ...request.headers, authorization: 'Bearer ' + TOKEN } });
     expect(JSON.parse(server.requests[0]!.body.toString())).toEqual(request.body);
@@ -350,17 +352,20 @@ test('releases new uses options before git and git before CI', async () => {
   }
 });
 
-test.each([200, 500])('releases new makes one attempt on HTTP %i', async status => {
+test.each([200, 201, 500])('releases new makes one attempt on HTTP %i', async status => {
   const server = await stub(() => ({ status, body: TOKEN }));
   try {
     const result = await run(['releases', 'new', TOKEN], {
-      DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_URL: server.url, CI_COMMIT_BRANCH: 'ci',
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_URL: server.url, GITHUB_SHA: 'A'.repeat(40),
+      GITHUB_HEAD_REF: 'ci', GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'acme/app',
     }, scratch());
-    expect(result).toEqual(status === 200
-      ? { status: 0, stdout: 'duckpanel releases new: registered\n', stderr: '' }
+    expect(result).toEqual(status !== 500
+      ? { status: 0, stdout: 'duckpanel releases new: registered [redacted]\n', stderr: '' }
       : { status: 1, stdout: '', stderr: 'duckpanel releases new: registration failed: HTTP 500\n' });
     expect(server.requests).toHaveLength(1);
-    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual({ branch: 'ci' });
+    expect(JSON.parse(server.requests[0]!.body.toString())).toEqual({
+      commit: 'a'.repeat(40), branch: 'ci', repository: 'https://github.com/acme/app',
+    });
   } finally {
     await server.close();
   }
@@ -378,6 +383,21 @@ test('releases new sends nothing for missing token or invalid input', async () =
       ['app', '--branch'], ['app', '--commit', '--branch', 'main']]) {
       expect(await invoke(args)).toEqual({ status: 2, stdout: '', stderr: expect.stringMatching(/^duckpanel releases new: [^\n]+\n$/) });
     }
+    expect(server.requests).toHaveLength(0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('releases new checks the token before validating DUCKPANEL_URL', async () => {
+  const server = await stub(() => ({ status: 200, body: {} }));
+  try {
+    const invoke = (token: string) => run(['releases', 'new', 'app'],
+      { DUCKPANEL_URL: server.url + '?x', DUCKPANEL_UPLOAD_TOKEN: token }, scratch());
+    expect(await invoke(TOKEN)).toEqual({ status: 2, stdout: '',
+      stderr: 'duckpanel releases new: invalid server address\n' });
+    expect(await invoke('')).toEqual({ status: 0, stderr: '',
+      stdout: 'duckpanel releases new: DUCKPANEL_UPLOAD_TOKEN is not set, so no release was registered\n' });
     expect(server.requests).toHaveLength(0);
   } finally {
     await server.close();

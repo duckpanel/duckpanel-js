@@ -41,14 +41,14 @@ export async function runReleasesNew(args: string[], env: NodeJS.ProcessEnv): Pr
   const release = positionals[0] || env.DUCKPANEL_RELEASE;
   if (!release) return usage('provide a release name or set DUCKPANEL_RELEASE');
   if (!validRelease(release)) return usage('release name exceeds 200 characters');
-  const address = releaseAddress(values.url, env);
-  if (!address) return usage('invalid server address');
   const token = env[TOKEN_ENV];
   if (!token) {
     console.log(`${name}: ${TOKEN_ENV} is not set, so no release was registered`);
     return 0;
   }
 
+  const address = releaseAddress(values.url, env);
+  if (!address) return usage('invalid server address');
   const result = await registerRelease({
     address, token, release,
     values: { ...releaseSources(values, gitValues(process.cwd()), env), update_id: values['update-id'] },
@@ -57,6 +57,6 @@ export async function runReleasesNew(args: string[], env: NodeJS.ProcessEnv): Pr
     console.error(`${name}: registration failed: ${result.reason}`);
     return 1;
   }
-  console.log(`${name}: registered`);
+  console.log(`${name}: registered ${release.replaceAll(token, '[redacted]')}`);
   return 0;
 }
