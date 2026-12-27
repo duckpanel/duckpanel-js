@@ -9,7 +9,7 @@ export type DeviceProps = Record<string, unknown>;
 
 /**
  * The debug id of the running bundle, stamped by this package's Metro wrapper into a
- * prelude (`globalThis.__DUCKPANEL_DEBUG_ID__ = "<uuid>"`, Plan 9 task 10).
+ * prelude (`globalThis.__DUCKPANEL_DEBUG_ID__ = "<uuid>"`).
  *
  * It is absent in development, where Metro serves no source map: a report then carries no
  * `$debug_id` and its frames stay as they came.
@@ -29,7 +29,8 @@ export function deviceProps(): DeviceProps {
   // client, where the native version is not set.
   const version = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? undefined;
   const build = Application.nativeBuildVersion ?? undefined;
-  const updateId = updatesModule<{ updateId?: string }>()?.updateId;
+  const updates = updatesModule<{ updateId?: string; isEmbeddedLaunch?: boolean }>();
+  const updateId = updates?.isEmbeddedLaunch === true ? undefined : updates?.updateId;
 
   const props: DeviceProps = {
     $platform: Platform.OS,

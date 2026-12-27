@@ -1,6 +1,7 @@
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deviceProps } from '../src/device';
 import { init } from '../src/index';
 import { kvStore } from './mocks/expo-sqlite-kv-store';
 import { installModules, restoreModules } from './mocks/modules';
@@ -31,8 +32,6 @@ afterEach(() => {
 });
 
 it('device props present', async () => {
-  // `expo-updates` is optional, so the SDK looks it up through Metro's `require`: this one
-  // test installs it. Without it the property is simply absent, which the next test pins.
   installModules({ 'expo-updates': { updateId: 'upd-1' } });
   vi.stubGlobal('navigator', { language: 'en_GB' });
   const calls = installFetch();
@@ -165,4 +164,34 @@ it('sends ios, a separate version and a hyphenated locale on iPadOS', async () =
     $os_version: '14',
     $locale: 'zh-Hans-CN',
   });
+});
+
+const embedded = { updateId: 'embedded-1', isEmbeddedLaunch: true };
+
+it('omits the embedded manifest id from device properties', () => {
+  installModules({ 'expo-updates': embedded });
+  expect(deviceProps()).not.toHaveProperty('$update_id');
+});
+
+it.each([
+  { launch: embedded, options: {}, expected: undefined },
+  { launch: { updateId: 'upd-1', isEmbeddedLaunch: false }, options: {}, expected: 'upd-1' },
+  { launch: embedded, options: { updateId: 'mine' }, expected: 'mine' },
+])('sets event and error update ids for $launch and $options', async ({ launch, options, expected }) => {
+  installModules({ 'expo-updates': launch });
+  const calls = installFetch();
+  const client = init({ key: 'test_key', ...options });
+  client.track('screen_view');
+  client.captureError(new Error('boom'));
+  await client.flush();
+  client.destroy();
+
+  const events = calls
+    .filter((call) => call.url.includes('/v1/batch'))
+    .flatMap((call) => JSON.parse(call.body).events as Record<string, unknown>[]);
+  expect(events.map((event) => event.event).sort()).toEqual(['$error', 'screen_view']);
+  for (const event of events) {
+    if (expected === undefined) expect(event.props).not.toHaveProperty('$update_id');
+    else expect(event.props).toHaveProperty('$update_id', expected);
+  }
 });

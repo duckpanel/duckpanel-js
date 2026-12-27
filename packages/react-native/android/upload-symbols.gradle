@@ -1,13 +1,59 @@
 // Duckpanel native symbols
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    def suffix = variant.name.capitalize()
+    def versions = variant.outputs.collect { [it.versionName, it.versionCode] }
+    def appRoot = rootDir.parentFile
+    def registerRelease = tasks.register("registerDuckpanelRelease${suffix}") {
+        doLast {
+            def failure = "duckpanel: release not registered (CLI unavailable)"
+            try {
+                def token = System.getenv("DUCKPANEL_UPLOAD_TOKEN")
+                if (!token) {
+                    println "duckpanel: skipping release and symbols (no upload token)"
+                    return
+                }
+                def register = { arguments ->
+                    try {
+                        def command = ['npx', '--no-install', 'duckpanel', 'releases', 'new'] + arguments
+                        def process = new ProcessBuilder(command).directory(appRoot).redirectErrorStream(true).start()
+                        def output = process.inputStream.getText("UTF-8")
+                        def status = process.waitFor()
+                        if (output.startsWith("duckpanel releases new:")) {
+                            println output.readLines().first().replace(token, "[redacted]")
+                        } else if (status != 0) {
+                            println failure
+                        }
+                    } catch (Exception ignored) {
+                        println failure
+                    }
+                }
+                if (System.getenv("DUCKPANEL_RELEASE")) {
+                    register([])
+                    return
+                }
+                def names = versions.collect { nameProvider, codeProvider ->
+                    def versionName = nameProvider.orNull
+                    def versionCode = codeProvider.orNull
+                    versionName && versionCode != null ? "${versionName} (${versionCode})".toString() : versionName
+                }.findAll().unique()
+                if (!names) println "duckpanel: no app version, so no release was registered"
+                names.each { name -> register(['--', name]) }
+            } catch (Exception ignored) {
+                println failure
+            }
+        }
+    }
+    tasks.configureEach {
+        if (name == "assemble${suffix}" || name == "bundle${suffix}") finalizedBy(registerRelease)
+    }
+}
+
 def uploadDuckpanelSymbols = tasks.register("uploadDuckpanelSymbols") {
     def minified = android.buildTypes.release.minifyEnabled
     def output = layout.buildDirectory
     doLast {
         if (System.getenv("DUCKPANEL_UPLOAD_SYMBOLS") == "false") return
-        if (!System.getenv("DUCKPANEL_UPLOAD_TOKEN")) {
-            println "duckpanel: skipping symbols (no upload token)"
-            return
-        }
+        if (!System.getenv("DUCKPANEL_UPLOAD_TOKEN")) return
         def failure = "duckpanel: symbol upload failed or CLI unavailable"
         try {
             def libs = output.dir("intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib").get().asFile

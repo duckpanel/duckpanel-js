@@ -4,7 +4,9 @@ import { execFileSync } from 'node:child_process';
  * what it adds to the "Bundle React Native code and images" phase. The Xcode project itself is
  * Expo's (`withXcodeProject`); what is ours is the line that makes a release build keep its map.
  */
-import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { setSourcemapFile, withDuckpanel } from '../app.plugin.js';
@@ -90,7 +92,7 @@ test('prebuild appends one Release upload phase to the app target', () => {
   withDuckpanel(withDuckpanel({ modResults }));
   expect(scripts).toHaveLength(1);
   expect(scripts[0]).toContain('npx --no-install duckpanel symbols upload "$DWARF_DSYM_FOLDER_PATH"');
-  for (const key of ['CONFIGURATION', 'Release', 'DUCKPANEL_UPLOAD_TOKEN', 'DUCKPANEL_UPLOAD_SYMBOLS', 'exit 0'])
+  for (const key of ['releases new', 'CONFIGURATION', 'Release', 'DUCKPANEL_UPLOAD_TOKEN', 'DUCKPANEL_UPLOAD_SYMBOLS', 'exit 0'])
     expect(scripts[0]).toContain(key);
 });
 
@@ -104,16 +106,77 @@ test('prebuild adds one Gradle release step with only merged libraries and minif
     expect(modResults.contents).toContain(text);
 });
 
-test('iOS skips disabled/debug builds and tolerates missing credentials, CLI and failed uploads', () => {
-  const upload = (env: Record<string, string>, stub = '') => execFileSync('/bin/sh', [
-    '-c', stub + '\n. ios/upload-symbols.sh',
-  ], {
-    encoding: 'utf8',
-    env: { PATH: '/nonexistent', CONFIGURATION: 'Release', DWARF_DSYM_FOLDER_PATH: '.', DUCKPANEL_UPLOAD_TOKEN: 'fixture', ...env },
-  });
+const stub = `npx() {
+  if [ "$3" = releases ]; then printf 'duckpanel releases new: %s ' "$PWD"; fi
+  printf '[%s]' "$@"
+  echo
+}`;
+const upload = (env: Record<string, string>, command = stub) => execFileSync('/bin/sh', [
+  '-c', command + '\n. ios/upload-symbols.sh',
+], {
+  encoding: 'utf8',
+  env: {
+    PATH: '/nonexistent', CONFIGURATION: 'Release', SRCROOT: join(process.cwd(), 'ios'),
+    DWARF_DSYM_FOLDER_PATH: '.', DUCKPANEL_UPLOAD_TOKEN: 'fixture',
+    MARKETING_VERSION: '2', CURRENT_PROJECT_VERSION: '7', ...env,
+  },
+});
+const registration = `duckpanel releases new: ${process.cwd()} [--no-install][duckpanel][releases][new]`;
+const symbols = '[--no-install][duckpanel][symbols][upload][.]\n';
+const unavailable = 'duckpanel: release not registered (CLI unavailable)\n';
+
+test('iOS skips debug builds and tolerates missing credentials, CLI and failed uploads', () => {
   expect(upload({ CONFIGURATION: 'Debug' })).toBe('');
-  expect(upload({ DUCKPANEL_UPLOAD_SYMBOLS: 'false' })).toBe('');
-  expect(upload({ DUCKPANEL_UPLOAD_TOKEN: '' })).toMatch(/^duckpanel: .*no upload token.*\n$/);
-  expect(upload({})).toMatch(/^duckpanel: .*CLI unavailable\n$/);
-  expect(upload({}, 'npx() { echo "$@"; return 1; }')).toContain('--no-install duckpanel symbols upload .');
+  expect(upload({ DUCKPANEL_UPLOAD_TOKEN: '' })).toBe('duckpanel: skipping release and symbols (no upload token)\n');
+  expect(upload({}, '')).toBe(unavailable + 'duckpanel: symbol upload failed or CLI unavailable\n');
+});
+
+test('iOS registers build settings or an override independently of symbols', () => {
+  expect(upload({ DUCKPANEL_UPLOAD_SYMBOLS: 'false' })).toBe(registration + '[--][2 (7)]\n');
+  expect(upload({ CURRENT_PROJECT_VERSION: '' })).toBe(registration + '[--][2]\n' + symbols);
+  expect(upload({ MARKETING_VERSION: '' })).toBe('duckpanel: no app version, so no release was registered\n' + symbols);
+  expect(upload({ DUCKPANEL_RELEASE: 'custom' })).toBe(registration + '\n' + symbols);
+});
+
+test('iOS prints only the first CLI diagnostic and suppresses unrelated errors', () => {
+  const env = { DUCKPANEL_UPLOAD_SYMBOLS: 'false' };
+  const failure = 'duckpanel releases new: registration failed: HTTP 401';
+  expect(upload(env, `npx() { echo "${failure}" >&2; echo noise; return 1; }`)).toBe(failure + '\n');
+  expect(upload(env, 'npx() { echo noise; echo more >&2; return 1; }')).toBe(unavailable);
+  expect(upload(env, 'npx() { echo "duckpanel releases new: $DUCKPANEL_UPLOAD_TOKEN"; }'))
+    .toBe('duckpanel releases new: [redacted]\n');
+});
+
+test.skipIf(process.platform !== 'darwin')('iOS prefers the built plist version and build', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app build-'));
+  try {
+    writeFileSync(join(dir, 'Info.plist'), `<plist version="1.0"><dict>
+      <key>CFBundleShortVersionString</key><string>1.4.2</string>
+      <key>CFBundleVersion</key><string>42</string>
+    </dict></plist>`);
+    expect(upload({ TARGET_BUILD_DIR: dir, INFOPLIST_PATH: 'Info.plist' }))
+      .toBe(registration + '[--][1.4.2 (42)]\n' + symbols);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('prebuild registers each Android release independently of symbol uploads', () => {
+  const modResults = { language: 'groovy', contents: 'android { }\n' };
+  withDuckpanel(withDuckpanel({ modResults }));
+  const { contents } = modResults;
+  expect(contents.match(/registerDuckpanelRelease/g)).toHaveLength(1);
+  expect(contents.match(/duckpanel: skipping release and symbols \(no upload token\)/g)).toHaveLength(1);
+  expect(contents).not.toMatch(/debug|--update-id|update_id/i);
+  const [registration, symbols] = contents.split('def uploadDuckpanelSymbols');
+  expect(symbols).toContain('DUCKPANEL_UPLOAD_SYMBOLS');
+  expect(symbols).not.toContain('no upload token');
+  expect(registration).not.toContain('DUCKPANEL_UPLOAD_SYMBOLS');
+  for (const text of ['androidComponents.onVariants(androidComponents.selector().withBuildType("release"))',
+    'assemble${suffix}', 'bundle${suffix}', 'finalizedBy(registerRelease)', 'rootDir.parentFile',
+    "'npx', '--no-install', 'duckpanel', 'releases', 'new'", "['--', name]",
+    '${versionName} (${versionCode})', 'redirectErrorStream(true)', 'duckpanel releases new:',
+    'duckpanel: no app version, so no release was registered', 'duckpanel: release not registered (CLI unavailable)'])
+    expect(registration).toContain(text);
+  expect(registration).toMatch(/if \(System.getenv\("DUCKPANEL_RELEASE"\)\) \{\s*register\(\[\]\)/);
 });

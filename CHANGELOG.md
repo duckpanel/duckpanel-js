@@ -4,6 +4,8 @@
 
 - `@duckpanel/electron/build` registers your app's version as its release when you package it. Use `afterPack` for electron-builder, `postPackage` for Electron Forge or `registerRelease` for other packagers. Set `DUCKPANEL_UPLOAD_TOKEN` to enable registration.
 - The `duckpanel` command line can now be built as one self-contained file per platform (macOS and Linux on arm64 and x64, Windows x64) that runs with no Node installed. It honours `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`; the npm package does not. The Windows file has been run on Windows 11 ARM under x64 emulation, not on an x64 processor.
+- With `DUCKPANEL_UPLOAD_TOKEN` set, the React Native Expo plugin now registers `<version> (<build>)` with `duckpanel releases new` on release builds. `DUCKPANEL_UPLOAD_SYMBOLS=false` leaves registration on.
+- **Notable React Native change** — Apps with `expo-updates` no longer send `$update_id` by default while running the built-in bundle. Store builds used to send the built-in bundle’s ID, which changed with every build. Their events now appear under the release without an update ID.
 - Use `duckpanel releases new` with `DUCKPANEL_UPLOAD_TOKEN` to register a release from your deploy script.
 - With `DUCKPANEL_UPLOAD_TOKEN` set at build time, the Vite plugin can work out a release from the commit and package version when you omit the release name.
 - With an upload token, `duckpanel sourcemaps upload` now registers the release from `--release`, `DUCKPANEL_RELEASE` or the Vite build file before uploading maps.
