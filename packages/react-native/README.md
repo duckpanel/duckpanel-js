@@ -41,7 +41,7 @@ The SDK warns and drops app-supplied event properties named `$session_start`, `$
 
 ## Releases and environments
 
-The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation. Without either, the default changed from `1.2.3+45` to `1.2.3 (45)` (`<version> (<build>)`). The SDK sends the Expo update ID only while a downloaded update is running. Set `updateId` to override it. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
+The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation. Without either, the default changed from `1.2.3+45` to `1.2.3 (45)` (`<version> (<build>)`). The SDK sends the Expo update ID unless `expo-updates` reports that the app is running its built-in bundle. Set `updateId` to override it. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
 
 Set `environment` to any nonempty string, such as `staging`. The default is `development` when `__DEV__` is true and `production` otherwise. Production events omit `$environment`, though error reports retain the environment. The SDK warns and shortens release and environment values over 1 KiB of UTF-8.
 
@@ -55,7 +55,7 @@ Set `DUCKPANEL_UPLOAD_TOKEN` in the build environment. On EAS Build, store it as
 
 The plugin runs `duckpanel releases new` on release builds. It never registers debug builds.
 
-- **Android** — Each `assemble…` or `bundle…` build of a variant with build type `release` registers each distinct release name once. It uses the variant’s version name and version code.
+- **Android** — Each variant with build type `release` registers its release name once per `assemble…` or `bundle…` build. If outputs differ in version name or version code, the variant registers each version once.
 - **iOS** — Each build with the `Release` configuration registers once before uploading symbols. It reads `CFBundleShortVersionString` and `CFBundleVersion` from the built `Info.plist`. If the file is missing or invalid, it uses `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`.
 
 The name matches the SDK’s default `$release`, `<version> (<build>)`, for example `1.4.2 (42)`. Without a build number, the plugin registers the version alone. The SDK then sends only `$app_version`, and the server matches the release by it.
@@ -68,7 +68,7 @@ Without a token, the build prints `duckpanel: skipping release and symbols (no u
 
 ### Updates
 
-With `expo-updates`, the SDK omits `$update_id` while the bundle built into the app is running, so events match the registered store release. A downloaded update sends its own ID while it runs. The `updateId` option overrides either behaviour.
+The SDK omits `$update_id` when `expo-updates` reports that the app is running its built-in bundle, so events match the registered store release. A downloaded update sends its own ID while it runs. The `updateId` option overrides either behaviour.
 
 An update appears in the dashboard when its events arrive, even without registration. No build step registers updates or wraps `eas update`. To attach a commit, run this after publishing with `DUCKPANEL_UPLOAD_TOKEN` set. Replace `<update id>` with the published ID.
 
@@ -90,7 +90,7 @@ Text inputs are excluded. Wrap a region in `DuckpanelNoFrustration` or set `nati
 
 In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_UPLOAD_TOKEN` set. For self-hosting, set `DUCKPANEL_URL` or configure the address in `app.json`.
 
-After each `eas update` (or `npx expo export`), run `npx duckpanel-upload-sourcemaps dist` from your app’s root with `DUCKPANEL_UPLOAD_TOKEN` set. It uploads every map under `dist` that carries a debug id. The update’s error reports stay unmapped until you run this command for that update. Nothing warns you if you forget.
+After each `eas update` (or `npx expo export`), run `npx duckpanel-upload-sourcemaps dist` from your app’s root with `DUCKPANEL_UPLOAD_TOKEN` set. It uploads every map under `dist` that carries a debug id. If `DUCKPANEL_RELEASE` is set in that shell, the command also registers that release. The update’s error reports stay unmapped until you run this command for that update. Nothing warns you if you forget.
 
 ## Crash reports
 
