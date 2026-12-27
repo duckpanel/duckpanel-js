@@ -15,6 +15,56 @@ Node 20 or newer. The package has **no runtime dependencies**: the published fil
 that imports nothing but Node's own modules, so `npx duckpanel` works on a machine that installed
 nothing else.
 
+## Without Node: the self-contained file
+
+For a build machine that has no Node (a Flutter, Unity, Godot, Rust or server build), there is
+one file per platform that needs nothing installed. It has the same commands, options, output and
+exit codes as the npm package. `duckpanel --version` prints `0.1.0 (standalone)` so you can tell
+which one ran.
+
+| Platform | File | Tested |
+|---|---|---|
+| macOS, Apple silicon | `duckpanel-darwin-arm64` | every command-level test of the npm package |
+| macOS, Intel | `duckpanel-darwin-x64` | a short run of every command, under Rosetta on Apple silicon |
+| Linux x64 (glibc) | `duckpanel-linux-x64` | a short run of every command in a Debian container, emulated |
+| Linux arm64 (glibc) | `duckpanel-linux-arm64` | a short run of every command in a Debian container |
+| Windows x64 | `duckpanel-windows-x64.exe` | **built, not run**: it has not been started on Windows yet |
+
+There is no file for Alpine Linux (musl) or for Windows on ARM. The files are large (about 65 MB for macOS, 95 MB for Linux and Windows)
+because each carries its own JavaScript runtime.
+
+The files and a `SHA256SUMS` file are attached to each release on the
+[duckpanel-js releases page](https://github.com/duckpanel/duckpanel-js/releases). Download the
+file for your platform and `SHA256SUMS`, check the download, and make it executable:
+
+```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS   # on Linux: sha256sum --ignore-missing -c SHA256SUMS
+chmod +x duckpanel-linux-x64
+DUCKPANEL_UPLOAD_TOKEN=dp_up_… ./duckpanel-linux-x64 releases new 1.2.3
+```
+
+The macOS files attached to a release are signed and notarised. The Windows file is not signed,
+so Windows may warn before running a copy downloaded with a browser. A macOS file you build
+yourself is not notarised: macOS blocks a copy of it downloaded with a browser, but not one
+fetched by `curl` in a build script.
+
+It differs from the npm package in these ways:
+
+- **Proxies.** The self-contained file honours `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. The
+  npm package ignores them.
+- **Connections.** It opens a new connection for every request instead of reusing one.
+- **Error wording.** When the server cannot be reached, the reason after `failed` or
+  `registration failed:` is worded differently (for example `Unable to connect` where Node says
+  `ECONNREFUSED`). Exit codes are the same.
+- **Rosetta.** Run under Rosetta, the macOS Intel file first prints a two-line warning that the
+  processor lacks AVX, then works. Use the Apple silicon file on an Apple silicon Mac.
+- A `.env` file in the current folder is not read by either; both read only the real environment.
+- A private certificate authority is given the same way to both, with `NODE_EXTRA_CA_CERTS`.
+
+To build the files yourself you need [Bun](https://bun.sh) 1.3.14: run
+`packages/cli/scripts/build-standalone.sh` in a checkout of this repository. The files and
+`SHA256SUMS` land in `packages/cli/standalone/`.
+
 ## Register a release
 
 Run `duckpanel releases new [<release>] [options]` in your deploy script. Use the same release
