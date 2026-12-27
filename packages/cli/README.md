@@ -28,7 +28,7 @@ which one ran.
 | macOS, Intel | `duckpanel-darwin-x64` | a short run, under Rosetta on Apple silicon |
 | Linux x64 (glibc) | `duckpanel-linux-x64` | a short run in a Debian container, emulated on Apple silicon |
 | Linux arm64 (glibc) | `duckpanel-linux-arm64` | a short run in a Debian container |
-| Windows x64 | `duckpanel-windows-x64.exe` | **built, not run**: it has not been started on Windows yet |
+| Windows x64 | `duckpanel-windows-x64.exe` | a release and a source map upload, run on Windows 11 ARM under x64 emulation, not on an x64 processor |
 
 A short run registers a release twice, uploads one source map and one symbol file to a local
 stand-in server, and checks what was sent.
