@@ -69,7 +69,7 @@ The [Angular package](packages/angular/README.md) (`npm i @duckpanel/angular @du
 
 The [React Native SDK](packages/react-native/README.md) (`npm i @duckpanel/react-native`) tracks events and errors in React Native and Expo apps. It measures [screen loads, JS-thread hangs and network requests](packages/react-native/README.md#performance). See the [React Native report](docs/conformance/contract-1.3-react-native.txt).
 
-The [Electron SDK](packages/electron/README.md) (`npm i @duckpanel/electron`) shares one identity and event queue across the main process and all windows. It measures [cold starts, screen loads, web vitals, hangs and network requests](packages/electron/README.md#performance). See the [Electron report](docs/conformance/contract-1.3-electron.txt).
+The [Electron SDK](packages/electron/README.md) (`npm i @duckpanel/electron`) shares one identity and event queue across the main process and all windows. It measures [cold starts, screen loads, web vitals, hangs and network requests](packages/electron/README.md#performance). You can [register a release when packaging your app](packages/electron/README.md#registering-a-release). See the [Electron report](docs/conformance/contract-1.3-electron.txt).
 
 Call `init` once on web and React Native. A second `init` is ignored with a warning. The first settings stand.
 
@@ -164,6 +164,7 @@ minified Vite chunk that throws → one issue whose culprit is `boom (src/lazy.t
 ## Development
 
 To check all packages, run `./scripts/check.sh`.
+Before merging changes to the Electron build entry, also run `./scripts/electron-packaging-check.sh`, a separate check outside `check.sh` that packages a small Electron app with electron-builder and Electron Forge to test the release hooks.
 
 To try the [opt-out demo](packages/web/demo/opt-out.html) with the local stack running, run
 these commands from the repo root in the same shell.

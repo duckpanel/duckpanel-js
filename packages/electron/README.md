@@ -101,6 +101,68 @@ The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` se
 
 Set `environment` to any nonempty string, such as `staging`. The default is `development` in unpackaged apps and `production` otherwise. Production events omit `$environment`, though error reports retain the environment. The SDK warns and shortens release and environment values over 1 KiB of UTF-8.
 
+### Registering a release
+
+By default, the app sends `app.getVersion()` as `$app_version` and that version is the release.
+Register it at packaging time to tell the server which commit, branch and repository it came from.
+
+For **electron-builder**, add this setting to your JSON or YAML configuration.
+
+```json
+{ "afterPack": "@duckpanel/electron/build" }
+```
+
+In JavaScript, import `afterPack` from `@duckpanel/electron/build`. It runs after each platform
+and architecture is packaged and registers each release once per process. If you already have
+an `afterPack` hook, call ours from it.
+
+```js
+const { afterPack: registerDuckpanelRelease } = require('@duckpanel/electron/build');
+exports.afterPack = async function (context) {
+  await registerDuckpanelRelease(context);
+};
+```
+
+For **Electron Forge**, add the hook to `forge.config.js`.
+
+```js
+const { postPackage } = require('@duckpanel/electron/build');
+module.exports = { hooks: { postPackage } };
+```
+
+Run Forge from the project folder. The hook reads `packagerConfig.appVersion` when set,
+otherwise it reads the version from `package.json`.
+
+For other packagers or your own script, call `registerRelease({ projectDir, release?, version? })`
+from `@duckpanel/electron/build` or run [`npx duckpanel releases new "<version>"`](../cli/README.md).
+
+Set these variables when packaging.
+
+- `DUCKPANEL_UPLOAD_TOKEN` is the project's upload token. Without it the hook prints one line and sends nothing.
+- `DUCKPANEL_URL` is the project's address. It defaults to `https://ingest.duckpanel.io`.
+- `DUCKPANEL_RELEASE` registers a name in place of the version.
+
+The `release` argument to `registerRelease` takes precedence over `DUCKPANEL_RELEASE`.
+Without either, the hook uses the version being packaged, then falls back to `version` in
+`package.json`. If you pass `release` to `init`, set `DUCKPANEL_RELEASE` to the same text when
+packaging. The hook cannot read it from the app.
+
+If you build the main process with `@duckpanel/web/vite`, an upload token and a known commit
+let the plugin stamp a release such as `1.2.0+abc1234`. The plugin can also stamp its `release`
+option directly. The app sends the stamp, but packaging would register the app version.
+Set `DUCKPANEL_RELEASE` to the same name for both steps and omit the plugin's `release` option.
+The SDK reads the release only in the main process. It ignores stamps in renderer bundles.
+
+The hooks read the commit, branch and repository from git when it tracks the project folder.
+They use CI variables for missing values and leave out anything still unknown.
+
+The hooks run only during packaging. Starting the app or running it in development registers
+nothing. Each registration makes one request with a timeout of at most 10 seconds. A failure
+prints one warning and leaves packaging unchanged. The hooks never print the upload token.
+
+Release registration is the only Electron build step. The Electron SDK uploads neither
+source maps nor native crash symbols.
+
 ## Frustration events
 
 Automatic detection is on by default. Set `frustration: false` at initialisation to disable it. Opt-out stops detection and clears pending clicks. Performance sampling has no effect. The SDK limits `$frustration` to 10 events per session and one per `$target` every five seconds.

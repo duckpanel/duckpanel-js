@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `@duckpanel/electron/build` registers your app's version as its release when you package it. Use `afterPack` for electron-builder, `postPackage` for Electron Forge or `registerRelease` for other packagers. Set `DUCKPANEL_UPLOAD_TOKEN` to enable registration.
 - Use `duckpanel releases new` with `DUCKPANEL_UPLOAD_TOKEN` to register a release from your deploy script.
 - With `DUCKPANEL_UPLOAD_TOKEN` set at build time, the Vite plugin can work out a release from the commit and package version when you omit the release name.
 - With an upload token, `duckpanel sourcemaps upload` now registers the release from `--release`, `DUCKPANEL_RELEASE` or the Vite build file before uploading maps.
