@@ -58,7 +58,7 @@ The plugin runs `duckpanel releases new` on release builds. It never registers d
 - **Android** — Each `assemble…` or `bundle…` build of a variant with build type `release` registers each distinct release name once. It uses the variant’s version name and version code.
 - **iOS** — Each build with the `Release` configuration registers once before uploading symbols. It reads `CFBundleShortVersionString` and `CFBundleVersion` from the built `Info.plist`. If the file is missing or invalid, it uses `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`.
 
-The name matches the SDK’s default `$release`, `<version> (<build>)`, for example `1.4.2 (42)`. Without a build number, the plugin registers the version alone. Pass that version as `release` to `init` so the SDK sends it too.
+The name matches the SDK’s default `$release`, `<version> (<build>)`, for example `1.4.2 (42)`. Without a build number, the plugin registers the version alone. The SDK then sends only `$app_version`, and the server matches the release by it.
 
 Set `DUCKPANEL_RELEASE` at build time to register a different name. Pass the same value to `init({ release })`. The variable alone doesn’t change what the app sends.
 
