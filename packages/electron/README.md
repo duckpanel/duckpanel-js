@@ -103,8 +103,9 @@ Set `environment` to any nonempty string, such as `staging`. The default is `dev
 
 ### Registering a release
 
-By default, the app sends `app.getVersion()` as `$app_version` and that version is the release.
-Register it at packaging time to tell the server which commit, branch and repository it came from.
+By default, the app sends `app.getVersion()` as `$app_version` and no `$release`, and the server
+uses the app version as the release. Register that version at packaging time to tell the server
+which commit, branch and repository it came from.
 
 For **electron-builder**, add this setting to your JSON or YAML configuration.
 
@@ -130,6 +131,7 @@ const { postPackage } = require('@duckpanel/electron/build');
 module.exports = { hooks: { postPackage } };
 ```
 
+An ES module configuration imports it instead: `import { postPackage } from '@duckpanel/electron/build'`.
 Run Forge from the project folder. The hook reads `packagerConfig.appVersion` when set,
 otherwise it reads the version from `package.json`.
 
