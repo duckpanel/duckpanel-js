@@ -1,5 +1,6 @@
 <!doctype html>
 <script>
+  globalThis.__DUCKPANEL_RELEASE__ = 'renderer-stamp';
   window.duckpanel.track('from_renderer');
   console.log('from page');
   throw new Error('renderer failure');

@@ -50,6 +50,7 @@ it('sends main and renderer events as one user and quits unaided', async () => {
         expect.objectContaining({ distinct_id: 'u1', sdk: 'electron' }),
       ]);
     }
+    for (const { props } of events) expect(props).not.toHaveProperty('$release');
     expect(log).toContain('from page');
     const props = (name: string) => events.filter(e => e.event === name).map(e => e.props);
     expect(props('$screen_load')).toContainEqual(expect.objectContaining({ $screen_name: 'Home' }));
