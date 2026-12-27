@@ -36,9 +36,10 @@ stand-in server, and checks what was sent.
 There is no file for Alpine Linux (musl) or for Windows on ARM. The files are large (about 65 MB
 for macOS, 95 MB for Linux and Windows) because each carries its own JavaScript runtime.
 
-The files and a `SHA256SUMS` file are attached to each release on the
-[duckpanel-js releases page](https://github.com/duckpanel/duckpanel-js/releases). Download the
-file for your platform and `SHA256SUMS`, check the download, and make it executable:
+Releases on the
+[duckpanel-js releases page](https://github.com/duckpanel/duckpanel-js/releases) will carry the
+files and a `SHA256SUMS` file that lists their checksums. Download the file for your platform
+and `SHA256SUMS`, check the download, and make it executable:
 
 ```bash
 shasum -a 256 --ignore-missing -c SHA256SUMS   # on Linux: sha256sum --ignore-missing -c SHA256SUMS
@@ -46,10 +47,9 @@ chmod +x duckpanel-linux-x64
 DUCKPANEL_UPLOAD_TOKEN=dp_up_… ./duckpanel-linux-x64 releases new 1.2.3
 ```
 
-The macOS files attached to a release are signed and notarised. The Windows file is not signed,
-so Windows may warn before running a copy downloaded with a browser. A macOS file you build
-yourself is not notarised: macOS blocks a copy of it downloaded with a browser, but not one
-fetched by `curl` in a build script.
+The files are not signed with a developer certificate and not notarised.
+macOS asks for confirmation before running a copy downloaded with a browser, and Windows may
+warn about one; a copy fetched by `curl` in a build script runs without a prompt.
 
 It differs from the npm package in these ways:
 
