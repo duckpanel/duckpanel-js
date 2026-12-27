@@ -41,9 +41,42 @@ The SDK warns and drops app-supplied event properties named `$session_start`, `$
 
 ## Releases and environments
 
-The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation. Without either, the default changed from `1.2.3+45` to `1.2.3 (45)` (`<version> (<build>)`). Set `updateId` to override the Expo update ID. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
+The `release` option takes precedence over `globalThis.__DUCKPANEL_RELEASE__` set before initialisation. Without either, the default changed from `1.2.3+45` to `1.2.3 (45)` (`<version> (<build>)`). The SDK sends the Expo update ID only while a downloaded update is running. Set `updateId` to override it. Every event, including `$timing` and `$group_set`, carries `$release` and `$update_id` when known.
 
 Set `environment` to any nonempty string, such as `staging`. The default is `development` when `__DEV__` is true and `production` otherwise. Production events omit `$environment`, though error reports retain the environment. The SDK warns and shortens release and environment values over 1 KiB of UTF-8.
+
+## Registering releases
+
+Register a release when you ship it so the server can record when it went out and which commit, branch and repository it came from.
+
+Install the CLI in your app with `npm install --save-dev duckpanel`. Add `@duckpanel/react-native` to your Expo `plugins` list and run `npx expo prebuild`.
+
+Set `DUCKPANEL_UPLOAD_TOKEN` in the build environment. On EAS Build, store it as a secret environment variable. Never commit it. If you self-host, set `DUCKPANEL_URL`. Release registration and native symbol upload read the address only from `DUCKPANEL_URL`. They ignore `app.json` and default to `https://ingest.duckpanel.io`.
+
+The plugin runs `duckpanel releases new` on release builds. It never registers debug builds.
+
+- **Android** — Each `assemble…` or `bundle…` build of a variant with build type `release` registers each distinct release name once. It uses the variant’s version name and version code.
+- **iOS** — Each build with the `Release` configuration registers once before uploading symbols. It reads `CFBundleShortVersionString` and `CFBundleVersion` from the built `Info.plist`. If the file is missing or invalid, it uses `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`.
+
+The name matches the SDK’s default `$release`, `<version> (<build>)`, for example `1.4.2 (42)`. Without a build number, the plugin registers the version alone. Pass that version as `release` to `init` so the SDK sends it too.
+
+Set `DUCKPANEL_RELEASE` at build time to register a different name. Pass the same value to `init({ release })`. The variable alone doesn’t change what the app sends.
+
+The CLI gets the commit, branch and repository from Git if the app’s folder is tracked at `HEAD`. It fills in missing values from CI variables, including `EAS_BUILD_GIT_COMMIT_HASH` on EAS Build.
+
+Without a token, the build prints `duckpanel: skipping release and symbols (no upload token)` and skips both steps. The CLI makes one registration request with a 10-second timeout. A failed registration or missing CLI prints one line and never fails the build. `DUCKPANEL_UPLOAD_SYMBOLS=false` turns off only the symbol upload.
+
+### Updates
+
+With `expo-updates`, the SDK omits `$update_id` while the bundle built into the app is running, so events match the registered store release. A downloaded update sends its own ID while it runs. The `updateId` option overrides either behaviour.
+
+An update appears in the dashboard when its events arrive, even without registration. No build step registers updates or wraps `eas update`. To attach a commit, run this after publishing with `DUCKPANEL_UPLOAD_TOKEN` set. Replace `<update id>` with the published ID.
+
+```sh
+npx duckpanel releases new "1.4.2 (42)" --update-id "<update id>"
+```
+
+This matches the update only on the named build.
 
 ## Frustration events
 
@@ -57,6 +90,8 @@ Text inputs are excluded. Wrap a region in `DuckpanelNoFrustration` or set `nati
 
 In `metro.config.js`, use `getDuckpanelExpoConfig(__dirname)` from `@duckpanel/react-native/metro.js` to match bundles with their source maps. Add `@duckpanel/react-native` to the Expo `plugins` list. Run `npx duckpanel-upload-sourcemaps --eas` in the EAS success hook with `DUCKPANEL_UPLOAD_TOKEN` set. For self-hosting, set `DUCKPANEL_URL` or configure the address in `app.json`.
 
+After each `eas update` (or `npx expo export`), run `npx duckpanel-upload-sourcemaps dist` from your app’s root with `DUCKPANEL_UPLOAD_TOKEN` set. It uploads every map under `dist` that carries a debug id. The update’s error reports stay unmapped until you run this command for that update. Nothing warns you if you forget.
+
 ## Crash reports
 
 Call `init()` early in your app entry file. With error capture enabled, the SDK saves fatal JavaScript errors for the next launch. In builds that include `DuckpanelNative`, it also catches fatal signals on both platforms. Expo Go has no native module, so native crash and exit capture silently do nothing there. JavaScript error capture still works.
@@ -68,13 +103,13 @@ On the next launch, the SDK sends one report per death. A saved fatal JavaScript
 
 ## Native symbols
 
-Install the CLI with `npm install --save-dev duckpanel`. Set `DUCKPANEL_UPLOAD_TOKEN` in the build environment and `DUCKPANEL_URL` for self-hosting. With the Expo plugin enabled, run `npx expo prebuild` to add both upload steps. Release builds upload iOS dSYMs or Android merged native libraries for all built ABIs and, when minified, the R8 mapping file.
+Follow [Registering releases](#registering-releases) to set up native symbol uploads. The plugin runs `duckpanel symbols upload` by default. iOS Release builds upload dSYMs. Android’s `assembleRelease` and `bundleRelease` upload merged native libraries for all built ABIs and, when minified, the R8 mapping file.
 
-The plugin enables `duckpanel symbols upload` by default after release builds. R8 includes the map ID in each obfuscated JVM frame’s file name (`r8-map-id-…`). The server uses that ID to find the uploaded `mapping.txt` and retrace the stack.
+R8 includes the map ID in each obfuscated JVM frame’s file name (`r8-map-id-…`). The server uses that ID to find the uploaded `mapping.txt` and retrace the stack.
 
 A busy server can make a release build wait up to 10 minutes in the upload step. Set `DUCKPANEL_UPLOAD_SYMBOLS=false` to turn the step off. Upload failures never fail the build.
 
-The Xcode phase runs the CLI through `npx --no-install` using `npx` and `node` from the build’s `PATH`. Without a token it prints a skip message. With a token but no dSYM directory it exits silently. If Xcode cannot find Node, npx or the CLI, the upload is skipped with the same warning as a failed upload (`duckpanel: symbol upload failed or CLI unavailable`).
+The Xcode phase runs the CLI through `npx --no-install` using `npx` and `node` from the build’s `PATH`. If the dSYM directory is missing, it skips the upload silently after registration. If Xcode cannot find Node, npx or the CLI, the upload is skipped with the same warning as a failed upload (`duckpanel: symbol upload failed or CLI unavailable`).
 
 For bare React Native without prebuild, add a final Run Script phase to the Xcode app target, disable “Based on dependency analysis”, and use this script with the Release debug information format set to DWARF with dSYM File.
 
