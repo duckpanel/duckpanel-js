@@ -72,7 +72,7 @@ async function run(command, args, extra, expected = 0) {
 async function launch(dir, endpoint, expected) {
   const profile = mkdtempSync(join(tmpdir(), 'packaging-'));
   try {
-    await run(join(dir, 'PackagingFixture.app/Contents/MacOS/PackagingFixture'),
+    return await run(join(dir, 'PackagingFixture.app/Contents/MacOS/PackagingFixture'),
       ['--user-data-dir=' + profile], { DUCKPANEL_FIXTURE_ENDPOINT: endpoint }, expected);
   } finally {
     remove(profile);
@@ -122,7 +122,8 @@ for (const [command, args, outDir, pattern] of [
       assert.ok(!('$release' in props));
     }
     requests.length = 0;
-    await launch(dir, 'https://example.com/collect', 2);
+    const refusal = await launch(dir, 'https://example.com/collect', 2);
+    assert.match(refusal, /must be a local HTTP or HTTPS URL/);
     assert.equal(requests.length, 0);
   });
 
