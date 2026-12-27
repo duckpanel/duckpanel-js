@@ -69,17 +69,6 @@ async function run(command, args, extra, expected = 0) {
   return output;
 }
 
-async function pack(withToken) {
-  const output = await run('node_modules/.bin/electron-builder', ['--dir', '--config', 'electron-builder.json'],
-    withToken ? { DUCKPANEL_UPLOAD_TOKEN: 'test-token' } : {});
-  const folder = readdirSync('out/builder', { withFileTypes: true }).find(entry =>
-    entry.isDirectory() && /^(mac|linux|win)/.test(entry.name));
-  assert.ok(folder, output);
-  const dir = join('out/builder', folder.name);
-  if (process.platform === 'darwin') assert.ok(existsSync(join(dir, 'PackagingFixture.app')));
-  return { output, dir };
-}
-
 async function launch(dir, endpoint, expected) {
   const profile = mkdtempSync(join(tmpdir(), 'packaging-'));
   try {
@@ -90,46 +79,62 @@ async function launch(dir, endpoint, expected) {
   }
 }
 
-test('registers the packaged app version once and leaves runtime events unchanged', { timeout }, async () => {
-  const { output, dir } = await pack(true);
-  assert.equal(output.split('duckpanel: registered release 1.4.0').length, 2, output);
-  assert.doesNotMatch(output, /test-token/);
-  assert.equal(requests.length, 1);
-  const { method, path, authorization, body } = requests[0];
-  assert.equal(method, 'PUT');
-  assert.equal(path, '/v1/releases/1.4.0');
-  assert.equal(authorization, 'Bearer test-token');
-  assert.ok(Object.keys(body).every(key => ['commit', 'branch', 'repository'].includes(key)));
-  if (spawnSync('git', ['rev-parse', 'HEAD:./']).status === 0) {
-    assert.equal(body.commit, execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
-  } else if ('commit' in body) {
-    const ci = ['GITHUB_SHA', 'CI_COMMIT_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA',
-      'BITBUCKET_COMMIT', 'CIRCLE_SHA1', 'BUILDKITE_COMMIT', 'BITRISE_GIT_COMMIT', 'EAS_BUILD_GIT_COMMIT_HASH'];
-    assert.equal(body.commit, ci.map(key => process.env[key]).find(Boolean)?.toLowerCase());
+for (const [command, args, outDir, pattern] of [
+  ['electron-builder', ['--dir', '--config', 'electron-builder.json'], 'out/builder', /^(mac|linux|win)/],
+  ['electron-forge', ['package'], 'out/forge', /^PackagingFixture-/],
+]) {
+  async function pack(withToken) {
+    const output = await run('node_modules/.bin/' + command, args,
+      withToken ? { DUCKPANEL_UPLOAD_TOKEN: 'test-token' } : {});
+    const folder = readdirSync(outDir, { withFileTypes: true }).find(entry =>
+      entry.isDirectory() && pattern.test(entry.name));
+    assert.ok(folder, output);
+    const dir = join(outDir, folder.name);
+    if (process.platform === 'darwin') assert.ok(existsSync(join(dir, 'PackagingFixture.app')));
+    return { output, dir };
   }
 
-  if (process.platform !== 'darwin') return;
-  requests.length = 0;
-  await launch(dir, origin + '/collect', 0);
-  const events = requests.filter(r => r.method === 'POST').flatMap(r => r.body.events);
-  assert.ok(events.some(event => event.event === 'fixture_opened'));
-  for (const { props } of events) {
-    assert.equal(props.$app_version, '1.4.0');
-    assert.ok(!('$release' in props));
-  }
-  requests.length = 0;
-  await launch(dir, 'https://example.com/collect', 2);
-  assert.equal(requests.length, 0);
-});
+  test(command + ' registers the packaged app version once and leaves runtime events unchanged', { timeout }, async () => {
+    const { output, dir } = await pack(true);
+    assert.equal(output.split('duckpanel: registered release 1.4.0').length, 2, output);
+    assert.doesNotMatch(output, /test-token/);
+    assert.equal(requests.length, 1);
+    const { method, path, authorization, body } = requests[0];
+    assert.equal(method, 'PUT');
+    assert.equal(path, '/v1/releases/1.4.0');
+    assert.equal(authorization, 'Bearer test-token');
+    assert.ok(Object.keys(body).every(key => ['commit', 'branch', 'repository'].includes(key)));
+    if (spawnSync('git', ['rev-parse', 'HEAD:./']).status === 0) {
+      assert.equal(body.commit, execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
+    } else if ('commit' in body) {
+      const ci = ['GITHUB_SHA', 'CI_COMMIT_SHA', 'VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA',
+        'BITBUCKET_COMMIT', 'CIRCLE_SHA1', 'BUILDKITE_COMMIT', 'BITRISE_GIT_COMMIT', 'EAS_BUILD_GIT_COMMIT_HASH'];
+      assert.equal(body.commit, ci.map(key => process.env[key]).find(Boolean)?.toLowerCase());
+    }
 
-test('packages without a token and sends nothing', { timeout }, async () => {
-  const { output } = await pack(false);
-  assert.equal(requests.length, 0);
-  assert.equal(output.split('DUCKPANEL_UPLOAD_TOKEN is not set').length, 2, output);
-});
+    if (process.platform !== 'darwin') return;
+    requests.length = 0;
+    await launch(dir, origin + '/collect', 0);
+    const events = requests.filter(r => r.method === 'POST').flatMap(r => r.body.events);
+    assert.ok(events.some(event => event.event === 'fixture_opened'));
+    for (const { props } of events) {
+      assert.equal(props.$app_version, '1.4.0');
+      assert.ok(!('$release' in props));
+    }
+    requests.length = 0;
+    await launch(dir, 'https://example.com/collect', 2);
+    assert.equal(requests.length, 0);
+  });
 
-test('packages with one warning when registration is unavailable', { timeout }, async () => {
-  await closeServer();
-  const { output } = await pack(true);
-  assert.equal(output.split(/\r?\n/).filter(line => line.includes('not registered')).length, 1, output);
-});
+  test(command + ' packages without a token and sends nothing', { timeout }, async () => {
+    const { output } = await pack(false);
+    assert.equal(requests.length, 0);
+    assert.equal(output.split('DUCKPANEL_UPLOAD_TOKEN is not set').length, 2, output);
+  });
+
+  test(command + ' packages with one warning when registration is unavailable', { timeout }, async () => {
+    await closeServer();
+    const { output } = await pack(true);
+    assert.equal(output.split(/\r?\n/).filter(line => line.includes('not registered')).length, 1, output);
+  });
+}

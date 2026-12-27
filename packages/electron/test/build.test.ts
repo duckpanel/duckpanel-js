@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { afterPack, registerRelease } from '../src/build';
+import { afterPack, postPackage, registerRelease } from '../src/build';
 
 const { request } = JSON.parse(readFileSync(join(process.env.DUCKPANEL_CONTRACT!, 'fixtures/release-cases.json'), 'utf8'));
 const token = 'example-upload-secret';
@@ -201,4 +201,47 @@ it('keeps registration out of runtime bundles and their chunks', () => {
     expect(source, file).not.toMatch(/\/v1\/releases\/|DUCKPANEL_UPLOAD_TOKEN/);
     for (const match of source.matchAll(/['"]\.\/(chunk-[^'"]+\.js)['"]/g)) runtime.add(match[1]!);
   }
+});
+
+describe('postPackage', () => {
+  beforeEach(() => {
+    vi.stubEnv('DUCKPANEL_URL', env.DUCKPANEL_URL);
+    vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
+    vi.stubEnv('DUCKPANEL_RELEASE', undefined);
+    vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('registers the working folder version and git values after packaging', async () => {
+    const commit = repository();
+    writeFileSync(join(projectDir, 'package.json'), '{"version":"2.1.0"}');
+    const hook: (config: unknown, result: unknown) => Promise<void> = postPackage;
+    await expect(hook({ packagerConfig: {} }, {
+      arch: 'arm64', outputPaths: [join(projectDir, 'out/forge/PackagingFixture-darwin-arm64')], platform: 'darwin',
+    })).resolves.toBeUndefined();
+    expect(requests.map(r => [r.path, r.body])).toEqual([
+      ['/v1/releases/2.1.0', { commit, branch: 'main', repository: 'https://github.com/acme/app' }],
+    ]);
+  });
+
+  it('prefers appVersion over the working folder version', async () => {
+    writeFileSync(join(projectDir, 'package.json'), '{"version":"2.2.0"}');
+    await expect(postPackage({ packagerConfig: { appVersion: '2.3.0' } })).resolves.toBeUndefined();
+    expect(requests.map(r => r.path)).toEqual(['/v1/releases/2.3.0']);
+  });
+
+  it('tolerates missing and unreadable config', async () => {
+    const unreadable = { get packagerConfig() { throw new Error(token); } };
+    for (const config of [undefined, {}, unreadable]) {
+      await expect(postPackage(config)).resolves.toBeUndefined();
+    }
+  });
+
+  it('resolves without a value after a server error', async () => {
+    status = 500;
+    writeFileSync(join(projectDir, 'package.json'), '{"version":"forge-error"}');
+    await expect(postPackage({ packagerConfig: { appVersion: '' } })).resolves.toBeUndefined();
+    expect(requests.map(r => r.path)).toEqual(['/v1/releases/forge-error']);
+    expect(warnings).toEqual([expect.stringContaining('HTTP 500')]);
+  });
 });

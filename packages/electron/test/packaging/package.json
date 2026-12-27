@@ -7,6 +7,7 @@
   "author": "duckpanel",
   "main": "main.cjs",
   "devDependencies": {
+    "@electron-forge/cli": "8.1.2",
     "electron": "file:../../node_modules/electron",
     "electron-builder": "26.18.0"
   }

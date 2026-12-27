@@ -57,3 +57,16 @@ export async function afterPack(context: unknown): Promise<void> {
     // Unreadable packager properties must never interrupt packaging.
   }
 }
+
+/** Electron Forge calls this after packaging from the project folder. */
+export async function postPackage(forgeConfig: unknown): Promise<void> {
+  try {
+    const version = (forgeConfig as { packagerConfig?: { appVersion?: unknown } })?.packagerConfig?.appVersion;
+    await registerRelease({
+      projectDir: process.cwd(),
+      version: typeof version === 'string' && version ? version : undefined,
+    });
+  } catch {
+    // Unreadable Forge properties must never interrupt packaging.
+  }
+}
