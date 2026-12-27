@@ -19,6 +19,8 @@ if (( $# == 0 )); then
 fi
 
 mkdir -p standalone
+# Checksums are written only by a full build, so one of a few files must not leave old ones.
+rm -f standalone/SHA256SUMS
 for target in "$@"; do
   out="standalone/duckpanel-$target"
   case "$target" in

@@ -25,13 +25,16 @@ which one ran.
 | Platform | File | Tested |
 |---|---|---|
 | macOS, Apple silicon | `duckpanel-darwin-arm64` | every command-level test of the npm package |
-| macOS, Intel | `duckpanel-darwin-x64` | a short run of every command, under Rosetta on Apple silicon |
-| Linux x64 (glibc) | `duckpanel-linux-x64` | a short run of every command in a Debian container, emulated |
-| Linux arm64 (glibc) | `duckpanel-linux-arm64` | a short run of every command in a Debian container |
+| macOS, Intel | `duckpanel-darwin-x64` | a short run, under Rosetta on Apple silicon |
+| Linux x64 (glibc) | `duckpanel-linux-x64` | a short run in a Debian container, emulated on Apple silicon |
+| Linux arm64 (glibc) | `duckpanel-linux-arm64` | a short run in a Debian container |
 | Windows x64 | `duckpanel-windows-x64.exe` | **built, not run**: it has not been started on Windows yet |
 
-There is no file for Alpine Linux (musl) or for Windows on ARM. The files are large (about 65 MB for macOS, 95 MB for Linux and Windows)
-because each carries its own JavaScript runtime.
+A short run registers a release twice, uploads one source map and one symbol file to a local
+stand-in server, and checks what was sent.
+
+There is no file for Alpine Linux (musl) or for Windows on ARM. The files are large (about 65 MB
+for macOS, 95 MB for Linux and Windows) because each carries its own JavaScript runtime.
 
 The files and a `SHA256SUMS` file are attached to each release on the
 [duckpanel-js releases page](https://github.com/duckpanel/duckpanel-js/releases). Download the
@@ -52,7 +55,8 @@ It differs from the npm package in these ways:
 
 - **Proxies.** The self-contained file honours `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`. The
   npm package ignores them.
-- **Connections.** It opens a new connection for every request instead of reusing one.
+- **Connections.** A symbol file upload opens a new connection for each file instead of
+  reusing one.
 - **Error wording.** When the server cannot be reached, the reason after `failed` or
   `registration failed:` is worded differently (for example `Unable to connect` where Node says
   `ECONNREFUSED`). Exit codes are the same.
