@@ -14,6 +14,7 @@ function fixture(file: string) {
 async function exercise(scenario: string, answer = '02-new') {
   const { cwd, base, commit, git } = history();
   if (scenario === 'detached') git('switch', '--detach');
+  if (scenario === 'expired') git('remote', 'add', 'origin', 'https://example.invalid/app.git');
   let folder = cwd;
   let head = base;
   if (scenario === 'known') head = commit('next');
@@ -72,11 +73,12 @@ async function exercise(scenario: string, answer = '02-new') {
   const address = server.address();
   if (!address || typeof address === 'string') throw Error();
   const values = { commit: scenario === 'different' ? 'a'.repeat(40) : head,
+    ...scenario === 'expired' && { repository: 'https://example.invalid/app' },
     ...scenario !== 'detached' && { branch: 'main' } };
   const result = await registerRelease({
-    address: 'http://127.0.0.1:' + address.port, token: 'secret', release: 'test', values,
+    address: 'http://127.0.0.1:' + address.port, token: 'secret', release: 'test', values: scenario === 'expired' ? {} : values,
     cwd: folder, env: scenario === 'off' ? { DUCKPANEL_UPLOAD_COMMITS: 'FaLsE' } : {},
-    warn: line => lines.push(line), commitTimeoutMs: answer === 'timeout' ? 1500 : 20000,
+    warn: line => lines.push(line), commitTimeoutMs: scenario === 'expired' ? 0 : answer === 'timeout' ? 1500 : 20000,
   });
   expect(result).toEqual({ registered: true });
   if (calls.includes('plain')) expect(bodies.at(-1)).toEqual(values);
@@ -124,4 +126,8 @@ test('uses only the first 20 ids in a longer answer', async () => {
   expect(lines).toEqual([]);
   expect(bodies[0].commits_partial).toBe(true);
   expect(bodies[0].commits).toHaveLength(1);
+}, 30000);
+
+test('keeps Git metadata when the commit-list budget is zero', async () => {
+  expect(await exercise('expired')).toMatchObject({ calls: ['plain'], lines: ['commit list not sent (git)'] });
 }, 30000);

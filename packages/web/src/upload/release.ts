@@ -44,12 +44,10 @@ export const branchVariables = [
 
 type Sources = { commit?: string; branch?: string; repository?: string };
 
-export function gitValues(cwd: string, deadline = Infinity): Sources {
+export function gitValues(cwd: string): Sources {
   function git(...args: string[]) {
     try {
-      const timeout = deadline - Date.now();
-      if (timeout <= 0) return;
-      return execFileSync('git', args, { cwd, timeout: Number.isFinite(timeout) ? timeout : undefined, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     } catch {
       return undefined;
     }
@@ -156,12 +154,12 @@ export async function registerRelease({
   if (!token) return failed('missing upload token');
   if (!validRelease(release)) return failed('release must be 1 to 200 characters');
   const enabled = env.DUCKPANEL_UPLOAD_COMMITS?.toLowerCase() !== 'false';
-  const deadline = Date.now() + commitTimeoutMs;
-  const git = cwd ? gitValues(cwd, enabled ? deadline : Infinity) : {};
+  const git = cwd ? gitValues(cwd) : {};
   const body = releaseBody(cwd ? {
     ...releaseSources(values as Sources, git, env), update_id: values.update_id,
   } : values);
   if (enabled && cwd && git.commit && git.commit === body.commit?.toLowerCase()) {
+    const deadline = Date.now() + commitTimeoutMs;
     const reason = await sendCommits(base, token, release, body, cwd, deadline, commitTimeoutMs);
     if (reason === undefined) return { registered: true };
     if (reason) warn?.('commit list not sent (' + reason + ')');
