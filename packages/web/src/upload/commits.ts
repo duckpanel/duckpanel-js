@@ -38,7 +38,7 @@ export function commitList(cwd: string, known: string[], deadline: number) {
     const [id, name, email, time, message, files] = fields as [string, string, string, string, string, string];
     commits.push({
       id, author: { name, email }, time,
-      message: [...message].slice(0, 4000).join('').replace(/\n+$/, ''),
+      message: [...message].slice(0, 4000).join('').replace(/[\r\n]+$/, ''),
       files: files.split('\0').map(file => file.replace(/^\n+|\n+$/g, '')).filter(Boolean),
     });
   }

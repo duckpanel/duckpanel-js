@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { history } from './history';
 import { commitList } from '../src/upload/commits';
@@ -66,4 +68,18 @@ test('reads the latest commit with a tracked file named HEAD', () => {
   git('commit', '-m', 'rename');
   const id = git('rev-parse', '--verify', 'HEAD');
   expect(read(cwd)?.commits).toEqual([expect.objectContaining({ id, files: ['HEAD'] })]);
+}, 30000);
+
+test('trims trailing CRLF after the message limit and preserves interior CRLF', () => {
+  const { cwd, git, base } = history();
+  const message = 'first\r\nsecond';
+  const file = join(cwd, 'message');
+  writeFileSync(file, message + '\r\n\r\n');
+  git('commit', '--allow-empty', '--cleanup=verbatim', '-F', file);
+  const prefix = 'x'.repeat(3999);
+  writeFileSync(file, prefix + '\r\nmore');
+  git('commit', '--allow-empty', '--cleanup=verbatim', '-F', file);
+  const messages = read(cwd, base)?.commits.map(c => c.message);
+  expect(messages?.[1]).toBe(message);
+  expect(messages?.[0]).toBe(prefix);
 }, 30000);
