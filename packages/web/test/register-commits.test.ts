@@ -81,8 +81,19 @@ async function exercise(scenario: string, answer = '02-new') {
     warn: line => lines.push(line), commitTimeoutMs: scenario === 'expired' ? 0 : answer === 'timeout' ? 1500 : 20000,
   });
   expect(result).toEqual({ registered: true });
-  if (calls.includes('plain')) expect(bodies.at(-1)).toEqual(values);
-  return { calls, lines, bodies };
+  return { calls, lines, bodies, values };
+}
+
+async function expectPlainRegistration(scenario: string, answer?: string) {
+  const { calls, lines, bodies, values } = await exercise(scenario, answer);
+  expect(calls.filter(call => call === 'plain')).toHaveLength(1);
+  expect(calls.at(-1)).toBe('plain');
+  expect(bodies.at(-1)).toEqual(values);
+  expect(bodies.at(-1)).not.toHaveProperty('commits');
+  expect(bodies.at(-1)).not.toHaveProperty('commits_partial');
+  expect(lines.join('')).not.toContain('test@example.invalid');
+  expect(lines.join('')).not.toContain('secret');
+  return { calls, lines };
 }
 
 test.each(['02-new', '04-partial', '05-known', '07-broken', '08-kept', '09-resolved', '14-pending'])(
@@ -98,7 +109,7 @@ test.each(['02-new', '04-partial', '05-known', '07-broken', '08-kept', '09-resol
   }, 30000);
 
 test.each(['missing', 'outside', 'untracked', 'off', 'different'])('skips %s', async scenario => {
-  expect(await exercise(scenario)).toMatchObject({ calls: ['plain'], lines: [] });
+  expect(await expectPlainRegistration(scenario)).toMatchObject({ calls: ['plain'], lines: [] });
 }, 30000);
 
 test.each([
@@ -107,7 +118,7 @@ test.each([
   ['get', 'timeout', 'no answer'], ['put', '13-old-server', 'HTTP 400'], ['put', '12-oversize', 'HTTP 413'],
   ['put', '429', 'HTTP 429'], ['put', '500', 'HTTP 500'], ['put', 'timeout', 'no answer'], ['put', '415', 'HTTP 415'],
 ])('falls back for %s %s', async (scenario, answer, reason) => {
-  const { calls, lines } = await exercise(scenario!, answer);
+  const { calls, lines } = await expectPlainRegistration(scenario!, answer);
   expect(calls).toEqual(scenario === 'put' ? ['GET', 'gzip', 'plain'] : ['GET', 'plain']);
   expect(lines).toEqual(['commit list not sent (' + reason + ')']);
 }, 30000);
@@ -117,7 +128,7 @@ test('omits the query on a detached HEAD', async () => {
 }, 30000);
 
 test('registers silently without a list when HEAD is already known', async () => {
-  expect(await exercise('empty')).toMatchObject({ calls: ['GET', 'plain'], lines: [] });
+  expect(await expectPlainRegistration('empty')).toMatchObject({ calls: ['GET', 'plain'], lines: [] });
 }, 30000);
 
 test('uses only the first 20 ids in a longer answer', async () => {
@@ -129,5 +140,5 @@ test('uses only the first 20 ids in a longer answer', async () => {
 }, 30000);
 
 test('keeps Git metadata when the commit-list budget is zero', async () => {
-  expect(await exercise('expired')).toMatchObject({ calls: ['plain'], lines: ['commit list not sent (git)'] });
+  expect(await expectPlainRegistration('expired')).toMatchObject({ calls: ['plain'], lines: ['commit list not sent (git)'] });
 }, 30000);
