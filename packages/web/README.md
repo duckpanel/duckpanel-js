@@ -233,6 +233,13 @@ After the build, set `DUCKPANEL_UPLOAD_TOKEN` and run
 the maps it registers the build's release: the one the plugin stamped, or the one you give
 with `--release` or `DUCKPANEL_RELEASE`. For self-hosting, set `DUCKPANEL_URL`.
 
+With an upload token set and the project tracked by Git, registering HEAD also sends the
+commits since the last registered release on the branch. The list includes commit IDs,
+author names and email addresses, times, messages (up to 4,000 characters each) and changed
+file names. It never includes file contents or diffs. The server keeps only a hash of each
+email address. Set `DUCKPANEL_UPLOAD_COMMITS=false` to skip the list. A failure to send
+the list never fails the build.
+
 ## Self-hosting
 
 Pass `endpoint` explicitly. The SDK never reads `DUCKPANEL_ENDPOINT` implicitly.

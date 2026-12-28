@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Release registration now sends Git commit details and changed file names when registering HEAD. Set `DUCKPANEL_UPLOAD_COMMITS=false` to skip the commit list.
 - `@duckpanel/electron/build` registers your app's version as its release when you package it. Use `afterPack` for electron-builder, `postPackage` for Electron Forge or `registerRelease` for other packagers. Set `DUCKPANEL_UPLOAD_TOKEN` to enable registration.
 - The `duckpanel` command line can now be built as one self-contained file per platform (macOS and Linux on arm64 and x64, Windows x64) that runs with no Node installed. It honours `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`; the npm package does not. The Windows file has been run on Windows 11 ARM under x64 emulation, not on an x64 processor.
 - With `DUCKPANEL_UPLOAD_TOKEN` set, the React Native Expo plugin now registers `<version> (<build>)` with `duckpanel releases new` on release builds. `DUCKPANEL_UPLOAD_SYMBOLS=false` leaves registration on.

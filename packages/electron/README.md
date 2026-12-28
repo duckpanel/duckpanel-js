@@ -158,9 +158,16 @@ The SDK reads the release only in the main process. It ignores stamps in rendere
 The hooks read the commit, branch and repository from git when it tracks the project folder.
 They use CI variables for missing values and leave out anything still unknown.
 
+With an upload token set and the project tracked by Git, registering HEAD also sends the
+commits since the last registered release on the branch. The list includes commit IDs,
+author names and email addresses, times, messages (up to 4,000 characters each) and changed
+file names. It never includes file contents or diffs. The server keeps only a hash of each
+email address. Set `DUCKPANEL_UPLOAD_COMMITS=false` to skip the list. A failure to send
+the list never fails the build.
+
 The hooks run only during packaging. Starting the app or running it in development registers
-nothing. Each registration makes one request with a timeout of at most 10 seconds. A failure
-prints one warning and leaves packaging unchanged. The hooks never print the upload token.
+nothing. If the commit list cannot be sent, registration continues without it. A failed
+registration prints a warning and leaves packaging unchanged. The hooks never print the upload token.
 
 Release registration is the only Electron build step. The Electron SDK uploads neither
 source maps nor native crash symbols.

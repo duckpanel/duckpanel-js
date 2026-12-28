@@ -87,6 +87,13 @@ when the current folder is tracked at HEAD. Use `--update-id U` to include an up
 A value that none of them gives is left out, and the release is still registered without it.
 The server address comes from `--url URL`, then `DUCKPANEL_URL`, then `https://ingest.duckpanel.io`.
 
+With an upload token set and the project tracked by Git, registering HEAD also sends the
+commits since the last registered release on the branch. The list includes commit IDs,
+author names and email addresses, times, messages (up to 4,000 characters each) and changed
+file names. It never includes file contents or diffs. The server keeps only a hash of each
+email address. Set `DUCKPANEL_UPLOAD_COMMITS=false` to skip the list. A failure to send
+the list never fails the build.
+
 | Code | Meaning |
 |---|---|
 | 0 | The command prints `registered <release>` on success. Without `DUCKPANEL_UPLOAD_TOKEN` it explains why it sent nothing and also exits 0. |

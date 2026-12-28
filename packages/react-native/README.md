@@ -64,7 +64,14 @@ Set `DUCKPANEL_RELEASE` at build time to register a different name. Pass the sam
 
 The CLI gets the commit, branch and repository from Git if the app’s folder is tracked at `HEAD`. It fills in missing values from CI variables, including `EAS_BUILD_GIT_COMMIT_HASH` on EAS Build.
 
-Without a token, the build prints `duckpanel: skipping release and symbols (no upload token)` and skips both steps. The CLI makes one registration request with a 10-second timeout. A failed registration or missing CLI prints one line and never fails the build. `DUCKPANEL_UPLOAD_SYMBOLS=false` turns off only the symbol upload.
+With an upload token set and the project tracked by Git, registering HEAD also sends the
+commits since the last registered release on the branch. The list includes commit IDs,
+author names and email addresses, times, messages (up to 4,000 characters each) and changed
+file names. It never includes file contents or diffs. The server keeps only a hash of each
+email address. Set `DUCKPANEL_UPLOAD_COMMITS=false` to skip the list. A failure to send
+the list never fails the build.
+
+Without a token, the build prints `duckpanel: skipping release and symbols (no upload token)` and skips both steps. A failed registration or missing CLI prints one line and never fails the build. `DUCKPANEL_UPLOAD_SYMBOLS=false` turns off only the symbol upload.
 
 ### Updates
 
