@@ -1,7 +1,7 @@
-import { gzipSync } from 'node:zlib';
-import { commitList } from './commits';
 import { execFileSync } from 'node:child_process';
 import { networkReason, URL_ENV } from './index';
+import { gzipSync } from 'node:zlib';
+import { commitList } from './commits';
 
 export const DEFAULT_URL = 'https://ingest.duckpanel.io';
 
