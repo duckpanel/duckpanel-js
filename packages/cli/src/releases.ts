@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 import { TOKEN_ENV } from '../../web/src/upload/index';
-import { gitValues, registerRelease, releaseAddress, releaseSources, validRelease } from '../../web/src/upload/release';
+import { registerRelease, releaseAddress, validRelease } from '../../web/src/upload/release';
 
 export const RELEASES_HELP = `Usage: duckpanel releases new [<release>] [options]
 
@@ -13,6 +13,7 @@ export const RELEASES_HELP = `Usage: duckpanel releases new [<release>] [options
 Environment:
   DUCKPANEL_RELEASE       Release name when the argument is omitted
   DUCKPANEL_UPLOAD_TOKEN  The project's upload token
+  DUCKPANEL_UPLOAD_COMMITS  Set to false to skip the commit list
   DUCKPANEL_URL           The project's address
 
 Missing commit, branch and repository values come from Git, then the CI environment.
@@ -50,8 +51,9 @@ export async function runReleasesNew(args: string[], env: NodeJS.ProcessEnv): Pr
   const address = releaseAddress(values.url, env);
   if (!address) return usage('invalid server address');
   const result = await registerRelease({
-    address, token, release,
-    values: { ...releaseSources(values, gitValues(process.cwd()), env), update_id: values['update-id'] },
+    address, token, release, cwd: process.cwd(), env,
+    warn: message => console.error(name + ': ' + message),
+    values: { ...values, update_id: values['update-id'] },
   });
   if (!result.registered) {
     console.error(`${name}: registration failed: ${result.reason}`);

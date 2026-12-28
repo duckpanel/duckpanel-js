@@ -17,7 +17,7 @@ export function history() {
   function commit(message: string, file = 'file') {
     writeFileSync(join(cwd, file), message);
     git('add', file);
-    git('commit', '-m', message);
+    git('commit', '-q', '-m', message);
     return git('rev-parse', 'HEAD');
   }
   git('init', '-b', 'main');

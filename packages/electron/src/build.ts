@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOKEN_ENV } from '../../web/src/upload/index';
 import {
-  gitValues, registerRelease as sendRelease, releaseAddress, releaseSources, validRelease,
+  registerRelease as sendRelease, releaseAddress, validRelease,
 } from '../../web/src/upload/release';
 
 const attempted = new Set<string>();
@@ -31,10 +31,12 @@ export async function registerRelease(
     if (!address) return console.warn('duckpanel: invalid server address');
     if (attempted.has(release)) return;
 
-    const values = releaseSources({}, gitValues(options.projectDir), env);
     const timeoutMs = options.timeoutMs;
     attempted.add(release);
-    const result = await sendRelease({ address, token, release, values, timeoutMs });
+    const result = await sendRelease({
+      address, token, release, values: {}, timeoutMs, cwd: options.projectDir, env,
+      warn: message => console.warn('duckpanel: ' + message),
+    });
     const clean = (text: string) => text.replaceAll(token, '').replace(/[\r\n]+/g, ' ');
     if (result.registered) console.log('duckpanel: registered release ' + clean(release));
     else console.warn('duckpanel: release ' + clean(release) + ' not registered: ' + clean(result.reason));

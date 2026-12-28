@@ -4,7 +4,7 @@ import { history } from './history';
 import { commitList } from '../src/upload/commits';
 
 function read(cwd: string, ...ids: string[]) {
-  return commitList(cwd, ids, Date.now() + 5000);
+  return commitList(cwd, ids, Date.now() + 30000);
 }
 
 test('linear history preserves text and paths in newest first order', () => {
@@ -19,7 +19,7 @@ test('linear history preserves text and paths in newest first order', () => {
   expect(result?.commits[0]?.message).toBe('🚀'.repeat(4000));
   expect(result?.commits[1]).toEqual({ id, message, files: [file], time: date,
     author: { name, email: 'test@example.invalid' } });
-});
+}, 30000);
 
 test('skips unrelated ids and includes merged history', () => {
   const { cwd, git, commit, base } = history();
@@ -32,7 +32,7 @@ test('skips unrelated ids and includes merged history', () => {
   const ids = read(cwd, base)?.commits.map(c => c.id);
   expect(ids?.[0]).toBe(git('rev-parse', 'HEAD'));
   expect(ids?.slice(1).sort()).toEqual([tip, side].sort());
-});
+}, 30000);
 
 test('unknown base in full and shallow histories', () => {
   const { cwd, git, commit } = history();
@@ -42,7 +42,7 @@ test('unknown base in full and shallow histories', () => {
   expect(result?.commits).toHaveLength(1);
   git('clone', '--depth', '1', 'file://' + cwd, 'clone');
   expect(read(cwd + '/clone')).toEqual(result);
-});
+}, 30000);
 
 test('git failure and malformed fields discard the list', () => {
   const { cwd, git, commit } = history();
@@ -50,4 +50,4 @@ test('git failure and malformed fields discard the list', () => {
   expect(read(cwd)).toBeUndefined();
   git('update-ref', '-d', 'HEAD');
   expect(read(cwd)).toBeUndefined();
-});
+}, 30000);

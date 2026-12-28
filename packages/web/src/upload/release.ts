@@ -1,3 +1,5 @@
+import { gzipSync } from 'node:zlib';
+import { commitList } from './commits';
 import { execFileSync } from 'node:child_process';
 import { networkReason, URL_ENV } from './index';
 
@@ -42,10 +44,12 @@ export const branchVariables = [
 
 type Sources = { commit?: string; branch?: string; repository?: string };
 
-export function gitValues(cwd: string): Sources {
+export function gitValues(cwd: string, deadline = Infinity): Sources {
   function git(...args: string[]) {
     try {
-      return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) return;
+      return execFileSync('git', args, { cwd, timeout: Number.isFinite(timeout) ? timeout : undefined, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     } catch {
       return undefined;
     }
@@ -97,7 +101,47 @@ export function releaseAddress(option: string | undefined, env: NodeJS.ProcessEn
   return releaseBase(option || env[URL_ENV] || DEFAULT_URL);
 }
 
-export async function registerRelease({ address, token, release, values, timeoutMs = 10_000 }: {
+async function sendCommits(base: string, token: string, release: string, body: Record<string, string>,
+  cwd: string, deadline: number, timeoutMs: number): Promise<string | undefined> {
+  const headers = { Authorization: 'Bearer ' + token };
+  const query = body.branch ? '?branch=' + encodeURIComponent(body.branch) : '';
+  try {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return 'git';
+    const response = await fetch(base + '/v1/release-commits' + query, {
+      headers, redirect: 'error', signal: AbortSignal.timeout(remaining),
+    });
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      return 'HTTP ' + response.status;
+    }
+    const data = await response.json() as { commits?: unknown } | null;
+    if (!Array.isArray(data?.commits) || data.commits.length > 20 ||
+        !data.commits.every((id: unknown) => typeof id === 'string')) return 'no answer';
+
+    const list = commitList(cwd, data.commits, deadline);
+    if (!list) return 'git';
+    const bytes = gzipSync(JSON.stringify({ ...body, commits_partial: list.partial, commits: list.commits }));
+    if (bytes.length > 262144) return 'too large';
+    const put = await fetch(base + releasePath(release), {
+      method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      headers: { ...headers, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
+      body: new Uint8Array(bytes),
+    });
+    void put.body?.cancel().catch(() => {});
+    if (put.status !== 200 && put.status !== 201) return 'HTTP ' + put.status;
+  } catch {
+    return 'no answer';
+  }
+}
+
+export async function registerRelease({
+  address, token, release, values, timeoutMs = 10_000, cwd, env = process.env, warn, commitTimeoutMs = 5000,
+}: {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  warn?: (message: string) => void;
+  commitTimeoutMs?: number;
   address: string;
   token: string;
   release: string;
@@ -109,11 +153,22 @@ export async function registerRelease({ address, token, release, values, timeout
   if (!base) return failed('invalid server address');
   if (!token) return failed('missing upload token');
   if (!validRelease(release)) return failed('release must be 1 to 200 characters');
+  const enabled = env.DUCKPANEL_UPLOAD_COMMITS?.toLowerCase() !== 'false';
+  const deadline = Date.now() + commitTimeoutMs;
+  const git = cwd ? gitValues(cwd, enabled ? deadline : Infinity) : {};
+  const body = releaseBody(cwd ? {
+    ...releaseSources(values as Sources, git, env), update_id: values.update_id,
+  } : values);
+  if (enabled && cwd && git.commit && git.commit === body.commit?.toLowerCase()) {
+    const reason = await sendCommits(base, token, release, body, cwd, deadline, commitTimeoutMs);
+    if (!reason) return { registered: true };
+    warn?.('commit list not sent (' + reason + ')');
+  }
   try {
     const response = await fetch(base + releasePath(release), {
       method: 'PUT',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(releaseBody(values)),
+      body: JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(Math.min(timeoutMs, 10_000)),
     });

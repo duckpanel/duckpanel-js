@@ -44,7 +44,7 @@ import { readFileSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { flatten, Refused, type SourceMapShape } from './flatten';
-import { DEFAULT_URL, gitValues, registerRelease, releaseSources } from './release';
+import { DEFAULT_URL, registerRelease } from './release';
 
 export { Refused };
 export const TOKEN_ENV = 'DUCKPANEL_UPLOAD_TOKEN';
@@ -424,12 +424,15 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, name: string): Promis
   const release = args.release || env.DUCKPANEL_RELEASE || bundle?.build.release;
   if (typeof release === 'string' && release) {
     const { commit, branch, repository } = bundle?.build ?? {};
-    const values = releaseSources({
+    const values = {
       commit: typeof commit === 'string' ? commit : undefined,
       branch: typeof branch === 'string' ? branch : undefined,
       repository: typeof repository === 'string' ? repository : undefined,
-    }, gitValues(args.eas ? root : process.cwd()), env);
-    const result = await registerRelease({ address: url, token, release, values });
+    };
+    const result = await registerRelease({
+      address: url, token, release, values, cwd: args.eas ? root : process.cwd(), env,
+      warn: message => complained(name + ': ' + message),
+    });
     const label = release.replaceAll(token, '').replace(/[\r\n]+/g, ' ');
     if (result.registered) {
       said(`${name}: registered release ${label}`);

@@ -356,7 +356,7 @@ test('releases new uses options before git and git before CI', async () => {
     expect(server.requests[0]).toMatchObject({ method: request.method, url: request.path,
       headers: { ...request.headers, authorization: 'Bearer ' + TOKEN } });
     expect(JSON.parse(server.requests[0]!.body.toString())).toEqual(request.body);
-    expect((await run(['releases', 'new'], env, cwd)).status).toBe(0);
+    expect((await run(['releases', 'new'], { ...env, DUCKPANEL_UPLOAD_COMMITS: 'false' }, cwd)).status).toBe(0);
     expect(server.requests[1]!.url).toBe('/v1/releases/fallback');
     expect(JSON.parse(server.requests[1]!.body.toString())).toEqual({
       commit: git('rev-parse', 'HEAD'), branch: 'local', repository: 'https://github.com/acme/local',

@@ -83,6 +83,7 @@ it('sends the contract request from a tracked subfolder once', async () => {
   const options = { projectDir: join(projectDir, 'app'), release: '1.2.0+9fceb02' };
   await registerRelease(options, { ...env, ...ci });
   await registerRelease(options, env);
+  expect(requests.shift()?.path).toBe('/v1/release-commits?branch=main');
   expect(requests).toEqual([{
     method: request.method, path: request.path,
     headers: expect.objectContaining({
@@ -91,7 +92,7 @@ it('sends the contract request from a tracked subfolder once', async () => {
     body: { commit, branch: request.body.branch, repository: request.body.repository },
   }]);
   expect(logs).toEqual(['duckpanel: registered release ' + options.release]);
-  expect(warnings).toEqual([]);
+  expect(warnings).toEqual(['duckpanel: commit list not sent (HTTP 201)']);
 });
 
 it.each(['outside', 'untracked'])('uses CI values when %s', async release => {
@@ -155,6 +156,7 @@ describe('afterPack', () => {
     vi.stubEnv('DUCKPANEL_URL', env.DUCKPANEL_URL);
     vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
     vi.stubEnv('DUCKPANEL_RELEASE', undefined);
+    vi.stubEnv('DUCKPANEL_UPLOAD_COMMITS', 'false');
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -208,6 +210,7 @@ describe('postPackage', () => {
     vi.stubEnv('DUCKPANEL_URL', env.DUCKPANEL_URL);
     vi.stubEnv('DUCKPANEL_UPLOAD_TOKEN', token);
     vi.stubEnv('DUCKPANEL_RELEASE', undefined);
+    vi.stubEnv('DUCKPANEL_UPLOAD_COMMITS', 'false');
     vi.spyOn(process, 'cwd').mockReturnValue(projectDir);
   });
   afterEach(() => { vi.unstubAllEnvs(); });

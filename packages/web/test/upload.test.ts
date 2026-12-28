@@ -947,13 +947,16 @@ test.each([true, false])('upload registers the directory release with checkout=%
       DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_RELEASE: 'mobile', GITHUB_SHA: sha,
     });
     expect(result.status).toBe(0);
+    if (checkout) expect(server.requests.shift()?.url).toMatch(/^\/v1\/release-commits\?branch=/);
     expect(server.requests.map(r => r.url)).toEqual(['/v1/releases/mobile', `/v1/sourcemaps/${ID_A}`]);
     expect(JSON.parse(server.requests[0]!.body.toString()).commit).toBe(commit);
     const hint = 'duckpanel-upload-sourcemaps: the app must pass the same release to init for the registration to match';
     const lines = result.stdout.split('\n');
     expect(lines.filter(line => line.includes('init'))).toEqual(checkout ? [hint] : []);
     if (checkout) expect(lines.slice(0, 2)).toEqual(['duckpanel-upload-sourcemaps: registered release mobile', hint]);
-    expect(result.stderr).toBe(checkout ? '' : 'duckpanel-upload-sourcemaps: release mobile not registered: HTTP 500\n');
+    expect(result.stderr).toBe(checkout
+      ? 'duckpanel-upload-sourcemaps: commit list not sent (no answer)\n'
+      : 'duckpanel-upload-sourcemaps: release mobile not registered: HTTP 500\n');
   } finally {
     await server.close();
   }
@@ -992,7 +995,7 @@ test('upload registers before reporting an empty directory', async () => {
   const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
   try {
     const status = await runUpload([scratch('dist'), '--release', 'mobile', '--url', server.url], {
-      DUCKPANEL_UPLOAD_TOKEN: TOKEN,
+      DUCKPANEL_UPLOAD_TOKEN: TOKEN, DUCKPANEL_UPLOAD_COMMITS: 'false',
     });
     expect(status).toBe(2);
     expect(events).toEqual(['/v1/releases/mobile', expect.stringContaining('no *.map')]);
