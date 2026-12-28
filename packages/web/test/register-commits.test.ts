@@ -62,6 +62,7 @@ async function exercise(scenario: string, answer = '02-new') {
     if (file === 'timeout') return;
     if (/^\d+$/.test(file)) return res.writeHead(Number(file)).end();
     if (file === 'invalid') return res.end('{"commits":[1]}');
+    if (get && scenario === 'long') return res.end(JSON.stringify({ commits: [...Array(20).fill('invalid'), head] }));
     if (get && (scenario === 'known' || scenario === 'empty')) return res.end(JSON.stringify({ commits: [base] }));
     const [status, ...body] = fixture(file + '.answer.json').split('\n');
     res.writeHead(Number(status!.split(' ')[1])).end(body.join('\n'));
@@ -115,4 +116,12 @@ test('omits the query on a detached HEAD', async () => {
 
 test('registers silently without a list when HEAD is already known', async () => {
   expect(await exercise('empty')).toMatchObject({ calls: ['GET', 'plain'], lines: [] });
+}, 30000);
+
+test('uses only the first 20 ids in a longer answer', async () => {
+  const { calls, lines, bodies } = await exercise('long');
+  expect(calls).toEqual(['GET', 'gzip']);
+  expect(lines).toEqual([]);
+  expect(bodies[0].commits_partial).toBe(true);
+  expect(bodies[0].commits).toHaveLength(1);
 }, 30000);

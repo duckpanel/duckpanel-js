@@ -116,10 +116,11 @@ async function sendCommits(base: string, token: string, release: string, body: R
       return 'HTTP ' + response.status;
     }
     const data = await response.json() as { commits?: unknown } | null;
-    if (!Array.isArray(data?.commits) || data.commits.length > 20 ||
-        !data.commits.every((id: unknown) => typeof id === 'string')) return 'no answer';
+    if (!Array.isArray(data?.commits)) return 'no answer';
+    const known = data.commits.slice(0, 20);
+    if (!known.every((id: unknown) => typeof id === 'string')) return 'no answer';
 
-    const list = commitList(cwd, data.commits, deadline);
+    const list = commitList(cwd, known, deadline);
     if (!list) return 'git';
     if (!list.commits.length) return null;
     const bytes = gzipSync(JSON.stringify({ ...body, commits_partial: list.partial, commits: list.commits }));
