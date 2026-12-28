@@ -62,7 +62,7 @@ async function exercise(scenario: string, answer = '02-new') {
     if (file === 'timeout') return;
     if (/^\d+$/.test(file)) return res.writeHead(Number(file)).end();
     if (file === 'invalid') return res.end('{"commits":[1]}');
-    if (get && scenario === 'known') return res.end(JSON.stringify({ commits: [base] }));
+    if (get && (scenario === 'known' || scenario === 'empty')) return res.end(JSON.stringify({ commits: [base] }));
     const [status, ...body] = fixture(file + '.answer.json').split('\n');
     res.writeHead(Number(status!.split(' ')[1])).end(body.join('\n'));
   });
@@ -111,4 +111,8 @@ test.each([
 
 test('omits the query on a detached HEAD', async () => {
   expect((await exercise('detached')).calls).toEqual(['GET', 'gzip']);
+}, 30000);
+
+test('registers silently without a list when HEAD is already known', async () => {
+  expect(await exercise('empty')).toMatchObject({ calls: ['GET', 'plain'], lines: [] });
 }, 30000);

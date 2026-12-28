@@ -102,7 +102,7 @@ export function releaseAddress(option: string | undefined, env: NodeJS.ProcessEn
 }
 
 async function sendCommits(base: string, token: string, release: string, body: Record<string, string>,
-  cwd: string, deadline: number, timeoutMs: number): Promise<string | undefined> {
+  cwd: string, deadline: number, timeoutMs: number): Promise<string | null | undefined> {
   const headers = { Authorization: 'Bearer ' + token };
   const query = body.branch ? '?branch=' + encodeURIComponent(body.branch) : '';
   try {
@@ -121,6 +121,7 @@ async function sendCommits(base: string, token: string, release: string, body: R
 
     const list = commitList(cwd, data.commits, deadline);
     if (!list) return 'git';
+    if (!list.commits.length) return null;
     const bytes = gzipSync(JSON.stringify({ ...body, commits_partial: list.partial, commits: list.commits }));
     if (bytes.length > 262144) return 'too large';
     const put = await fetch(base + releasePath(release), {
@@ -161,8 +162,8 @@ export async function registerRelease({
   } : values);
   if (enabled && cwd && git.commit && git.commit === body.commit?.toLowerCase()) {
     const reason = await sendCommits(base, token, release, body, cwd, deadline, commitTimeoutMs);
-    if (!reason) return { registered: true };
-    warn?.('commit list not sent (' + reason + ')');
+    if (reason === undefined) return { registered: true };
+    if (reason) warn?.('commit list not sent (' + reason + ')');
   }
   try {
     const response = await fetch(base + releasePath(release), {
