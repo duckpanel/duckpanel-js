@@ -9,8 +9,8 @@ Content-Type: application/json
     {
       "id": "abc1234000000000000000000000000000000000",
       "author": {
-        "name": "Example",
-        "email": "test@example.invalid"
+        "name": "Sara Lind",
+        "email": "sara@example.invalid"
       },
       "time": "2026-12-28T10:02:11Z",
       "message": "Round total",
