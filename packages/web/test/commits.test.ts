@@ -1,0 +1,53 @@
+// @vitest-environment node
+import { expect, test } from 'vitest';
+import { history } from './history';
+import { commitList } from '../src/upload/commits';
+
+function read(cwd: string, ...ids: string[]) {
+  return commitList(cwd, ids, Date.now() + 5000);
+}
+
+test('linear history preserves text and paths in newest first order', () => {
+  const { cwd, commit, base, date, name } = history();
+  const message = 'a "\\\nline\t🚀';
+  const file = 'é"\\\n\t🚀';
+  const id = commit(message, file);
+  const tip = commit('🚀'.repeat(4001));
+  const result = read(cwd, base);
+  expect(result?.partial).toBe(false);
+  expect(result?.commits.map(c => c.id)).toEqual([tip, id]);
+  expect(result?.commits[0]?.message).toBe('🚀'.repeat(4000));
+  expect(result?.commits[1]).toEqual({ id, message, files: [file], time: date,
+    author: { name, email: 'test@example.invalid' } });
+});
+
+test('skips unrelated ids and includes merged history', () => {
+  const { cwd, git, commit, base } = history();
+  git('switch', '-c', 'side');
+  const side = commit('other', 'other');
+  git('switch', 'main');
+  const tip = commit('tip');
+  expect(read(cwd, '--bad', side, base)?.commits.map(c => c.id)).toEqual([tip]);
+  git('merge', '--no-edit', 'side');
+  const ids = read(cwd, base)?.commits.map(c => c.id);
+  expect(ids?.[0]).toBe(git('rev-parse', 'HEAD'));
+  expect(ids?.slice(1).sort()).toEqual([tip, side].sort());
+});
+
+test('unknown base in full and shallow histories', () => {
+  const { cwd, git, commit } = history();
+  commit('tip');
+  const result = read(cwd);
+  expect(result?.partial).toBe(true);
+  expect(result?.commits).toHaveLength(1);
+  git('clone', '--depth', '1', 'file://' + cwd, 'clone');
+  expect(read(cwd + '/clone')).toEqual(result);
+});
+
+test('git failure and malformed fields discard the list', () => {
+  const { cwd, git, commit } = history();
+  commit('bad\x1ffield');
+  expect(read(cwd)).toBeUndefined();
+  git('update-ref', '-d', 'HEAD');
+  expect(read(cwd)).toBeUndefined();
+});
