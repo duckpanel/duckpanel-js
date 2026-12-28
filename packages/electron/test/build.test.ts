@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { afterPack, postPackage, registerRelease } from '../src/build';
 
@@ -18,6 +19,7 @@ const warnings: string[] = [];
 let projectDir: string;
 let env: NodeJS.ProcessEnv;
 let status: number;
+let commitStatus: number;
 let server: ReturnType<typeof createServer>;
 
 beforeEach(async () => {
@@ -27,10 +29,16 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args.join(' ')); });
   vi.spyOn(console, 'warn').mockImplementation((...args) => { warnings.push(args.join(' ')); });
   status = 201;
+  commitStatus = 201;
   server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
+    const gzip = req.headers['content-encoding'] === 'gzip';
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    const body = (gzip ? gunzipSync(bytes) : bytes).toString();
     requests.push({ method: req.method, path: req.url, headers: req.headers, body: JSON.parse(body || '{}') });
+    if (req.method === 'GET') return res.writeHead(200).end('{"commits":[]}');
+    if (gzip) return res.writeHead(commitStatus).end();
     if (status === 302) res.setHeader('Location', '/other');
     if (status) res.writeHead(status).end();
   });
@@ -89,10 +97,22 @@ it('sends the contract request from a tracked subfolder once', async () => {
     headers: expect.objectContaining({
       ...request.headers, authorization: request.headers.authorization.replace('<upload token>', token),
     }),
-    body: { commit, branch: request.body.branch, repository: request.body.repository },
+    body: expect.objectContaining({ commit, branch: request.body.branch, repository: request.body.repository }),
   }]);
   expect(logs).toEqual(['duckpanel: registered release ' + options.release]);
-  expect(warnings).toEqual(['duckpanel: commit list not sent (HTTP 201)']);
+  expect(warnings).toEqual([]);
+});
+
+it('warns once without author email when the commit PUT gets 413', async () => {
+  const commit = repository();
+  commitStatus = 413;
+  await registerRelease({ projectDir, release: 'retry' }, env);
+  expect(requests.map(r => r.method)).toEqual(['GET', 'PUT', 'PUT']);
+  expect(requests[1]?.headers).toMatchObject({ 'content-encoding': 'gzip' });
+  expect(requests[2]?.body).toEqual({ commit, branch: 'main', repository: 'https://github.com/acme/app' });
+  expect([...logs, ...warnings].join('')).not.toContain('test@example.com');
+  expect(warnings).toEqual(['duckpanel: commit list not sent (HTTP 413)']);
+  expect(logs).toEqual(['duckpanel: registered release retry']);
 });
 
 it.each(['outside', 'untracked'])('uses CI values when %s', async release => {
