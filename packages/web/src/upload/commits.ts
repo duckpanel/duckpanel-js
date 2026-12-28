@@ -26,8 +26,9 @@ export function commitList(cwd: string, known: string[], deadline: number) {
   const depth = git('rev-parse', '--is-shallow-repository');
   if (depth?.status !== 0) return;
   const shallow = depth.stdout.trim() === 'true';
-  const log = git('log', '-n', base || shallow ? '1000' : '1', base ? base + '..HEAD' : 'HEAD',
-    '-z', '--name-only', '--format=%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%B%x1f');
+  const log = git('-c', 'log.showSignature=false', '-c', 'i18n.logOutputEncoding=UTF-8',
+    'log', '-n', base || shallow ? '1000' : '1', '-z', '--name-only',
+    '--format=%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%B%x1f', base ? base + '..HEAD' : 'HEAD', '--');
   if (log?.status !== 0) return;
 
   const commits = [];

@@ -51,3 +51,19 @@ test('git failure and malformed fields discard the list', () => {
   git('update-ref', '-d', 'HEAD');
   expect(read(cwd)).toBeUndefined();
 }, 30000);
+
+test('ignores local signature display and log encoding settings', () => {
+  const { cwd, git, commit, base } = history();
+  const id = commit('café');
+  git('config', 'log.showSignature', 'true');
+  git('config', 'i18n.logOutputEncoding', 'UTF-16LE');
+  expect(read(cwd, base)?.commits).toEqual([expect.objectContaining({ id, message: 'café' })]);
+}, 30000);
+
+test('reads the latest commit with a tracked file named HEAD', () => {
+  const { cwd, git } = history();
+  git('mv', 'file', 'HEAD');
+  git('commit', '-m', 'rename');
+  const id = git('rev-parse', '--verify', 'HEAD');
+  expect(read(cwd)?.commits).toEqual([expect.objectContaining({ id, files: ['HEAD'] })]);
+}, 30000);
