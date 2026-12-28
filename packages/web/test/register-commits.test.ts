@@ -116,7 +116,7 @@ test.each([
   ['git', '', 'git'], ['large', '', 'too large'], ['get', 'invalid', 'no answer'],
   ['get', '10-unauthorized', 'HTTP 401'], ['get', '11-rate', 'HTTP 429'], ['get', '500', 'HTTP 500'],
   ['get', 'timeout', 'no answer'], ['put', '13-old-server', 'HTTP 400'], ['put', '12-oversize', 'HTTP 413'],
-  ['put', '429', 'HTTP 429'], ['put', '500', 'HTTP 500'], ['put', 'timeout', 'no answer'], ['put', '415', 'HTTP 415'],
+  ['put', '429', 'HTTP 429'], ['put', '500', 'HTTP 500'], ['put', 'timeout', 'no answer'], ['put', '15-encoding', 'HTTP 415'],
 ])('falls back for %s %s', async (scenario, answer, reason) => {
   const { calls, lines } = await expectPlainRegistration(scenario!, answer);
   expect(calls).toEqual(scenario === 'put' ? ['GET', 'gzip', 'plain'] : ['GET', 'plain']);
