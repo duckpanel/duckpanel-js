@@ -1,5 +1,7 @@
 # @duckpanel/electron
 
+The official Electron SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 Requires Electron 30 or later. All windows share one identity, consent setting and event queue.
 
 See the [Electron conformance report for contract 1.3](../../docs/conformance/contract-1.3-electron.txt).

@@ -1,5 +1,7 @@
 # duckpanel
 
+The official command line for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 Upload a build's source maps and native symbol files so errors point to your own code.
 
 The command line is new; its options and its output can still change before 1.0.
@@ -19,7 +21,7 @@ nothing else.
 
 For a build machine that has no Node (a Flutter, Unity, Godot, Rust or server build), there is
 one file per platform that needs nothing installed. It has the same commands, options, output and
-exit codes as the npm package. `duckpanel --version` prints `0.1.0 (standalone)` so you can tell
+exit codes as the npm package. `duckpanel --version` prints `0.2.0 (standalone)` so you can tell
 which one ran.
 
 | Platform | File | Tested |

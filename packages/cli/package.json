@@ -1,6 +1,6 @@
 {
   "name": "duckpanel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "The duckpanel command line: register releases and upload source maps and symbol files.",
   "type": "module",
@@ -29,7 +29,7 @@
     "typescript": "^5.9.2",
     "vitest": "^5.1.0"
   },
-  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "homepage": "https://duckpanel.io",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duckpanel/duckpanel-js.git",

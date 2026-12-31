@@ -1,5 +1,7 @@
 # @duckpanel/server
 
+The official server-side JavaScript SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 Track events and report errors from Node, Deno, Bun and Cloudflare Workers. Create one client per process or Worker isolate. Set `DUCKPANEL_KEY` to your project key.
 
 ## Install

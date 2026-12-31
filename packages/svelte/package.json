@@ -1,6 +1,6 @@
 {
   "name": "@duckpanel/svelte",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "Svelte bindings for the duckpanel web SDK.",
   "type": "module",
@@ -25,7 +25,7 @@
     "prepack": "node ../../scripts/package-docs.mjs"
   },
   "peerDependencies": {
-    "@duckpanel/web": "^0.1.0",
+    "@duckpanel/web": "^0.2.0",
     "svelte": ">=5"
   },
   "devDependencies": {
@@ -39,7 +39,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "svelte": "^5.46.4"
   },
-  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "homepage": "https://duckpanel.io",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duckpanel/duckpanel-js.git",

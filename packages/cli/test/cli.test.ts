@@ -147,13 +147,13 @@ function buildMaps(): string {
   return maps;
 }
 
-const version = standalone ? '0.1.0 (standalone)\n' : '0.1.0\n';
+const version = standalone ? '0.2.0 (standalone)\n' : '0.2.0\n';
 
 test('--version prints the package version', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const r = await run(['--version']);
   expect(r.stdout).toBe(version);
-  expect(pkg.version).toBe('0.1.0');
+  expect(pkg.version).toBe('0.2.0');
   expect(r.status).toBe(0);
 });
 
@@ -164,7 +164,7 @@ test('-v is --version', async () => {
 test('--help lists sourcemaps upload and exits 0', async () => {
   const r = await run(['--help']);
   expect(r.status).toBe(0);
-  expect(r.stdout).toContain('duckpanel 0.1.0, the duckpanel command line');
+  expect(r.stdout).toContain('duckpanel 0.2.0, the duckpanel command line');
   expect(r.stdout).toContain('sourcemaps upload');
 });
 

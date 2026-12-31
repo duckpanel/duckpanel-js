@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset npm_config_allow_scripts
-DUCKPANEL_CONTRACT=${DUCKPANEL_CONTRACT:-$(./scripts/contract.sh)}
+DUCKPANEL_CONTRACT=${DUCKPANEL_CONTRACT:-$PWD/$(./scripts/contract.sh)}
 export DUCKPANEL_CONTRACT
 (cd packages/server && npm ci && npx tsc --noEmit && npm test && npm audit --audit-level=critical)
 (cd packages/node && npm ci && npm test && npm audit --audit-level=critical)

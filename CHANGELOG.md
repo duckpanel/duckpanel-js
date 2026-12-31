@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-31)
+
+All ten packages move to 0.2.0 and to contract 1.3. In short:
+
+- **Performance.** Custom timings with `time` and `timeEnd`, the current screen with `screen`, and automatic app start, screen load, web vitals, hang, frame and network measurements, each with a switch and a sample rate.
+- **Better error reports.** Native crashes, hangs and exit records on React Native and Electron, reports about an earlier run that describe that run, and optional screenshots and logs on React Native.
+- **Releases.** Every event carries its release. The Vite plugin, the Expo plugin, the Electron packaging hooks and the `duckpanel` command line register releases and upload source maps and native symbols.
+- **Accounts and sessions.** `group` remembers accounts, sessions mark their first event, and the web SDK records where a session came from.
+- **Frustration signals.** Rage clicks and dead clicks are reported automatically.
+- **Command line.** `duckpanel` gains `releases new` and `symbols upload`, and can be built as one self-contained file per platform.
+
+Things to check when you upgrade: the React Native default release format is now `1.2.3 (45)`, device stack frames and `file:` pages send a file name where 0.1.0 sent the full path, and app-supplied `$session_start`, `$groups`, `$referrer_host` and `$utm_*` properties are dropped with a warning. The details follow.
 
 - Release registration now sends Git commit details and changed file names when registering HEAD. Set `DUCKPANEL_UPLOAD_COMMITS=false` to skip the commit list.
 - `@duckpanel/electron/build` registers your app's version as its release when you package it. Use `afterPack` for electron-builder, `postPackage` for Electron Forge or `registerRelease` for other packagers. Set `DUCKPANEL_UPLOAD_TOKEN` to enable registration.

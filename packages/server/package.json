@@ -1,6 +1,6 @@
 {
   "name": "@duckpanel/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "types": "./dist/index.d.ts",
@@ -35,7 +35,7 @@
     "vitest": "^5.1.0"
   },
   "description": "The duckpanel server SDK for Node.js, Bun, Deno and Workers.",
-  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "homepage": "https://duckpanel.io",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duckpanel/duckpanel-js.git",

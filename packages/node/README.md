@@ -1,5 +1,7 @@
 # @duckpanel/node
 
+The official Node.js SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ```sh
 npm i @duckpanel/node @duckpanel/server
 ```

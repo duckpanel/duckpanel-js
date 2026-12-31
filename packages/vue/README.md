@@ -1,5 +1,7 @@
 # @duckpanel/vue
 
+The official Vue SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Install
 
 Requires Vue 3.4+.

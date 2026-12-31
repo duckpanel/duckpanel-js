@@ -1,5 +1,7 @@
 # @duckpanel/angular
 
+The official Angular SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Install
 
 Requires Angular 19+.

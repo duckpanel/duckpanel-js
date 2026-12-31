@@ -1,5 +1,7 @@
 # @duckpanel/svelte
 
+The official Svelte SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Install
 
 Requires Svelte 5+.

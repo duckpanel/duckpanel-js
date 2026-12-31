@@ -1,5 +1,7 @@
 # @duckpanel/react
 
+The official React SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Install
 
 Requires React 18+.

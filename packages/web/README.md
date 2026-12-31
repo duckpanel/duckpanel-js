@@ -1,5 +1,7 @@
 # @duckpanel/web
 
+The official browser SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 Browser SDK for duckpanel contract 1.3.
 
 ## Quick start

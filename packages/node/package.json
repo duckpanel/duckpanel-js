@@ -1,6 +1,6 @@
 {
   "name": "@duckpanel/node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "types": "./index.d.ts",
@@ -17,13 +17,13 @@
     "prepack": "node ../../scripts/package-docs.mjs"
   },
   "peerDependencies": {
-    "@duckpanel/server": "^0.1.0"
+    "@duckpanel/server": "^0.2.0"
   },
   "devDependencies": {
     "@duckpanel/server": "file:../server"
   },
   "description": "Node.js alias for @duckpanel/server.",
-  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "homepage": "https://duckpanel.io",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duckpanel/duckpanel-js.git",

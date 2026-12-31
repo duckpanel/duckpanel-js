@@ -1,6 +1,6 @@
 {
   "name": "@duckpanel/react-native",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "The duckpanel React Native and Expo SDK: error capture, device properties and a synchronous offline queue.",
   "type": "module",
@@ -63,7 +63,7 @@
     "vite": "^8.3.8",
     "vitest": "^5.1.0"
   },
-  "homepage": "https://github.com/duckpanel/duckpanel-js",
+  "homepage": "https://duckpanel.io",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/duckpanel/duckpanel-js.git",

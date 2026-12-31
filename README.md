@@ -1,5 +1,7 @@
 # duckpanel-js
 
+The official JavaScript SDKs for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Quick start
 
 ```sh
